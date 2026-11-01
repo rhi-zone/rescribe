@@ -2,7 +2,7 @@
 
 High-quality Rust library for reading/writing Office Open XML formats (DOCX, XLSX, PPTX).
 
-Part of the [Rhizome](https://rhizome-lab.github.io/) ecosystem, providing OOXML support for [rescribe](https://github.com/pterror/rescribe) document conversion.
+Part of the [rhi](https://rhi.zone/) ecosystem, providing OOXML support for [rescribe](https://github.com/rhi-zone/rescribe) document conversion.
 
 ## Why?
 

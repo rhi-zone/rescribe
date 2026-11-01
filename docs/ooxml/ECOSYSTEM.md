@@ -488,7 +488,7 @@ Generate language-specific types from the machine-readable spec.
 - JSON Schema
 - XSD (for validation)
 
-This lives in `crates/ooxml-codegen/`. See also [Liana](https://rhizome-lab.github.io/) for API bindings IR.
+This lives in `crates/ooxml-codegen/`. See also [concord](https://github.com/rhi-zone/concord) for API bindings IR.
 
 ---
 
