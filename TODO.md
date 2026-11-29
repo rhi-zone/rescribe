@@ -2930,7 +2930,7 @@ those rows should be aware `events()` is not yet at parity for `docx`/`pptx`, an
   - **The API shape is the blocker.** `ZipStreamReader::visit` *pulls* from a `Read`, while
     `feed(chunk)` *pushes*. Bridging them needs either a thread + pipe, or a hand-rolled
     local-header state machine driving `flate2::Decompress` incrementally. And
-    `BatchParser::finish()` returns a materialised `Document<Cursor<Vec<u8>>>`, so even a
+    `BatchParser::finish()` returns a materialized `Document<Cursor<Vec<u8>>>`, so even a
     bounded feed path could not satisfy the current signature. A genuine bounded reader is
     a new `StreamingParser<H: Handler>` surface — which `ooxml-wml` does not expose at all
     today — not a patch to `BatchParser`.
@@ -5184,10 +5184,10 @@ cleanly to the original input (no escape processing). Implementation: `Frame::In
 mediawiki-fmt; read, not inferred).** Yes — rst-fmt was the *median* case, not an outlier.
 The forward-declared-but-unwired `Cow<'a, str>` event enum is a house convention (org,
 djot, mediawiki, muse, asciidoc share the enum shape and in three cases the verbatim "so
-that future optimisations can" comment), so the AST-lifetime step is mechanical everywhere
+that future optimizations can" comment), so the AST-lifetime step is mechanical everywhere
 and the API-compat story validated here carries over. The cost is concentrated in the
 tokenizer rewrite and the line-joining decision, and both are genuinely per-crate:
-- `org-fmt` — closest analogue to pre-change rst-fmt. `Vec<char>` tokenizer; `Span` fields
+- `org-fmt` — closest analog to pre-change rst-fmt. `Vec<char>` tokenizer; `Span` fields
   exist but every construction site passes `Span::NONE`. Paragraphs already tokenize
   per-line (so its borrow ceiling should land near rst-fmt's 93%), but list items and code
   bodies join. Extra wrinkle: `find_inline_span` returns an owned `String` that is
@@ -5384,7 +5384,7 @@ function `build()` uses, on top of that reconstruction. Fixed:
   The 7% that stay owned, by construct: the multi-line wrapped paragraph (one `Text` per
   section) and `CodeBlockContent` (the directive content collector keeps a trailing blank
   line inside the body, so the content is joined from two collected lines). Escape-bearing
-  text runs and synthesised `:ref:`/`:doc:` URLs are the other two owned cases, absent from
+  text runs and synthesized `:ref:`/`:doc:` URLs are the other two owned cases, absent from
   this corpus. Pinned by `test_events_are_zero_copy_where_the_format_allows` and
   `test_events_own_only_where_the_format_forces_it`, which assert on the `Cow` **variant**
   (a value-only comparison would pass unchanged against a fully-owned implementation).
@@ -5710,7 +5710,7 @@ memory-safety pass per "scope discipline: fix minimally, fence the rest."
   **PPTX streaming writer** (`PmlWriter<W>`):
   - [x] Multi-slide support — `new_slide()` method records a slide-boundary position;
         `process_pml_events` slices the event buffer per slide and calls `process_slide`
-        once each; no `new_slide()` call = single-slide (original behaviour preserved)
+        once each; no `new_slide()` call = single-slide (original behavior preserved)
   - [x] Table content — `StartTableCell`/`EndTableCell` treated as paragraph boundaries;
         text inside cells collected into current shape's paragraph list
   - [ ] Shape geometry — **design decision required**: add EMU position/size fields to
@@ -7024,7 +7024,7 @@ and `streaming_writer` entries kept as `KnownFailure` but rewritten to describe 
 `line-break`/`<sbr></sbr>` defect, not the (now-fixed) malformed-XML one. All 9 relevant
 tests (`{docbook,jats,tei}_{events_equals_ast_projection,streaming_parser_matches_events,
 streaming_writer_byte_identical}_over_all_fixtures`, plus the two narrowed
-`assert_or_known_failure` acknowledgements for docbook) pass.
+`assert_or_known_failure` acknowledgments for docbook) pass.
 
 ---
 
@@ -8107,7 +8107,7 @@ list independent of fixture coverage — the harness audits standalone `{format}
 writer logic is in the `rescribe-write-{format}` adapter directly), and being write-only they
 have no reader-side surface to audit regardless. No new `FormatCapabilities`/`CAPABILITIES`
 entry was added — there is no in-file precedent for a write-only-format entry (grepped for
-`plaintext`, the closest analogue: zero matches anywhere in `streaming_harness.rs`), and
+`plaintext`, the closest analog: zero matches anywhere in `streaming_harness.rs`), and
 inventing one for a crate this harness structurally cannot audit would misrepresent status
 rather than clarify it.
 

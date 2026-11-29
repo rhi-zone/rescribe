@@ -123,14 +123,14 @@ this is possible depends on the format:
 The API does not distinguish these: callers always receive `Cow<'_, str>` and call
 `.as_ref()` or `.into_owned()` as needed.
 
-### Materialising the AST from events
+### Materializing the AST from events
 
 When collecting events into an `Ast`, text fields must be `.into_owned()` because the
 `Ast` outlives the input slice. This is the **only unavoidable allocation** in the
-materialisation path: tree-node allocations are necessary regardless.
+materialization path: tree-node allocations are necessary regardless.
 
-For non-materialising consumers (search indexers, linters, syntax highlighters),
-`Cow::Borrowed` avoids all text allocations — the most impactful optimisation for
+For non-materializing consumers (search indexers, linters, syntax highlighters),
+`Cow::Borrowed` avoids all text allocations — the most impactful optimization for
 read-only streaming use cases.
 
 ### Source buffer compaction in `StreamingParser`

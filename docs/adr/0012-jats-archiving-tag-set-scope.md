@@ -51,7 +51,7 @@ JATS would be wrong:
   type** (a journal article) with **tightening content-model constraints**: Publishing's
   ~298 elements are (per JATS's own documentation) a subset of Archiving's ~306 with
   stricter rules about what's required/optional/repeatable where; Authoring tightens
-  further. There is no analogue of "SpreadsheetML has cells, WordprocessingML doesn't" —
+  further. There is no analog of "SpreadsheetML has cells, WordprocessingML doesn't" —
   the element names largely coincide across all three.
 
 So the ooxml split exists because wml/sml/pml are different vocabularies sharing common
