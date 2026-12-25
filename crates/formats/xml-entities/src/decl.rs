@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::reference::{Piece, Pieces, name_len, predefined};
+
 /// A single `<!ENTITY ...>` declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityDecl {
@@ -50,7 +52,9 @@ pub enum EntityDeclKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub message: String,
-    /// Byte offset into the subset text the diagnostic pertains to.
+    /// Byte offset into the subset text the diagnostic pertains to. For a
+    /// problem inside a parameter entity's replacement text, the offset of
+    /// the reference in the subset that led to it.
     pub offset: usize,
 }
 
@@ -118,202 +122,254 @@ impl DtdEntities {
     /// If the DOCTYPE has no internal subset (no `[...]`, e.g.
     /// `<!DOCTYPE book SYSTEM "docbookx.dtd">`), returns an empty
     /// [`DtdEntities`] with no diagnostics — that is a completely normal
-    /// document shape, not an error.
+    /// document shape, not an error. A subset whose `]` is missing is parsed
+    /// up to the end of the text, with a diagnostic.
     pub fn parse_doctype(doctype: &str) -> (Self, Vec<Diagnostic>) {
-        match extract_internal_subset(doctype) {
-            Some(subset) => Self::parse_subset(subset),
-            None => (Self::empty(), Vec::new()),
+        let Some((subset, closed)) = extract_internal_subset(doctype) else {
+            return (Self::empty(), Vec::new());
+        };
+        let (out, mut diagnostics) = Self::parse_subset(subset);
+        if !closed {
+            diagnostics.push(Diagnostic {
+                message: "internal subset has no closing ']'".into(),
+                offset: subset.len(),
+            });
         }
+        (out, diagnostics)
     }
 
     /// Parse entity declarations out of an already-isolated internal
     /// subset: the content between the `[` and `]` of a DOCTYPE
     /// declaration, brackets not included.
+    ///
+    /// Parameter-entity references are expanded up to a nesting depth of 64
+    /// and a total of 1 MiB plus the subset's length. Where a limit stops
+    /// expansion, a diagnostic says so, as the result may then lack
+    /// declarations.
     pub fn parse_subset(subset: &str) -> (Self, Vec<Diagnostic>) {
-        let mut out = Self::empty();
-        let mut diagnostics = Vec::new();
-        parse_into(subset, &mut out, &mut diagnostics, 0);
-        (out, diagnostics)
+        let mut parser = SubsetParser {
+            out: Self::empty(),
+            diagnostics: Vec::new(),
+            expanding: Vec::new(),
+            reference_offset: 0,
+            budget: Some(PARAMETER_EXPANSION_ALLOWANCE + subset.len()),
+        };
+        parser.parse(subset);
+        (parser.out, parser.diagnostics)
     }
 }
 
 const MAX_PARAMETER_EXPANSION_DEPTH: usize = 64;
+const PARAMETER_EXPANSION_ALLOWANCE: usize = 1 << 20;
 
-/// Find the bracketed internal subset within a DOCTYPE declaration's text,
-/// respecting quoted literals (a `[` or `]` inside a quoted PUBLIC/SYSTEM
-/// literal doesn't count).
-fn extract_internal_subset(doctype: &str) -> Option<&str> {
-    let bytes = doctype.as_bytes();
-    let mut i = 0;
-    let mut in_quote: Option<u8> = None;
-    let mut start = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match in_quote {
-            Some(q) => {
-                if b == q {
-                    in_quote = None;
-                }
-            }
-            None => match b {
-                b'"' | b'\'' => in_quote = Some(b),
-                b'[' if start.is_none() => start = Some(i + 1),
-                b']' => {
-                    if let Some(s) = start {
-                        return Some(&doctype[s..i]);
+/// Find the internal subset within a DOCTYPE declaration's text, and whether
+/// its `]` is there. Brackets in quoted literals, comments and processing
+/// instructions don't count, nor do quotes in the latter two.
+fn extract_internal_subset(doctype: &str) -> Option<(&str, bool)> {
+    let mut quote = None;
+    let start = 1 + doctype.bytes().position(|b| {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None => return b == b'[',
+        }
+        false
+    })?;
+    let subset = &doctype[start..];
+    let mut cursor = Cursor::new(subset);
+    loop {
+        match cursor.peek() {
+            None => return Some((subset, false)),
+            Some(b']') => return Some((&subset[..cursor.pos], true)),
+            Some(b'<') => match cursor.markup() {
+                Some(markup) => {
+                    if cursor.skip_markup(markup).is_none() {
+                        return Some((subset, false));
                     }
                 }
-                _ => {}
+                None => cursor.advance(1),
             },
+            Some(_) => {
+                cursor.take_while(|b| b != b']' && b != b'<');
+            }
         }
-        i += 1;
     }
-    None
 }
 
-/// Parse declarations from `subset` into `out`, recursing into internally
-/// declared parameter entities (`%name;` where `name` maps to an
-/// [`EntityDeclKind::Internal`] value) up to `depth`. External parameter
-/// entity references are recorded as unexpandable via a diagnostic, never
-/// fetched.
-fn parse_into(
-    subset: &str,
-    out: &mut DtdEntities,
-    diagnostics: &mut Vec<Diagnostic>,
-    depth: usize,
-) {
-    let mut cursor = Cursor::new(subset);
-    while let Some(()) = cursor.skip_whitespace_and_check_more() {
-        if cursor.starts_with("<!--") {
-            if cursor.skip_through("-->").is_none() {
-                diagnostics.push(Diagnostic {
-                    message: "unterminated comment in internal subset".into(),
-                    offset: cursor.pos,
-                });
-                return;
-            }
-        } else if cursor.starts_with("<?") {
-            if cursor.skip_through("?>").is_none() {
-                diagnostics.push(Diagnostic {
-                    message: "unterminated processing instruction in internal subset".into(),
-                    offset: cursor.pos,
-                });
-                return;
-            }
-        } else if cursor.starts_with("<!ENTITY") {
+/// What can start with `<` in a DTD.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Markup {
+    Comment,
+    ProcessingInstruction,
+    /// `<![INCLUDE[...]]>` or `<![IGNORE[...]]>`
+    ConditionalSection,
+    EntityDeclaration,
+    OtherDeclaration,
+}
+
+impl Markup {
+    fn describe(self) -> &'static str {
+        match self {
+            Markup::Comment => "comment",
+            Markup::ProcessingInstruction => "processing instruction",
+            Markup::ConditionalSection => "conditional section",
+            Markup::EntityDeclaration | Markup::OtherDeclaration => "markup declaration",
+        }
+    }
+}
+
+struct SubsetParser {
+    out: DtdEntities,
+    diagnostics: Vec<Diagnostic>,
+    /// The parameter entities whose replacement text is being parsed,
+    /// outermost first.
+    expanding: Vec<String>,
+    /// Where the reference to the outermost of them is in the subset.
+    reference_offset: usize,
+    /// How many more bytes of parameter-entity replacement text may be
+    /// parsed. Nested references could otherwise multiply without bound.
+    /// `None` once a reference exceeded it; no more are expanded then.
+    budget: Option<usize>,
+}
+
+impl SubsetParser {
+    /// `offset` is into the text being parsed.
+    fn diagnose(&mut self, message: impl Into<String>, offset: usize) {
+        let diagnostic = Diagnostic {
+            message: message.into(),
+            offset: if self.expanding.is_empty() {
+                offset
+            } else {
+                self.reference_offset
+            },
+        };
+        // Repeated references in an expansion would all report the same.
+        if self.diagnostics.last() != Some(&diagnostic) {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    /// Parse the declarations in `text`: the subset, or the replacement text
+    /// of the last of `expanding`.
+    fn parse(&mut self, text: &str) {
+        let mut cursor = Cursor::new(text);
+        while let Some(()) = cursor.skip_whitespace_and_check_more() {
             let start = cursor.pos;
-            cursor.advance("<!ENTITY".len());
-            match parse_entity_decl(&mut cursor) {
-                Ok(decl) => {
-                    let is_parameter = decl.is_parameter;
-                    let entry = EntityDecl {
-                        name: decl.name,
-                        kind: decl.kind,
-                    };
-                    if is_parameter {
-                        out.parameter.entry(entry.name.clone()).or_insert(entry);
-                    } else {
-                        out.general.entry(entry.name.clone()).or_insert(entry);
+            if let Some(markup) = cursor.markup() {
+                if markup == Markup::EntityDeclaration {
+                    if self.entity_declaration(&mut cursor) {
+                        continue;
                     }
-                }
-                Err(msg) => {
-                    diagnostics.push(Diagnostic {
-                        message: msg,
-                        offset: start,
-                    });
                     // Best-effort recovery: skip to the next unquoted '>'.
                     if cursor.skip_to_unquoted_close().is_none() {
                         return;
                     }
+                    continue;
                 }
-            }
-        } else if cursor.starts_with("<!") {
-            // <!ELEMENT>, <!ATTLIST>, <!NOTATION>: not our concern, but must
-            // be skipped correctly (respecting quotes) so we don't misparse
-            // an embedded '>' as ending the declaration early.
-            if cursor.skip_to_unquoted_close().is_none() {
-                diagnostics.push(Diagnostic {
-                    message: "unterminated markup declaration in internal subset".into(),
-                    offset: cursor.pos,
-                });
-                return;
-            }
-        } else if cursor.peek() == Some(b'%') {
-            // Top-level parameter-entity reference, e.g. `%isolat1;`.
-            let start = cursor.pos;
-            cursor.advance(1);
-            let name = cursor.take_while(|b| b != b';');
-            if cursor.peek() == Some(b';') {
+                if markup == Markup::ConditionalSection {
+                    self.diagnose(
+                        "conditional section, not allowed in an internal subset; skipped",
+                        start,
+                    );
+                }
+                if cursor.skip_markup(markup).is_none() {
+                    self.diagnose(
+                        format!("unterminated {} in internal subset", markup.describe()),
+                        start,
+                    );
+                    return;
+                }
+            } else if let Some(name) = cursor.take_parameter_reference() {
+                self.expand_parameter_reference(name, start);
+            } else {
+                // Something we don't recognize (stray text, a malformed
+                // %-reference, etc). Skip to where something else may start.
+                let found = cursor.peek_str(16);
                 cursor.advance(1);
+                cursor.take_while(|b| !b.is_ascii_whitespace() && b != b'<' && b != b'%');
+                self.diagnose(
+                    format!("unrecognized content in internal subset: {found:?}"),
+                    start,
+                );
             }
-            expand_parameter_reference(name, out, diagnostics, depth, start);
-        } else {
-            // Something we don't recognize (stray text, %-reference typo,
-            // etc). Advance one byte and keep going rather than looping
-            // forever or aborting the whole parse.
-            diagnostics.push(Diagnostic {
-                message: format!(
-                    "unrecognized content in internal subset: {:?}",
-                    cursor.peek_str(16)
-                ),
-                offset: cursor.pos,
-            });
-            cursor.advance(1);
         }
     }
-}
 
-fn expand_parameter_reference(
-    name: &str,
-    out: &mut DtdEntities,
-    diagnostics: &mut Vec<Diagnostic>,
-    depth: usize,
-    offset: usize,
-) {
-    if name.is_empty() {
-        diagnostics.push(Diagnostic {
-            message: "empty parameter-entity reference '%;'".into(),
-            offset,
-        });
-        return;
-    }
-    if depth >= MAX_PARAMETER_EXPANSION_DEPTH {
-        diagnostics.push(Diagnostic {
-            message: format!(
-                "parameter entity '%{name};' not expanded: maximum expansion depth ({MAX_PARAMETER_EXPANSION_DEPTH}) reached"
-            ),
-            offset,
-        });
-        return;
-    }
-    match out.parameter.get(name).cloned() {
-        Some(EntityDecl {
-            kind: EntityDeclKind::Internal(value),
-            ..
-        }) => {
-            // Parameter entities combining several declarations are a
-            // real-world pattern (e.g. a document assembling entity sets
-            // from several internally-declared parameter entities); expand
-            // it in place.
-            parse_into(&value, out, diagnostics, depth + 1);
+    /// Parse and record the entity declaration at `cursor`. False if it is
+    /// malformed; the cursor is then somewhere inside it.
+    fn entity_declaration(&mut self, cursor: &mut Cursor<'_>) -> bool {
+        let start = cursor.pos;
+        cursor.advance("<!ENTITY".len());
+        let decl = match parse_entity_decl(cursor) {
+            Ok(decl) => decl,
+            Err(message) => {
+                self.diagnose(message, start);
+                return false;
+            }
+        };
+        for warning in decl.warnings {
+            self.diagnose(warning, start);
         }
-        Some(EntityDecl {
-            kind: EntityDeclKind::External { system_id, .. },
-            ..
-        }) => {
-            diagnostics.push(Diagnostic {
-                message: format!(
+        let entry = EntityDecl {
+            name: decl.name,
+            kind: decl.kind,
+        };
+        let declared = if decl.is_parameter {
+            &mut self.out.parameter
+        } else {
+            &mut self.out.general
+        };
+        declared.entry(entry.name.clone()).or_insert(entry);
+        true
+    }
+
+    /// Parse the declarations that `%name;` stands for. A document may
+    /// assemble its entity sets from several parameter entities.
+    fn expand_parameter_reference(&mut self, name: &str, offset: usize) {
+        let value = match self.out.parameter.get(name).map(|decl| &decl.kind) {
+            Some(EntityDeclKind::Internal(value)) => value,
+            Some(EntityDeclKind::External { system_id, .. }) => {
+                // Cut short, as every reference repeats it.
+                let system_id = Cursor::new(system_id).peek_str(200);
+                let message = format!(
                     "parameter entity '%{name};' references external subset '{system_id}', which was not fetched; entities it may declare are not included"
-                ),
-                offset,
-            });
+                );
+                return self.diagnose(message, offset);
+            }
+            None => {
+                let message = format!("parameter entity '%{name};' referenced but not declared");
+                return self.diagnose(message, offset);
+            }
+        };
+        if self.expanding.iter().any(|open| open == name) {
+            let message = format!("parameter entity '%{name};' not expanded: it refers to itself");
+            return self.diagnose(message, offset);
         }
-        None => {
-            diagnostics.push(Diagnostic {
-                message: format!("parameter entity '%{name};' referenced but not declared"),
-                offset,
-            });
+        if self.expanding.len() >= MAX_PARAMETER_EXPANSION_DEPTH {
+            let message = format!(
+                "parameter entity '%{name};' not expanded: maximum expansion depth ({MAX_PARAMETER_EXPANSION_DEPTH}) reached"
+            );
+            return self.diagnose(message, offset);
         }
+        let Some(budget) = self.budget else {
+            // Already reported.
+            return;
+        };
+        self.budget = budget.checked_sub(value.len());
+        if self.budget.is_none() {
+            let message = format!(
+                "parameter entity '%{name};' not expanded, nor any referenced after it: the subset's parameter entities expand to too much text"
+            );
+            return self.diagnose(message, offset);
+        }
+        let value = value.clone();
+        if self.expanding.is_empty() {
+            self.reference_offset = offset;
+        }
+        self.expanding.push(name.to_string());
+        self.parse(&value);
+        self.expanding.pop();
     }
 }
 
@@ -321,6 +377,8 @@ struct ParsedEntityDecl {
     name: String,
     is_parameter: bool,
     kind: EntityDeclKind,
+    /// Problems that don't keep the declaration from being understood.
+    warnings: Vec<String>,
 }
 
 fn parse_entity_decl(cursor: &mut Cursor<'_>) -> Result<ParsedEntityDecl, String> {
@@ -339,6 +397,7 @@ fn parse_entity_decl(cursor: &mut Cursor<'_>) -> Result<ParsedEntityDecl, String
     let name = name.to_string();
     cursor.skip_ws();
 
+    let mut warnings = Vec::new();
     let kind = if cursor.starts_with("SYSTEM") || cursor.starts_with("PUBLIC") {
         let is_public = cursor.starts_with("PUBLIC");
         cursor.advance(if is_public {
@@ -375,7 +434,7 @@ fn parse_entity_decl(cursor: &mut Cursor<'_>) -> Result<ParsedEntityDecl, String
         }
     } else if cursor.peek() == Some(b'"') || cursor.peek() == Some(b'\'') {
         let raw = cursor.take_quoted_literal("entity value")?;
-        EntityDeclKind::Internal(expand_char_refs(&raw))
+        EntityDeclKind::Internal(replacement_text(&raw, &name, &mut warnings))
     } else {
         return Err(format!(
             "expected SYSTEM, PUBLIC, or a quoted literal after entity name '{name}'"
@@ -390,73 +449,74 @@ fn parse_entity_decl(cursor: &mut Cursor<'_>) -> Result<ParsedEntityDecl, String
     }
     cursor.advance(1);
 
+    if !is_parameter
+        && let Some(c) = predefined(&name)
+        && !declares_predefined(&kind, c)
+    {
+        warnings.push(format!(
+            "declaration of the predefined entity '{name}' as something else; it keeps its meaning"
+        ));
+    }
+
     Ok(ParsedEntityDecl {
         name,
         is_parameter,
         kind,
+        warnings,
     })
 }
 
-/// Expand numeric character references (`&#60;`, `&#x3C;`) in an entity's
-/// literal value. Per the XML spec these are resolved when the *containing*
-/// entity is declared ("included as literal" processing for character
-/// references), unlike general-entity references (`&name;`) which stay
-/// literal until the entity itself is expanded.
-fn expand_char_refs(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'&' && bytes.get(i + 1) == Some(&b'#') {
-            let mut j = i + 2;
-            let hex = bytes.get(j) == Some(&b'x') || bytes.get(j) == Some(&b'X');
-            if hex {
-                j += 1;
-            }
-            let digits_start = j;
-            while j < bytes.len() && bytes[j] != b';' {
-                j += 1;
-            }
-            let digits = &input[digits_start..j.min(input.len())];
-            let value = if hex {
-                u32::from_str_radix(digits, 16).ok()
-            } else {
-                digits.parse::<u32>().ok()
-            };
-            if j < bytes.len()
-                && bytes[j] == b';'
-                && !digits.is_empty()
-                && let Some(ch) = value.and_then(char::from_u32)
-            {
-                out.push(ch);
-                i = j + 1;
-                continue;
-            }
-            // Not a well-formed numeric char ref after all; keep verbatim.
-            out.push('&');
-            i += 1;
-        } else {
-            // Copy one UTF-8 char at a time to stay on char boundaries.
-            let ch_len = utf8_char_len(bytes[i]);
-            out.push_str(&input[i..(i + ch_len).min(input.len())]);
-            i += ch_len;
-        }
-    }
-    out
+/// Whether `kind` is a declaration of the predefined entity for `c` that
+/// section 4.6 allows: as the character, which `<` and `&` can't be, or as a
+/// reference to it.
+fn declares_predefined(kind: &EntityDeclKind, c: char) -> bool {
+    let EntityDeclKind::Internal(value) = kind else {
+        return false;
+    };
+    let mut pieces = Pieces::new(value);
+    let matches = match pieces.next() {
+        Some(Piece::Char(found)) => found == c,
+        Some(Piece::Text(found)) => c != '<' && found.chars().eq([c]),
+        _ => false,
+    };
+    matches && pieces.next().is_none()
 }
 
-fn utf8_char_len(first_byte: u8) -> usize {
-    if first_byte & 0b1000_0000 == 0 {
-        1
-    } else if first_byte & 0b1110_0000 == 0b1100_0000 {
-        2
-    } else if first_byte & 0b1111_0000 == 0b1110_0000 {
-        3
-    } else if first_byte & 0b1111_1000 == 0b1111_0000 {
-        4
-    } else {
-        1
+/// The replacement text of an entity declared with the literal value
+/// `literal` (section 4.5): character references are replaced now,
+/// general-entity references only when the entity itself is referenced.
+/// Malformed references stay as they are.
+fn replacement_text(literal: &str, name: &str, warnings: &mut Vec<String>) -> String {
+    let mut out = String::with_capacity(literal.len());
+    let mut stray_ampersand = false;
+    for piece in Pieces::new(literal) {
+        match piece {
+            Piece::Text(text) => out.push_str(text),
+            Piece::Char(c) => out.push(c),
+            Piece::Entity(entity) => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
+            Piece::StrayAmpersand => {
+                stray_ampersand = true;
+                out.push('&');
+            }
+        }
     }
+    if stray_ampersand {
+        warnings.push(format!(
+            "'&' that doesn't start a reference in the value of entity '{name}'; kept as text"
+        ));
+    }
+    // Parameter-entity references can't be inside declarations in an
+    // internal subset (section 2.8).
+    if literal.contains('%') {
+        warnings.push(format!(
+            "'%' in the value of entity '{name}', not allowed in an internal subset; kept as text"
+        ));
+    }
+    out
 }
 
 /// A minimal byte-oriented cursor over `&str` input. Kept private: this is
@@ -520,6 +580,46 @@ impl<'a> Cursor<'a> {
         } else {
             Some(())
         }
+    }
+
+    /// What markup starts here, if any.
+    fn markup(&self) -> Option<Markup> {
+        [
+            ("<!--", Markup::Comment),
+            ("<?", Markup::ProcessingInstruction),
+            ("<![", Markup::ConditionalSection),
+            ("<!ENTITY", Markup::EntityDeclaration),
+            ("<!", Markup::OtherDeclaration),
+        ]
+        .into_iter()
+        .find_map(|(open, markup)| self.starts_with(open).then_some(markup))
+    }
+
+    /// Skip the markup starting here, which is a `markup`. `None` if it
+    /// doesn't end.
+    fn skip_markup(&mut self, markup: Markup) -> Option<()> {
+        // The end can't overlap the start: `<!-->` is no complete comment.
+        let (open, close) = match markup {
+            Markup::Comment => ("<!--", "-->"),
+            Markup::ProcessingInstruction => ("<?", "?>"),
+            Markup::ConditionalSection => ("<![", "]]>"),
+            Markup::EntityDeclaration | Markup::OtherDeclaration => {
+                return self.skip_to_unquoted_close();
+            }
+        };
+        self.advance(open.len());
+        self.skip_through(close)
+    }
+
+    /// Take `%name;`, giving the name. Takes nothing if that isn't here.
+    fn take_parameter_reference(&mut self) -> Option<&'a str> {
+        let after = self.rest().strip_prefix('%')?;
+        let name = &after[..name_len(after)];
+        if name.is_empty() || !after[name.len()..].starts_with(';') {
+            return None;
+        }
+        self.advance(name.len() + 2);
+        Some(name)
     }
 
     fn skip_through(&mut self, end_marker: &str) -> Option<()> {
@@ -788,5 +888,191 @@ mod tests {
             entities.get("ok").unwrap().kind,
             EntityDeclKind::Internal("value".into())
         );
+    }
+
+    fn internal(entities: &DtdEntities, name: &str) -> String {
+        match entities.get(name).map(|decl| &decl.kind) {
+            Some(EntityDeclKind::Internal(value)) => value.clone(),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn self_referential_parameter_entity_terminates_with_diagnostic() {
+        // The literal reference is reported when declared; the escaped one
+        // is what makes a well-formed declaration recursive.
+        for value in ["%a;%a;", "&#37;a;&#37;a;"] {
+            let (entities, diags) = DtdEntities::parse_subset(&format!(
+                r#"<!ENTITY % a "{value}"> %a; <!ENTITY after "x">"#
+            ));
+            assert!(
+                diags.iter().any(|d| d.message.contains("refers to itself")),
+                "{diags:?}"
+            );
+            assert_eq!(internal(&entities, "after"), "x");
+        }
+    }
+
+    #[test]
+    fn mutually_recursive_parameter_entities_terminate_with_diagnostic() {
+        let (_, diags) = DtdEntities::parse_subset(
+            r#"<!ENTITY % a "&#37;b;&#37;b;"><!ENTITY % b "&#37;a;&#37;a;"> %a;"#,
+        );
+        assert!(!diags.is_empty());
+        assert!(diags.iter().all(|d| d.message.contains("refers to itself")));
+    }
+
+    #[test]
+    fn multiplying_parameter_entities_hit_a_reported_limit() {
+        let mut subset = String::from("<!ENTITY % e0 ' '>");
+        for i in 1..60 {
+            let p = i - 1;
+            subset.push_str(&format!("<!ENTITY % e{i} '&#37;e{p};&#37;e{p};'>"));
+        }
+        subset.push_str("%e59; <!ENTITY after 'x'>");
+        let (entities, diags) = DtdEntities::parse_subset(&subset);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(diags[0].message.contains("too much text"));
+        assert_eq!(diags[0].offset, subset.find("%e59;").unwrap());
+        assert_eq!(internal(&entities, "after"), "x");
+    }
+
+    #[test]
+    fn deep_parameter_entities_hit_a_reported_limit() {
+        let mut subset = String::from("<!ENTITY % e0 '<!ENTITY deep \"x\">'>");
+        for i in 1..100 {
+            subset.push_str(&format!("<!ENTITY % e{i} '&#37;e{};'>", i - 1));
+        }
+        let (entities, diags) = DtdEntities::parse_subset(&format!("{subset}%e63;"));
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(internal(&entities, "deep"), "x");
+        let (entities, diags) = DtdEntities::parse_subset(&format!("{subset}%e64;"));
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(diags[0].message.contains("maximum expansion depth"));
+        assert!(entities.is_empty());
+    }
+
+    #[test]
+    fn parameter_entity_can_be_referenced_repeatedly() {
+        let (entities, diags) = DtdEntities::parse_subset(
+            r#"<!ENTITY % in "<!ENTITY x 'y'>"><!ENTITY % out "&#37;in; &#37;in;"> %out; %in;"#,
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(internal(&entities, "x"), "y");
+    }
+
+    #[test]
+    fn spec_appendix_d_examples() {
+        let (entities, diags) = DtdEntities::parse_subset(
+            r#"<!ELEMENT test (#PCDATA) >
+            <!ENTITY % xx '&#37;zz;'>
+            <!ENTITY % zz '&#60;!ENTITY tricky "error-prone" >' >
+            %xx;"#,
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(internal(&entities, "tricky"), "error-prone");
+    }
+
+    #[test]
+    fn percent_sign_without_a_reference_does_not_swallow_declarations() {
+        for stray in ["%", "% x;", "%x", "%;"] {
+            let (entities, diags) =
+                DtdEntities::parse_subset(&format!(r#"{stray} <!ENTITY a "b"> <!ENTITY c "d">"#));
+            assert!(!diags.is_empty(), "{stray}");
+            assert_eq!(internal(&entities, "a"), "b");
+        }
+    }
+
+    #[test]
+    fn problems_in_an_expansion_are_located_at_the_reference() {
+        let subset = r#"<!ENTITY % a "        junk">   %a;"#;
+        let (_, diags) = DtdEntities::parse_subset(subset);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].offset, subset.find("%a;").unwrap());
+    }
+
+    #[test]
+    fn parse_doctype_ignores_quotes_and_brackets_in_comments_and_instructions() {
+        for before in ["<!-- don't ]> -->", "<?p isn't ]> ?>", "<!-- \" -->"] {
+            let (entities, diags) = DtdEntities::parse_doctype(&format!(
+                r#"a SYSTEM "it's[" [ {before} <!ENTITY e "]>'"> ] "#
+            ));
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(internal(&entities, "e"), "]>'");
+        }
+    }
+
+    #[test]
+    fn parse_doctype_reports_unclosed_subset() {
+        let (entities, diags) = DtdEntities::parse_doctype(r#"a [ <!ENTITY e "x"> "#);
+        assert_eq!(internal(&entities, "e"), "x");
+        assert_eq!(diags.len(), 1);
+        assert!(diags[0].message.contains("']'"));
+    }
+
+    #[test]
+    fn comment_end_does_not_overlap_its_start() {
+        let (entities, diags) = DtdEntities::parse_subset(
+            r#"<!--> <!ENTITY a "x"> --> <?> <!ENTITY b "x"> ?> <!ENTITY c "x">"#,
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(entities.len(), 1);
+        assert_eq!(internal(&entities, "c"), "x");
+    }
+
+    #[test]
+    fn conditional_section_is_skipped_with_diagnostic() {
+        let (entities, diags) =
+            DtdEntities::parse_doctype(r#"a [ <![IGNORE[ <!ENTITY a "x"> ]]> <!ENTITY b "y"> ]"#);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(entities.get("a").is_none());
+        assert_eq!(internal(&entities, "b"), "y");
+    }
+
+    #[test]
+    fn malformed_references_in_a_value_are_kept_and_reported() {
+        for value in ["a & b", "&#0;", "&#+65;", "&#X41;", "100%", "%pe;"] {
+            let (entities, diags) = DtdEntities::parse_subset(&format!(r#"<!ENTITY e "{value}">"#));
+            assert_eq!(diags.len(), 1, "{value}: {diags:?}");
+            assert_eq!(internal(&entities, "e"), value);
+        }
+    }
+
+    #[test]
+    fn redeclaring_a_predefined_entity_is_reported_if_it_differs() {
+        // The declarations that section 4.6 gives.
+        let (_, diags) = DtdEntities::parse_subset(
+            r#"<!ENTITY lt "&#38;#60;"> <!ENTITY gt "&#62;"> <!ENTITY amp "&#38;#38;">
+            <!ENTITY apos "&#39;"> <!ENTITY quot "&#34;">"#,
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        for wrong in [
+            "<!ENTITY lt '&#60;'>",
+            "<!ENTITY gt 'x'>",
+            "<!ENTITY amp SYSTEM 'x'>",
+        ] {
+            assert_eq!(DtdEntities::parse_subset(wrong).1.len(), 1, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn long_malformed_input_takes_linear_time() {
+        let n = 1 << 20;
+        let (_, diags) = DtdEntities::parse_subset(&format!("<!ENTITY a '{}'>", "&#".repeat(n)));
+        assert_eq!(diags.len(), 1);
+        let (_, diags) = DtdEntities::parse_subset(&"x".repeat(n));
+        assert_eq!(diags.len(), 1);
+    }
+
+    #[test]
+    fn long_system_id_is_not_repeated_in_full() {
+        let subset = format!(
+            "<!ENTITY % a SYSTEM '{}'> {}",
+            "x".repeat(1 << 16),
+            "%a;".repeat(1000)
+        );
+        let (_, diags) = DtdEntities::parse_subset(&subset);
+        assert_eq!(diags.len(), 1000);
+        assert!(diags.iter().all(|d| d.message.len() < 1000));
     }
 }

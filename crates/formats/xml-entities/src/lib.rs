@@ -35,6 +35,11 @@
 //! lossless converter (or any other tool that must not silently drop
 //! content) can raw-preserve the original reference text.
 //!
+//! Hostile declarations can't make this crate hang or exhaust memory:
+//! expansion is limited in depth and size. Whatever a limit leaves out is
+//! reported, in the [`Diagnostic`]s for parameter entities and as a
+//! [`ResolveError`] from [`EntityResolver::try_resolve`] for general ones.
+//!
 //! # What this crate does not do
 //!
 //! - **Not a DTD validator.** Element content models, attribute lists, and
@@ -51,9 +56,10 @@
 //!   (implied tags, markup minimization, etc.) is out of scope.
 
 mod decl;
+mod reference;
 mod resolve;
 mod standard;
 
 pub use decl::{Diagnostic, DtdEntities, EntityDecl, EntityDeclKind};
-pub use resolve::{EntityResolver, Resolution, Source};
+pub use resolve::{EntityResolver, Resolution, ResolveError, Source};
 pub use standard::{resolve_standard, standard_table_len};
