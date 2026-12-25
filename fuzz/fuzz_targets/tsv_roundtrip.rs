@@ -1,67 +1,48 @@
 #![no_main]
 //! TSV roundtrip fuzz target.
 //!
-//! Generates an arbitrary TsvDoc, emits it to TSV text, parses it back,
-//! strips spans, and asserts the result is equal to the original.
-//!
 //! Direction: arbitrary TsvDoc → emit → parse → strip_spans → assert equal
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use tsv_fmt::{Cell, Row, Span, TsvDoc};
-
-#[derive(Arbitrary, Debug)]
-struct FuzzCell {
-    value: String,
-}
+use tsv_fmt::{Cell, LineEnding, Row, Span, TsvDoc};
 
 #[derive(Arbitrary, Debug)]
 struct FuzzRow {
-    cells: Vec<FuzzCell>,
+    first: String,
+    rest: Vec<String>,
+    line_ending: u8,
 }
 
-fn sanitise(s: &str) -> String {
-    // Strip control chars (tabs, newlines, nulls) that would break TSV parsing
-    s.chars()
-        .filter(|c| !matches!(*c, '\x00'..='\x1f'))
-        .collect()
+/// TSV cannot represent tabs and line breaks in a cell, nor U+FEFF at the
+/// start of a document.
+fn cell(value: String) -> Cell {
+    Cell {
+        value: value.replace(['\t', '\r', '\n', '\u{feff}'], ""),
+        span: Span::NONE,
+    }
 }
 
-fuzz_target!(|rows: Vec<FuzzRow>| {
+fuzz_target!(|input: (bool, Vec<FuzzRow>)| {
+    let (bom, rows) = input;
     let doc = TsvDoc {
         rows: rows
             .into_iter()
-            .filter_map(|r| {
-                let cells: Vec<Cell> = r
-                    .cells
-                    .into_iter()
-                    .map(|c| Cell { value: sanitise(&c.value), span: Span::NONE })
-                    .collect();
-                if cells.is_empty() {
-                    return None;
-                }
-                // The parser skips any line where line.trim().is_empty().
-                // Mirror that check here: join cells with \t and trim.
-                let joined: String =
-                    cells.iter().map(|c| c.value.as_str()).collect::<Vec<_>>().join("\t");
-                if joined.trim().is_empty() {
-                    return None;
-                }
-                Some(Row { cells, span: Span::NONE })
+            .map(|row| Row {
+                cells: std::iter::once(row.first).chain(row.rest).map(cell).collect(),
+                // A CR before an empty row ending in LF would read as CRLF.
+                line_ending: if row.line_ending % 2 == 0 {
+                    LineEnding::Lf
+                } else {
+                    LineEnding::CrLf
+                },
+                span: Span::NONE,
             })
             .collect(),
+        bom,
         span: Span::NONE,
     };
-
-    let tsv_text = tsv_fmt::emit(&doc);
-
-    let (parsed, _diags) = tsv_fmt::parse(&tsv_text);
-    let parsed = parsed.strip_spans();
-    let expected = doc.strip_spans();
-
-    assert_eq!(
-        expected,
-        parsed,
-        "TSV roundtrip mismatch\n  emitted: {tsv_text:?}"
-    );
+    let text = tsv_fmt::emit(&doc);
+    let parsed = tsv_fmt::parse(&text).0.strip_spans();
+    assert_eq!(doc, parsed, "emitted: {text:?}");
 });

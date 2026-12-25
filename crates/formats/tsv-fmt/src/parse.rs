@@ -1,70 +1,78 @@
-//! TSV parser.
+//! TSV AST parser.
 
-use crate::ast::{Cell, Diagnostic, Row, Span, TsvDoc};
+use crate::ast::{Cell, Diagnostic, LineEnding, Row, Severity, Span, TsvDoc};
+use crate::scan::{Scanner, Sink};
 
-/// Parse a TSV string into a [`TsvDoc`]. Infallible — never panics or returns an error.
-pub fn parse(input: &str) -> (TsvDoc, Vec<Diagnostic>) {
-    let mut rows = Vec::new();
+/// Parse TSV input into a [`TsvDoc`]. Infallible.
+pub fn parse<I: AsRef<[u8]> + ?Sized>(input: &I) -> (TsvDoc, Vec<Diagnostic>) {
+    let input = input.as_ref();
+    let mut scanner = Scanner::new();
+    let mut builder = Builder {
+        input,
+        doc: TsvDoc {
+            span: Span::new(0, input.len()),
+            ..TsvDoc::default()
+        },
+        row: Row::default(),
+        columns: None,
+        diagnostics: Vec::new(),
+    };
+    while scanner.advance(input, true, &mut builder) {}
+    (builder.doc, builder.diagnostics)
+}
 
-    for line in input.lines() {
-        if line.trim().is_empty() {
-            continue;
+struct Builder<'a> {
+    input: &'a [u8],
+    doc: TsvDoc,
+    row: Row,
+    /// Fields in the first row; every record must have as many.
+    columns: Option<usize>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl Sink for Builder<'_> {
+    fn start_document(&mut self, bom: bool) {
+        self.doc.bom = bom;
+    }
+
+    fn start_row(&mut self, start: usize) {
+        self.row.span.start = start;
+    }
+
+    fn field(&mut self, start: usize, end: usize) {
+        let span = Span::new(start, end);
+        let raw = &self.input[start..end];
+        if std::str::from_utf8(raw).is_err() {
+            self.diagnostics.push(
+                Diagnostic::new(Severity::Error, "invalid UTF-8 was replaced with U+FFFD")
+                    .with_span(span)
+                    .with_code("tsv::invalid-utf8"),
+            );
         }
-
-        let cells = parse_tsv_line(line);
-        rows.push(Row {
-            cells,
-            span: Span::NONE,
+        self.row.cells.push(Cell {
+            value: String::from_utf8_lossy(raw).into_owned(),
+            span,
         });
     }
 
-    (
-        TsvDoc {
-            rows,
-            span: Span::NONE,
-        },
-        Vec::new(),
-    )
-}
-
-fn parse_tsv_line(line: &str) -> Vec<Cell> {
-    // TSV is simpler than CSV - just split on tabs
-    // Quoted fields can contain tabs and newlines
-    let mut cells = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        match c {
-            '"' if !in_quotes => {
-                in_quotes = true;
-            }
-            '"' if in_quotes => {
-                // Check for escaped quote
-                if chars.peek() == Some(&'"') {
-                    current.push('"');
-                    chars.next();
-                } else {
-                    in_quotes = false;
-                }
-            }
-            '\t' if !in_quotes => {
-                cells.push(Cell {
-                    value: current.clone(),
-                    span: Span::NONE,
-                });
-                current.clear();
-            }
-            _ => {
-                current.push(c);
-            }
+    fn end_row(&mut self, ending: LineEnding, end: usize) {
+        let mut row = std::mem::take(&mut self.row);
+        row.line_ending = ending;
+        row.span.end = end;
+        let count = row.cells.len();
+        let expected = *self.columns.get_or_insert(count);
+        if count != expected {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    Severity::Warning,
+                    format!("row has {count} fields, the first row has {expected}"),
+                )
+                .with_span(row.span)
+                .with_code("tsv::field-count"),
+            );
         }
+        self.doc.rows.push(row);
     }
 
-    cells.push(Cell {
-        value: current,
-        span: Span::NONE,
-    });
-    cells
+    fn end_document(&mut self) {}
 }

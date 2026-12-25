@@ -1,0 +1,8 @@
+{
+  "description": "A trailing tab is followed by an empty field",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "" } }
+  ]
+}

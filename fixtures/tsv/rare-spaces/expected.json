@@ -1,0 +1,8 @@
+{
+  "description": "Spaces are part of a field",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": " x " } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "  " } }
+  ]
+}

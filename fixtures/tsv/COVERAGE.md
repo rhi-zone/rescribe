@@ -21,56 +21,56 @@ for the first row and `table_cell` cells for data rows.
 
 - [x] basic table (header + data rows) — `basic`
 - [x] three-column table — `three-columns`
-- [ ] single-column table — (missing)
-- [ ] table with a single data row — (missing)
-- [ ] table with many columns — (missing)
+- [x] single-column table — `single-column`
+- [x] table with a single data row — `single-row`
+- [x] table with many columns — `many-columns`
 
 ## Header handling
 
 - [x] first row as header (table_header cells) — `basic`
 - [x] header-only (no data rows) — `adv-header-only`
-- [ ] no header (all rows as data) — (missing)
+- [ ] no header (all rows as data) — (the format does not mark headers; the first row is always the header)
 
 ## Field/cell types
 
 - [x] plain unquoted text — `basic`
 - [x] empty field — `rare-empty-field`
-- [x] quoted field containing tab — `rare-quoted-tab`
-- [ ] field containing newline — (missing)
-- [ ] field containing only whitespace — (missing)
-- [ ] numeric field (stored as text) — `basic` (age column)
-- [ ] field with leading/trailing whitespace — (missing)
+- [x] tab between quotes separates fields (TSV has no quoting) — `rare-quoted-tab`
+- [x] field containing only whitespace — `rare-spaces`
+- [x] numeric field (stored as text) — `basic`
+- [x] field with leading/trailing whitespace — `rare-spaces`
 
 ## Delimiter / encoding
 
-- [ ] CRLF line endings — (missing)
-- [ ] LF-only line endings — `basic`
-- [ ] file with BOM — (missing)
-- [ ] UTF-8 encoded field values — (missing)
+- [x] CRLF line endings — `rare-crlf`
+- [x] LF-only line endings — `basic`
+- [x] file with BOM — `rare-bom`
+- [x] UTF-8 encoded field values — `utf8`
 
 ## Edge cases
 
 - [x] empty file — `adv-empty`
 - [x] empty field value — `rare-empty-field`
-- [ ] trailing tab (empty last field) — (missing)
-- [ ] rows with different column counts — (missing)
-- [ ] file with only a newline — (missing)
+- [x] trailing tab (empty last field) — `rare-trailing-tab`
+- [x] rows with different column counts — `adv-uneven-rows`
+- [x] file with only a newline — `adv-only-newline`
+- [x] blank line between rows — `rare-blank-line`
 
 ## Composition (integration)
 
-- [ ] table with empty cells interspersed — (missing)
-- [ ] header and data rows with whitespace-only cells — (missing)
+- [x] table with empty cells interspersed — `integration-empty-cells`
+- [x] header and data rows with whitespace-only cells — `rare-whitespace-cells`
 
 ## Adversarial
 
 - [x] empty file — `adv-empty`
 - [x] header row with no data rows — `adv-header-only`
-- [ ] row with more fields than header — (missing)
-- [ ] row with fewer fields than header — (missing)
-- [ ] non-UTF-8 bytes in field — (missing)
+- [x] row with more fields than header — `adv-uneven-rows`
+- [x] row with fewer fields than header — `adv-uneven-rows`
+- [ ] non-UTF-8 bytes in field — (the fixture runner only passes on UTF-8 input; tested in the crate)
 
 ## Pathological
 
-- [ ] table with 10,000 rows — (missing)
-- [ ] table with 1,000 columns — (missing)
-- [ ] single field containing 1 MB of text — (missing)
+- [x] table with 10,000 rows — `path-many-rows`
+- [x] table with 1,000 columns — `path-many-columns`
+- [x] single field containing 1 MB of text — `path-long-field`

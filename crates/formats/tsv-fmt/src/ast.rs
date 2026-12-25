@@ -1,94 +1,73 @@
 //! TSV AST types.
 
-// ── Span / Diagnostic ─────────────────────────────────────────────────────────
+pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Span {
-    pub start: usize,
-    pub end: usize,
+/// How a row ends in the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LineEnding {
+    #[default]
+    Lf,
+    CrLf,
+    /// A blank row ending in `Lf` cannot follow: the two would read as `CrLf`.
+    Cr,
+    /// End of input. The writer only honors this on the last row.
+    None,
 }
 
-impl Span {
-    pub const NONE: Span = Span { start: 0, end: 0 };
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Severity {
-    Warning,
-    Error,
-}
-
-#[derive(Debug, Clone)]
-pub struct Diagnostic {
-    pub severity: Severity,
-    pub message: String,
-    pub span: Span,
-}
-
-impl Diagnostic {
-    pub fn warning(message: impl Into<String>, span: Span) -> Self {
-        Self {
-            severity: Severity::Warning,
-            message: message.into(),
-            span,
-        }
-    }
-
-    pub fn error(message: impl Into<String>, span: Span) -> Self {
-        Self {
-            severity: Severity::Error,
-            message: message.into(),
-            span,
+impl LineEnding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            LineEnding::Lf => "\n",
+            LineEnding::CrLf => "\r\n",
+            LineEnding::Cr => "\r",
+            LineEnding::None => "",
         }
     }
 }
-
-// ── AST ───────────────────────────────────────────────────────────────────────
 
 /// A parsed TSV document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TsvDoc {
     pub rows: Vec<Row>,
+    /// Whether the input starts with a UTF-8 byte order mark.
+    pub bom: bool,
     pub span: Span,
 }
 
 impl TsvDoc {
-    pub fn strip_spans(self) -> Self {
-        TsvDoc {
-            rows: self.rows.into_iter().map(Row::strip_spans).collect(),
-            span: Span::NONE,
+    pub fn strip_spans(mut self) -> Self {
+        self.span = Span::NONE;
+        for row in &mut self.rows {
+            row.span = Span::NONE;
+            for cell in &mut row.cells {
+                cell.span = Span::NONE;
+            }
         }
+        self
     }
 }
 
 /// A single row in a TSV document.
+///
+/// Parsed rows have at least one cell: a blank line is one empty cell. A row
+/// without cells is written as a blank line too.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub cells: Vec<Cell>,
+    pub line_ending: LineEnding,
+    /// Includes the line ending.
     pub span: Span,
-}
-
-impl Row {
-    pub fn strip_spans(self) -> Self {
-        Row {
-            cells: self.cells.into_iter().map(Cell::strip_spans).collect(),
-            span: Span::NONE,
-        }
-    }
 }
 
 /// A single cell in a TSV row.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cell {
+    /// The field, verbatim. TSV cannot represent tabs, CR or LF in a field;
+    /// the writer replaces each with a space.
+    ///
+    /// U+FEFF at the start of a document without [`TsvDoc::bom`] reads back as
+    /// a byte order mark, for lack of any way to escape it.
     pub value: String,
+    /// Empty for an empty field.
     pub span: Span,
-}
-
-impl Cell {
-    pub fn strip_spans(self) -> Self {
-        Cell {
-            value: self.value,
-            span: Span::NONE,
-        }
-    }
 }

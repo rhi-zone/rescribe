@@ -1,0 +1,10 @@
+{
+  "description": "Fields with characters outside ASCII",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "naïve" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "日本語" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "😀" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "e" } }
+  ]
+}

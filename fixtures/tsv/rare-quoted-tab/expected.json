@@ -1,18 +1,13 @@
 {
-  "description": "TSV with a tab character inside a quoted field",
+  "description": "Quotes are ordinary characters: a tab between them still separates fields (IANA text/tab-separated-values)",
   "category": "rare",
   "assertions": [
-    { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
     { "path": "/0/0/0", "kind": "table_header" },
-    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Name" } },
-    { "path": "/0/0/1", "kind": "table_header" },
     { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Note" } },
-    { "path": "/0/1", "kind": "table_row" },
-    { "path": "/0/1/0", "kind": "table_cell" },
+    { "path": "/0/1", "kind": "table_row", "children_count": 3 },
     { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Alice" } },
-    { "path": "/0/1/1", "kind": "table_cell" },
-    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "Hello\tworld" } }
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "\"Hello" } },
+    { "path": "/0/1/2/0", "kind": "text", "props": { "content": "world\"" } }
   ]
 }

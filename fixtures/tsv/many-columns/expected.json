@@ -1,0 +1,10 @@
+{
+  "description": "Twelve columns",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 12 },
+    { "path": "/0/0/11/0", "kind": "text", "props": { "content": "l" } },
+    { "path": "/0/1/11/0", "kind": "text", "props": { "content": "12" } }
+  ]
+}

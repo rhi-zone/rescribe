@@ -1,0 +1,9 @@
+{
+  "description": "1,000 columns",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 1000 },
+    { "path": "/0/0/999/0", "kind": "text", "props": { "content": "c1000" } },
+    { "path": "/0/1/999/0", "kind": "text", "props": { "content": "1000" } }
+  ]
+}

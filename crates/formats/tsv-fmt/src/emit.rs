@@ -1,30 +1,30 @@
-//! TSV emitter.
+//! TSV AST emitter.
 
 use crate::ast::TsvDoc;
+use crate::events::Event;
+use crate::writer::Writer;
+use std::borrow::Cow;
 
-/// Convert a [`TsvDoc`] into a TSV string.
+/// Convert a [`TsvDoc`] into TSV text.
 pub fn emit(doc: &TsvDoc) -> String {
-    let mut output = String::new();
-
-    for row in &doc.rows {
-        let fields: Vec<String> = row
-            .cells
-            .iter()
-            .map(|cell| escape_tsv_field(&cell.value))
-            .collect();
-        output.push_str(&fields.join("\t"));
-        output.push('\n');
-    }
-
-    output
+    // The writer only ever passes on whole `str`s.
+    String::from_utf8(emit_bytes(doc)).expect("TSV output is UTF-8")
 }
 
-fn escape_tsv_field(field: &str) -> String {
-    // TSV escaping: if field contains tab, newline, or quote, wrap in quotes
-    if field.contains('\t') || field.contains('"') || field.contains('\n') {
-        let escaped = field.replace('"', "\"\"");
-        format!("\"{}\"", escaped)
-    } else {
-        field.to_string()
+pub(crate) fn emit_bytes(doc: &TsvDoc) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    writer.write_event(Event::StartDocument { bom: doc.bom });
+    for row in &doc.rows {
+        writer.write_event(Event::StartRow);
+        for cell in &row.cells {
+            writer.write_event(Event::Cell {
+                value: Cow::Borrowed(&cell.value),
+            });
+        }
+        writer.write_event(Event::EndRow {
+            line_ending: row.line_ending,
+        });
     }
+    writer.write_event(Event::EndDocument);
+    writer.finish()
 }
