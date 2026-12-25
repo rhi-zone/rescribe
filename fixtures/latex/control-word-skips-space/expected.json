@@ -1,0 +1,12 @@
+{
+  "description": "Whitespace after a control word or control space is not text, including one line end and the indentation after it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\LaTeX\n  " } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "is" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\ " } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "here" } }
+  ]
+}

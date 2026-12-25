@@ -1,0 +1,11 @@
+{
+  "description": "\\newcommand* with an unbraced name",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand*\\g[1]{#1}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\g{a}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "\\edef defines a command with parameters, local to the group",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "span", "children_count": 3, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x{a}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } }
+  ]
+}

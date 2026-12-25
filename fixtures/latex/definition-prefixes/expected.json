@@ -1,0 +1,12 @@
+{
+  "description": "\\long, \\outer, and \\protected before \\def do not change what it defines",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 10 },
+    { "path": "/0/6", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x{a}" } },
+    { "path": "/0/7", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\y{b}" } },
+    { "path": "/0/8", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\z{c}" } },
+    { "path": "/0/9", "kind": "text", "props": { "content": "d" } }
+  ]
+}

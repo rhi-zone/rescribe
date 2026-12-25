@@ -1,11 +1,11 @@
 {
-  "description": "A %-comment becomes its own raw_block between the surrounding text paragraphs",
+  "description": "A comment, with the line end it removes, is raw_inline inside the paragraph: TeX joins the text on both sides",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
     { "path": "/0/0", "kind": "text", "props": { "content": "before" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "%a note\n" } },
-    { "path": "/2", "kind": "paragraph" },
-    { "path": "/2/0", "kind": "text", "props": { "content": "after" } }
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "%a note\n" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "after" } }
   ]
 }

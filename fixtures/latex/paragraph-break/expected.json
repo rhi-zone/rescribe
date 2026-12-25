@@ -1,0 +1,10 @@
+{
+  "description": "A single line end is a space; a line with only blanks ends the paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "First line\nsecond line." } },
+    { "path": "/1", "kind": "paragraph", "props": { "latex:before": "\n\n  \n  " } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Next paragraph." } }
+  ]
+}

@@ -1,9 +1,8 @@
 {
-  "description": "\\newcommand definition + resolved use; both become raw_block at the IR level (the rescribe adapter doesn't distinguish resolved from unresolved — see rescribe.rs docs), but no fidelity warning is produced for the resolved use",
+  "description": "A \\newcommand definition and a use whose declared argument belongs to it",
   "category": "happy",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\greet }[1]{Hello, #1!}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\greet{World}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\greet}[1]{Hello, #1!}\\greet{World}" } }
   ]
 }

@@ -1,9 +1,10 @@
 {
-  "description": "\\newenvironment definition + resolved \\begin{myenv}...\\end{myenv} use",
+  "description": "A \\newenvironment definition and a use of the environment",
   "category": "happy",
   "assertions": [
     { "path": "", "kind": "document", "children_count": 2 },
     { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newenvironment{myenv}{[}{]}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\begin{myenv}body\\end{myenv}" } }
+    { "path": "/1", "kind": "div", "children_count": 1, "props": { "latex:environment": "myenv", "latex:begin": "\\begin{myenv}", "latex:end": "\\end{myenv}" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "body" } }
   ]
 }

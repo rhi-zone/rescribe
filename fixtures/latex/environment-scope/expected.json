@@ -1,0 +1,12 @@
+{
+  "description": "A definition in an environment body ends with the environment",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "latex:environment": "e", "latex:begin": "\\begin{e}", "latex:end": "\\end{e}" } },
+    { "path": "/0/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x{a}" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 2 },
+    { "path": "/1/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x" } },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

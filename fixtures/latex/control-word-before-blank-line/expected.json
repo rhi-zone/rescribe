@@ -1,0 +1,10 @@
+{
+  "description": "A control word does not absorb the blank line after it",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\foo" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 1 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "bar" } }
+  ]
+}

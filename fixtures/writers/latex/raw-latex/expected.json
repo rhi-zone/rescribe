@@ -1,0 +1,4 @@
+{
+  "description": "Raw LaTeX is written as it is; other text is escaped",
+  "output_contains": ["\\foo{a_b} c\\_d"]
+}

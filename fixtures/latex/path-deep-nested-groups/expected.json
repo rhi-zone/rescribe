@@ -1,8 +1,12 @@
 {
-  "description": "60 levels of nested {...} groups do not overflow the recursive-descent parser (bounded, not pathological in the sense of triggering a crash) — a real limit exists (recursion depth is unbounded within available stack) but 60 is well within it",
+  "description": "60 nested groups",
   "category": "pathological",
   "assertions": [
     { "path": "", "kind": "document", "children_count": 1 },
-    { "path": "/0", "kind": "raw_block" }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0", "kind": "text", "props": { "content": "x" } }
   ]
 }

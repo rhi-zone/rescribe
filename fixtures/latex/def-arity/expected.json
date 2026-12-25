@@ -1,0 +1,12 @@
+{
+  "description": "\\def with #1#2 gives uses two arguments; a third group is separate",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\def\\add#1#2{#1+#2}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\add{a}{b}" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

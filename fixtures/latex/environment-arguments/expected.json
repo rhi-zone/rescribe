@@ -1,0 +1,9 @@
+{
+  "description": "A defined environment takes its declared arguments",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/1", "kind": "div", "children_count": 1, "props": { "latex:environment": "e", "latex:begin": "\\begin{e}[p]{q}", "latex:end": "\\end{e}" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

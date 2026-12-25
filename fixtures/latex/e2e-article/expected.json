@@ -1,0 +1,24 @@
+{
+  "description": "An article with a preamble, definitions, a section, math, a defined environment with an optional argument, and a listing",
+  "category": "e2e",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 11 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\documentclass" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "[11pt]" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/7", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "% for align\n" } },
+    { "path": "/0/8", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand{\\vect}[1]{\\mathbf{#1}}" } },
+    { "path": "/1", "kind": "div", "children_count": 3, "props": { "latex:environment": "document", "latex:begin": "\\begin{document}", "latex:end": "\n\n\\end{document}" } },
+    { "path": "/1/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/1/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\section" } },
+    { "path": "/1/0/1", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/1/0/1/0", "kind": "text", "props": { "content": "Forces" } },
+    { "path": "/1/0/2", "kind": "text", "props": { "content": "\nNewton's second law says " } },
+    { "path": "/1/0/3", "kind": "math_inline", "props": { "math:source": "\\vect{F} = m\\vect{a}" } },
+    { "path": "/1/0/4", "kind": "text", "props": { "content": "." } },
+    { "path": "/1/1", "kind": "div", "children_count": 1, "props": { "latex:environment": "note", "latex:begin": "\\begin{note}[Units]", "latex:end": "\n\\end{note}" } },
+    { "path": "/1/1/0/0", "kind": "text", "props": { "content": "Force is measured in newtons." } },
+    { "path": "/1/2", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\begin{verbatim}\nF = m * a  % not a comment\n\\end{verbatim}" } }
+  ]
+}

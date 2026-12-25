@@ -1,9 +1,12 @@
 {
-  "description": "\\gdef inside a {...} group escapes to the global scope frame, so \\x resolves outside the group too (see parse.rs's scope-stack docs) — captured here as raw_block source since IR doesn't distinguish resolved from unresolved, but no fidelity warning is produced for the resolved use (verified separately by parse.rs's gdef_escapes_to_global_scope unit test)",
+  "description": "\\gdef inside a group defines \\x after the group too, so \\x takes an argument there",
   "category": "rare",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "{\\gdef \\x {outer}}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\x " } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\gdef\\x#1{i}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x{b}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "c" } }
   ]
 }

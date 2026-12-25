@@ -1,227 +1,148 @@
-//! `StreamingParser<H>` — chunk-driven callback reader for input that
-//! cannot be fully loaded into memory at once.
+//! `StreamingParser`: the reader for input that arrives in chunks.
 //!
-//! # Implementation note
-//!
-//! `feed()` appends the chunk to an internal `SourceBuffer` (`self.buf`),
-//! then repeatedly tokenizes from the start of the *uncommitted* remainder
-//! and dispatches each token that is provably complete (see below),
-//! compacting `self.buf` after each dispatch. This keeps memory bounded by
-//! the largest in-progress token plus nesting depth — it is **not**
-//! "buffer everything, tokenize once in `finish()`" (the stub shape this
-//! codebase's design explicitly rejects for hand-rolled parsers).
-//!
-//! A token is "provably complete" when:
-//! - it is not the very last token obtainable from the currently buffered
-//!   text (a later token in the buffer proves nothing after it could
-//!   extend it — e.g. a control-sequence name is complete once *something*
-//!   follows it, since the tokenizer's own maximal-munch rule already
-//!   stopped it there); **or**
-//! - `finish()` was called (no more input can ever arrive, so whatever
-//!   remains is flushed as-is, including a deliberately-unterminated
-//!   trailing construct).
-//!
-//! # Known limitation: `\verb`/verbatim-environment bodies split across a
-//! `feed()` boundary
-//!
-//! `tokenize.rs`'s `\verb`/verbatim-environment scanning (untouched by
-//! this design — see that module's docs) falls back to "consume to
-//! end-of-input" when its terminator isn't found within the slice it was
-//! given. For the in-memory `parse()`/`events()` APIs that's the correct
-//! behavior for genuinely-truncated input. For `StreamingParser`, it means
-//! a `\verb|...|` or `verbatim`-environment body whose closing delimiter
-//! hasn't arrived yet in the buffer can be reported as complete
-//! (terminated at the current buffer's end) one `feed()` call before it
-//! actually should be, if the next chunk turns out to contain the real
-//! terminator. Math spans don't have this problem because `capture_math`
-//! below explicitly checks "was the terminator actually found" before
-//! treating the span as complete; `tokenize.rs`'s own verbatim scanning has
-//! no equivalent signal to check, since it was designed for whole-input
-//! tokenization. Fixing this cleanly requires `tokenize.rs` to expose a
-//! distinction between "found the real terminator" and "ran out of
-//! buffered data," which is out of scope for this pass (tracked in
-//! TODO.md).
-//!
-//! Math spans (`$...$`, `$$...$$`) need one further special case: the
-//! tokenizer only emits an atomic `MathShift`/`DisplayMathShift` token —
-//! finding *where the span ends* requires scanning the buffered text for
-//! the matching closing delimiter, exactly as `events.rs`'s
-//! `EventIter::capture_math` does for the in-memory case. Here, if that
-//! closing delimiter isn't yet present in the buffer, the whole span
-//! (from the opening delimiter onward) is held back rather than assumed
-//! complete — the same "not yet provably complete" treatment as any other
-//! in-progress token.
+//! It keeps only what the state machine may still have to read: the token
+//! the last chunk ended in, plus open constructs and definitions. The longest
+//! tokens are a math span (at most a paragraph) and a line of text or of a
+//! `verbatim` body. Events don't depend on where chunks end.
 
-use crate::events::Event;
-use crate::tokenize::{Lexer, Tok};
+use crate::events::{Event, EventSink, OwnedEvent};
+use crate::structure::Machine;
 use rescribe_format_api::Handler;
-use std::borrow::Cow;
 
 pub struct StreamingParser<H> {
     handler: H,
-    buf: String,
+    machine: Machine,
+    window: String,
+    /// Start of a character whose remaining bytes haven't arrived.
+    partial: Vec<u8>,
+    /// Window length below which reading isn't tried again. Doubling it when
+    /// a token is incomplete keeps rescans linear in the token's length.
+    retry_at: usize,
     started: bool,
 }
 
-impl<H: Handler<Event<'static>>> StreamingParser<H> {
+impl<H: Handler<OwnedEvent>> StreamingParser<H> {
     pub fn new(handler: H) -> Self {
         StreamingParser {
             handler,
-            buf: String::new(),
+            machine: Machine::new(),
+            window: String::new(),
+            partial: Vec::new(),
+            retry_at: 0,
             started: false,
         }
     }
 
     pub fn feed(&mut self, chunk: &[u8]) {
+        self.start();
+        if self.partial.is_empty() {
+            self.decode(chunk);
+        } else {
+            let mut bytes = std::mem::take(&mut self.partial);
+            bytes.extend_from_slice(chunk);
+            self.decode(&bytes);
+        }
+        if self.window.len() >= self.retry_at {
+            self.read(false);
+        }
+    }
+
+    pub fn finish(mut self) {
+        self.start();
+        if !self.partial.is_empty() {
+            self.window.push(char::REPLACEMENT_CHARACTER);
+        }
+        self.read(true);
+        self.handler.handle(Event::EndDocument);
+    }
+
+    fn start(&mut self) {
         if !self.started {
             self.started = true;
             self.handler.handle(Event::StartDocument);
         }
-        // UTF-8 chunk-boundary limitation (documented, not silent): a
-        // chunk boundary that splits a multi-byte codepoint drops the
-        // partial trailing bytes rather than reassembling them across
-        // `feed()` calls. This covers the realistic case of chunking
-        // aligned to newlines/ASCII delimiters; splitting mid-codepoint
-        // is a known gap tracked in TODO.md, not a hidden corruption.
-        match std::str::from_utf8(chunk) {
-            Ok(s) => self.buf.push_str(s),
-            Err(e) => {
-                let valid = e.valid_up_to();
-                self.buf
-                    .push_str(std::str::from_utf8(&chunk[..valid]).unwrap_or(""));
-            }
-        }
-        self.drain(false);
     }
 
-    pub fn finish(mut self) {
-        self.drain(true);
-        self.handler.handle(Event::EndDocument);
-    }
-
-    fn drain(&mut self, final_flush: bool) {
-        loop {
-            if self.buf.is_empty() {
-                return;
+    /// Appends `bytes` to the window with the replacements
+    /// `String::from_utf8_lossy` makes on the whole input.
+    fn decode(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.utf8_chunks().peekable();
+        while let Some(chunk) = chunks.next() {
+            self.window.push_str(chunk.valid());
+            let invalid = chunk.invalid();
+            if invalid.is_empty() {
+                continue;
             }
-            let mut lex = Lexer::new(&self.buf);
-            let Some((tok, span)) = lex.next_token() else {
-                return;
-            };
-
-            match tok {
-                Tok::MathShift | Tok::DisplayMathShift => {
-                    let display = matches!(tok, Tok::DisplayMathShift);
-                    let needle = if display { "$$" } else { "$" };
-                    let after = &self.buf[span.end..];
-                    match after.find(needle) {
-                        Some(off) => {
-                            let source = after[..off].to_string();
-                            let consumed = span.end + off + needle.len();
-                            self.dispatch(if display {
-                                Event::MathDisplay(Cow::Owned(source))
-                            } else {
-                                Event::MathInline(Cow::Owned(source))
-                            });
-                            self.buf.drain(..consumed);
-                        }
-                        None if final_flush => {
-                            let source = after.to_string();
-                            self.dispatch(if display {
-                                Event::MathDisplay(Cow::Owned(source))
-                            } else {
-                                Event::MathInline(Cow::Owned(source))
-                            });
-                            self.buf.clear();
-                        }
-                        None => return, // not enough data yet
-                    }
-                }
-                _ => {
-                    let is_last = lex.next_token().is_none();
-                    if is_last && !final_flush {
-                        return; // could still be extended by more input
-                    }
-                    self.dispatch(tok_to_owned_event(tok));
-                    self.buf.drain(..span.end);
-                }
+            let may_continue = chunks.peek().is_none()
+                && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none());
+            if may_continue {
+                self.partial = invalid.to_vec();
+            } else {
+                self.window.push(char::REPLACEMENT_CHARACTER);
             }
         }
     }
 
-    fn dispatch(&mut self, ev: Event<'static>) {
-        self.handler.handle(ev);
+    fn read(&mut self, eof: bool) {
+        let handler = &mut self.handler;
+        let mut sink = EventSink(|event: Event<'_>| handler.handle(event.into_owned()));
+        while let Ok(true) = self.machine.step(&self.window, eof, &mut sink) {}
+        let consumed = self.machine.consumed();
+        self.window.drain(..consumed);
+        self.machine.advance_window(consumed);
+        self.retry_at = self.window.len() * 2;
     }
 }
 
-fn tok_to_owned_event(tok: Tok<'_>) -> Event<'static> {
-    match tok {
-        Tok::Cs(name) => Event::ControlSequence(Cow::Owned(name.to_string())),
-        Tok::GroupOpen => Event::GroupOpen,
-        Tok::GroupClose => Event::GroupClose,
-        Tok::MathShift | Tok::DisplayMathShift => {
-            unreachable!("handled directly in StreamingParser::drain")
-        }
-        Tok::AlignTab => Event::AlignTab,
-        Tok::Param(d) => Event::Text(Cow::Owned(format!("#{d}"))),
-        Tok::Hash => Event::Text(Cow::Owned("#".to_string())),
-        Tok::Comment(s) => Event::Comment(Cow::Owned(s.to_string())),
-        Tok::Text(s) => Event::Text(Cow::Owned(s.to_string())),
-        Tok::Verb {
-            star,
-            delim,
-            content,
-        } => Event::Verb {
-            star,
-            delim,
-            content: Cow::Owned(content.to_string()),
-        },
-        Tok::VerbatimEnvBody(s) => Event::VerbatimEnvBody(Cow::Owned(s.to_string())),
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "reader-streaming"))]
 mod tests {
     use super::*;
+    use crate::events::events;
     use std::cell::RefCell;
-    use std::rc::Rc;
 
-    fn collect(feed_chunks: &[&[u8]]) -> Vec<Event<'static>> {
-        let events: Rc<RefCell<Vec<Event<'static>>>> = Rc::new(RefCell::new(Vec::new()));
-        let events2 = events.clone();
-        let mut p = StreamingParser::new(move |e: Event<'static>| events2.borrow_mut().push(e));
-        for chunk in feed_chunks {
-            p.feed(chunk);
+    fn collect(input: &[u8], chunk_len: usize) -> Vec<OwnedEvent> {
+        let out = RefCell::new(Vec::new());
+        let mut parser = StreamingParser::new(|event| out.borrow_mut().push(event));
+        for chunk in input.chunks(chunk_len) {
+            parser.feed(chunk);
         }
-        p.finish();
-        Rc::try_unwrap(events).unwrap().into_inner()
+        parser.finish();
+        out.into_inner()
     }
 
     #[test]
-    fn feeds_across_chunk_boundaries() {
-        let evs = collect(&[b"\\text", b"bf{hi}"]);
-        assert!(evs.contains(&Event::ControlSequence(Cow::Borrowed("textbf"))));
-        assert_eq!(evs.first(), Some(&Event::StartDocument));
-        assert_eq!(evs.last(), Some(&Event::EndDocument));
+    fn chunk_boundaries_do_not_matter() {
+        let inputs: &[&[u8]] = &[
+            b"",
+            b"a\r\n\r\nb\\foo\r\n c%d\n\ne",
+            "é👩\u{200d}👧\\é \\verb|é|".as_bytes(),
+            b"a\xffb\xe2\x82c\xe2\x82",
+            b"\\newcommand{\\g}[2][x]{#1#2}\\g % c\n [a] b \\g  c \\g",
+            b"\\begin {verbatim}\\end{verb\\end{verbatim} $a$$b$ $$c$$ $d",
+            b"\\begin{verbatim}\na\r\n\\end{verb\n\nb\\end{verbatim}\\begin{verbatim*}x\n",
+            b"\\newcommand{\\g}[1][]{}\\g[$a]b$]~\\newcommand\\a@b[1]{#1}\\def\\@cd#1{}\\def\\@",
+            b"\\def\\a#1{\\def\\b##1{x}}\\a{\\b y}{\\begin{z}",
+        ];
+        for input in inputs {
+            let expected: Vec<_> = events(input).map(Event::into_owned).collect();
+            for chunk_len in 1..=input.len().max(1) {
+                assert_eq!(collect(input, chunk_len), expected, "chunks of {chunk_len}");
+            }
+        }
     }
 
     #[test]
-    fn single_feed_matches_byte_by_byte_feed() {
-        let whole = collect(&[b"a \\foo{b} c"]);
-        let bytes: Vec<&[u8]> = b"a \\foo{b} c".iter().map(std::slice::from_ref).collect();
-        let piecewise = collect(&bytes);
-        assert_eq!(whole, piecewise);
-    }
-
-    #[test]
-    fn math_span_split_across_chunks_is_captured_whole() {
-        let evs = collect(&[b"$x", b"^2$"]);
-        assert!(evs.contains(&Event::MathInline(Cow::Borrowed("x^2"))));
-    }
-
-    #[test]
-    fn unterminated_math_flushed_at_finish() {
-        let evs = collect(&[b"$x^2"]);
-        assert!(evs.contains(&Event::MathInline(Cow::Borrowed("x^2"))));
+    fn window_does_not_grow_with_the_input() {
+        let mut parser = StreamingParser::new(|_| {});
+        for _ in 0..1000 {
+            parser.feed(b"\\begin{a}some text {b} $c$\n\n\\end{a}");
+            assert!(parser.window.len() < 100);
+        }
+        parser.feed(b"\\begin{verbatim}");
+        for _ in 0..1000 {
+            parser.feed(b"a line of code\n");
+            assert!(parser.window.len() < 100);
+        }
+        parser.finish();
     }
 }

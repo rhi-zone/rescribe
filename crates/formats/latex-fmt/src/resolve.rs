@@ -1,10 +1,9 @@
 //! Optional, feature-gated resolution of `\documentclass`/`\usepackage`
 //! (and `\LoadClass`/`\RequirePackage`) targets against **real** `.cls`/
 //! `.sty` content, so uses of the commands those files define resolve the
-//! same way an in-document `\newcommand` does — instead of every such
-//! command falling through to the raw-preserve fallback described in
-//! [`crate::parse`]'s module docs (which remains the *only* behavior when
-//! this feature is off, or when resolution fails for a given package).
+//! same way an in-document `\newcommand` does. Without it, or when no source has
+//! the package, such commands have no known arguments (see
+//! [`crate::parse`]).
 //!
 //! # Why this is not vendoring
 //!
@@ -57,7 +56,7 @@
 //! package-loading history so far:
 //!
 //! ```text
-//! chain_0 = SHA256("latex-fmt/package-resolve/v1")           // fixed seed
+//! chain_0 = SHA256("latex-fmt/package-resolve/v2")           // fixed seed
 //! chain_i = SHA256(chain_{i-1} || kind_byte || 0x00
 //!                   || name_bytes || 0x00
 //!                   || options.join(",")_bytes)
@@ -89,11 +88,11 @@
 //! # Cache directory layout
 //!
 //! ```text
-//! {dirs::cache_dir()}/rescribe/latex-fmt/packages/v1/{chain_key_hex}.rkyv
+//! {dirs::cache_dir()}/rescribe/latex-fmt/packages/v2/{chain_key_hex}.rkyv
 //! ```
 //!
 //! Entries are `rkyv` bytes (see [`CacheStore`]'s doc comment for why
-//! `rkyv` rather than `serde`+bincode/postcard). `v1` is a schema-version
+//! `rkyv` rather than `serde`+bincode/postcard). `v2` is a schema-version
 //! segment: a future incompatible change to [`CachedResolved`]'s archived
 //! shape bumps it, which orphans (never corrupts) old entries rather than
 //! requiring a migration — `rkyv`'s `bytecheck` validation (on by
@@ -104,8 +103,10 @@
 //! write it is treated as "cache unavailable" (degrades to always-miss),
 //! never a hard error.
 
-use crate::ast::Diagnostic;
-use crate::parse::{self, MacroInfo};
+use crate::ast::{Diagnostic, Span};
+use crate::parse;
+use crate::structure::MacroInfo;
+use crate::tokenize::{Tok, Tokens};
 use rkyv::rancor::Error as RkyvError;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use sha2::{Digest, Sha256};
@@ -215,7 +216,7 @@ pub enum ResolvedVia {
     Network,
 }
 
-/// An `rkyv`-archivable mirror of `crate::parse::MacroInfo` (which
+/// An `rkyv`-archivable mirror of `crate::structure::MacroInfo` (which
 /// deliberately carries no `rkyv` dependency of its own — only the
 /// `package-resolve` feature needs archiving, and `parse.rs` is core,
 /// dependency-free code shared by every feature).
@@ -437,7 +438,7 @@ pub struct CacheStore {
 }
 
 impl Default for CacheStore {
-    /// Uses `dirs::cache_dir()/rescribe/latex-fmt/packages/v1`. If the OS
+    /// Uses `dirs::cache_dir()/rescribe/latex-fmt/packages/v2`. If the OS
     /// cache directory can't be determined, the cache is silently
     /// disabled (always-miss, never a hard error) rather than falling
     /// back to some other location this module wasn't asked to use.
@@ -446,7 +447,7 @@ impl Default for CacheStore {
             d.join("rescribe")
                 .join("latex-fmt")
                 .join("packages")
-                .join("v1")
+                .join("v2")
         });
         CacheStore { dir }
     }
@@ -479,7 +480,7 @@ impl CacheStore {
     /// step is unavoidable, and why it's still cheap). Any failure at any
     /// step — file missing, `mmap` failure, `rkyv` validation failure
     /// (e.g. a corrupted or truncated entry, or a stale entry from an
-    /// incompatible schema version that slipped past the `v1` directory
+    /// incompatible schema version that slipped past the `v2` directory
     /// segment) — is treated as a plain cache miss, never a panic or a
     /// propagated error.
     pub fn get(&self, chain_key: &str) -> Option<CachedResolved> {
@@ -514,7 +515,7 @@ impl CacheStore {
 
 // ---- hash-chain key scheme --------------------------------------------------
 
-const CHAIN_SEED: &str = "latex-fmt/package-resolve/v1";
+const CHAIN_SEED: &str = "latex-fmt/package-resolve/v2";
 
 /// Running hash-chain state over a document's package-loading history so
 /// far. See module docs for the scheme and rationale.
@@ -698,7 +699,7 @@ impl PackageResolverBuilder {
 
 /// Kernel-level package-loading command names. Recognizing these four is
 /// knowledge of the LaTeX *package-loading mechanism itself* — the same
-/// category `crate::parse::COMMAND_DEFINERS` already carries for
+/// category `crate::structure` already carries for
 /// `\newcommand`/`\def`, never an assertion about what an arbitrary
 /// document-level command like `\section` means.
 const PACKAGE_LOADERS: &[(&str, PackageKind)] = &[
@@ -708,128 +709,112 @@ const PACKAGE_LOADERS: &[(&str, PackageKind)] = &[
     ("RequirePackage", PackageKind::Style),
 ];
 
-/// Scans `input`'s token stream (via the same tokenizer `parse()` uses,
-/// not a reimplementation) for `\documentclass`/`\usepackage`/
-/// `\LoadClass`/`\RequirePackage` invocations, in document order,
-/// expanding `\usepackage{a,b,c}`'s comma-separated name list into one
-/// [`PackageRequest`] per name (all sharing that invocation's options).
-/// Malformed/incomplete invocations (missing the mandatory name group)
-/// are simply skipped — not an error, since the normal parser will still
-/// raw-preserve them.
+/// The packages and classes `input` loads, in document order. A list like
+/// `\usepackage{a,b}` gives one request per name. Loaders without a complete
+/// name group are skipped.
 fn scan_package_loaders(input: &str) -> Vec<PackageRequest> {
-    use crate::tokenize::{Lexer, Tok};
-
     let mut out = Vec::new();
-    let mut lex = Lexer::new(input);
-    while let Some((tok, _span)) = lex.next_token() {
-        let Tok::Cs(name) = tok else { continue };
+    let mut tokens = Tokens::new(input).map(|(tok, _)| tok).peekable();
+    while let Some(tok) = tokens.next() {
+        let Tok::ControlSequence(name) = tok else {
+            continue;
+        };
         let Some((_, kind)) = PACKAGE_LOADERS.iter().find(|(n, _)| *n == name) else {
             continue;
         };
 
-        // Optional `[options]` and mandatory `{name(s)}` are scanned
-        // directly off the raw remaining bytes (bracket/brace-depth
-        // aware), the same pattern `parse.rs`'s `try_scan_optional_arg`
-        // uses for the same reason: `[`/`{` are not distinct catcode
-        // classes the tokenizer special-cases ahead of time here. Same
-        // documented limitation applies (unbalanced brackets/braces
-        // nested inside are not specially handled).
-        let options = scan_bracket_options(&mut lex, input).unwrap_or_default();
-
-        let Some(names) = scan_brace_names(&mut lex, input) else {
-            continue;
-        };
-        for n in names {
-            out.push(PackageRequest {
-                name: n,
-                kind: *kind,
-                options: options.clone(),
-            });
+        let mut options = String::new();
+        while let Some(&tok) = tokens.peek() {
+            match tok {
+                Tok::Ignored(_) | Tok::Comment(_) => {}
+                Tok::Text(s) if s.trim_ascii().is_empty() => {}
+                Tok::Text(s) if s.trim_ascii_start().starts_with('[') => {
+                    read_options(&mut tokens, &mut options);
+                    continue;
+                }
+                _ => break,
+            }
+            tokens.next();
         }
+        if tokens.next_if_eq(&Tok::GroupOpen).is_none() {
+            continue;
+        }
+        let mut names = String::new();
+        let mut closed = false;
+        while let Some(tok) = tokens.next_if(|tok| {
+            matches!(
+                tok,
+                Tok::Text(_) | Tok::Ignored(_) | Tok::Comment(_) | Tok::GroupClose
+            )
+        }) {
+            match tok {
+                Tok::Text(s) => names.push_str(s),
+                Tok::GroupClose => {
+                    closed = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if !closed {
+            continue;
+        }
+        let options = split_list(&options);
+        out.extend(split_list(&names).into_iter().map(|name| PackageRequest {
+            name,
+            kind: *kind,
+            options: options.clone(),
+        }));
     }
     out
 }
 
-/// If the lexer is currently sitting at a `[`, consumes through the
-/// matching `]` (bracket-depth aware) and returns the comma-split,
-/// trimmed option list; otherwise leaves the lexer position untouched and
-/// returns `None`.
-fn scan_bracket_options(lex: &mut crate::tokenize::Lexer<'_>, input: &str) -> Option<Vec<String>> {
-    let start = lex.pos();
-    let bytes = input.as_bytes();
-    if bytes.get(start) != Some(&b'[') {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut i = start;
-    loop {
-        match bytes.get(i) {
-            None => return None, // unterminated: leave options empty, caller still tries {name}
-            Some(b'[') => {
-                depth += 1;
-                i += 1;
-            }
-            Some(b']') => {
-                depth -= 1;
-                i += 1;
-                if depth == 0 {
-                    break;
+/// Reads `[...]` into `options`, without the brackets. A `]` inside braces
+/// doesn't close it.
+fn read_options<'a>(tokens: &mut impl Iterator<Item = Tok<'a>>, options: &mut String) {
+    let mut braces = 0usize;
+    let mut first = true;
+    for tok in tokens {
+        match tok {
+            Tok::Text(s) => {
+                let s = if first {
+                    s.trim_ascii_start().trim_start_matches('[')
+                } else {
+                    s
+                };
+                first = false;
+                match s.find(']') {
+                    Some(end) if braces == 0 => {
+                        options.push_str(&s[..end]);
+                        return;
+                    }
+                    _ => options.push_str(s),
                 }
             }
-            Some(_) => i += 1,
+            Tok::GroupOpen => {
+                braces += 1;
+                options.push('{');
+            }
+            Tok::GroupClose => {
+                braces = braces.saturating_sub(1);
+                options.push('}');
+            }
+            Tok::ControlSequence(name) => {
+                options.push('\\');
+                options.push_str(name);
+            }
+            Tok::Tie => options.push('~'),
+            Tok::ParBreak(_) => return,
+            _ => {}
         }
     }
-    let inner = &input[start + 1..i - 1];
-    lex.seek(i);
-    Some(
-        inner
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-    )
 }
 
-/// Scans a mandatory `{name}` (or `{name1,name2}`) group directly off the
-/// raw remaining bytes (brace-depth aware, so a nested `{...}` inside the
-/// name group doesn't terminate early — not that one is legal LaTeX for a
-/// class/package name, but this must never panic or desync on
-/// adversarial/malformed input either). Returns the comma-split, trimmed
-/// name list, or `None` if the lexer isn't sitting at a `{`.
-fn scan_brace_names(lex: &mut crate::tokenize::Lexer<'_>, input: &str) -> Option<Vec<String>> {
-    let start = lex.pos();
-    let bytes = input.as_bytes();
-    if bytes.get(start) != Some(&b'{') {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut i = start;
-    loop {
-        match bytes.get(i) {
-            None => return None, // unterminated: no name found
-            Some(b'{') => {
-                depth += 1;
-                i += 1;
-            }
-            Some(b'}') => {
-                depth -= 1;
-                i += 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            Some(_) => i += 1,
-        }
-    }
-    let inner = &input[start + 1..i - 1];
-    lex.seek(i);
-    Some(
-        inner
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-    )
+fn split_list(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 // ---- top-level entry point --------------------------------------------------
@@ -874,7 +859,13 @@ pub fn parse_with_package_resolution(
         // an earlier one takes effect for the rest of the document.
         seed_commands.extend(to_macro_map(resolved.commands()));
         seed_environments.extend(to_macro_map(resolved.environments()));
-        extra_diags.extend(resolved.diagnostics);
+        extra_diags.extend(
+            resolved
+                .diagnostics
+                .into_iter()
+                // Their spans are offsets into the package file.
+                .map(|d| d.with_span(Span::NONE)),
+        );
     }
 
     let (doc, mut diags) = parse::parse_seeded(input, seed_commands, seed_environments);

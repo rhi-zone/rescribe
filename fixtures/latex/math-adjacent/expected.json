@@ -1,0 +1,10 @@
+{
+  "description": "Inline math ends at the first $, so $$ here is one closer and one opener",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "math_inline", "props": { "math:source": "a" } },
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "b" } }
+  ]
+}

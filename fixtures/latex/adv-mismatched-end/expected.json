@@ -1,0 +1,13 @@
+{
+  "description": "\\end of an environment that is not open stays as text; the open environment goes on to its own \\end",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "latex:environment": "a", "latex:begin": "\\begin{a}", "latex:end": "\\end{a}" } },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } },
+    { "path": "/0/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\end" } },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": "{b}y" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "z" } }
+  ]
+}

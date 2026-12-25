@@ -1,0 +1,13 @@
+{
+  "description": "The body of a document environment is parsed like any other",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/1", "kind": "div", "children_count": 2, "props": { "latex:environment": "document", "latex:begin": "\\begin{document}", "latex:end": "\n\\end{document}" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Hello." } },
+    { "path": "/1/1", "kind": "div", "children_count": 1, "props": { "latex:environment": "itemize", "latex:begin": "\\begin{itemize}", "latex:end": "\\end{itemize}" } },
+    { "path": "/1/1/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\item " } },
+    { "path": "/1/1/0/1", "kind": "text", "props": { "content": "a" } }
+  ]
+}

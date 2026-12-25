@@ -1,0 +1,12 @@
+{
+  "description": "& is raw, and \\\\ is an ordinary control symbol",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "&" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " b " } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\\\" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": " c" } }
+  ]
+}

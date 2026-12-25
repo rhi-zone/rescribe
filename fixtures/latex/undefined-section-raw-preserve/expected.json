@@ -1,9 +1,11 @@
 {
-  "description": "\\section, undefined in-document, raw-preserves as raw_block rather than becoming a heading node",
+  "description": "Without a definition, \\section is a raw command and not a heading",
   "category": "happy",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\section " } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "{Introduction}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\section" } },
+    { "path": "/0/1", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Introduction" } }
   ]
 }

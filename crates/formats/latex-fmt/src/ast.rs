@@ -1,83 +1,80 @@
-//! LaTeX AST: `Ast`, node variants, `Span`, `Diagnostic`, `strip_spans()`.
+//! The syntax tree. It keeps every byte of the source: `emit(parse(x)) == x`
+//! for valid UTF-8 `x`.
 
 pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-/// One optional or mandatory argument group's content, as a sequence of
-/// sibling nodes (matching how the tokenizer's group content is structured
-/// everywhere else in the AST).
-pub type Arg = Vec<Node>;
-
-/// A LaTeX document, as a flat top-level sequence of nodes — mirrors the
-/// tokenizer's own output shape (no implicit top-level grouping).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LatexDoc {
     pub nodes: Vec<Node>,
 }
 
-/// Alias kept for symmetry with other crates' `Ast` naming; `LatexDoc` is
-/// both the AST type and the `rescribe-format-api` `Parse`/`Emit` impl
-/// target (same pattern as `rtf_fmt::RtfDoc`).
 pub type Ast = LatexDoc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
-    /// A run of ordinary text (including whitespace/newlines).
+    /// Ordinary characters, including single line ends, and `^` and `_`,
+    /// which are errors outside math. Other characters that are special to
+    /// TeX appear here only where they have lost their function: parameters
+    /// (`#1`), an unmatched `}`, unterminated math or `\verb`, and braces
+    /// beyond TeX's nesting limit.
     Text { value: String, span: Span },
-    /// `%...` line comment content (not including `%` or the newline).
+    /// Comment text without `%` and the line end. The line end is in the
+    /// `IgnoredSpace` that follows, unless the input ends here.
     Comment { value: String, span: Span },
-    /// A `{...}` group not consumed as a known command's argument (either
-    /// standalone, e.g. `{\itshape text}`, or an unrecognized command's
-    /// trailing group).
-    Group { body: Vec<Node>, span: Span },
-    /// An unrecognized control sequence — no argument groups are consumed;
-    /// any groups that follow in the source remain sibling `Group` nodes.
-    /// This is the raw-preservation path for anything outside the known
-    /// vocabulary (`crate::vocab`).
+    /// Whitespace TeX discards: after a control word, after a comment, or at
+    /// the start of a line.
+    IgnoredSpace { value: String, span: Span },
+    /// Whitespace with a blank line in it, equivalent to `\par`.
+    ParBreak { value: String, span: Span },
+    /// `{...}` that isn't an argument of a [`Node::Command`] or
+    /// [`Node::Environment`].
+    Group {
+        body: Vec<Node>,
+        /// Whether the source has the closing brace.
+        closed: bool,
+        span: Span,
+    },
+    /// A control sequence for which no arguments were read, normally because
+    /// nothing in scope defines it. Groups after it are siblings.
     ControlSymbol { name: String, span: Span },
-    /// A recognized-vocabulary command with resolved argument structure.
+    /// A control sequence defined in scope, or a definition, with its
+    /// arguments in source order.
     Command {
         name: String,
-        star: bool,
-        opt: Vec<Arg>,
         args: Vec<Arg>,
         span: Span,
     },
-    /// A recognized-vocabulary environment (`\begin{name}...\end{name}`)
-    /// with resolved argument structure and a structurally-parsed body.
+    /// `\begin{name}...\end{name}`.
     Environment {
         name: String,
-        star: bool,
-        opt: Vec<Arg>,
+        /// Whether a definition is in scope. If not, `args` is empty and any
+        /// arguments are at the start of `body`.
+        defined: bool,
+        /// Ignored whitespace between `\begin` and `{`.
+        begin_space: String,
         args: Vec<Arg>,
         body: Vec<Node>,
+        /// Ignored whitespace between `\end` and `{`; `None` if the source
+        /// has no `\end` for this environment.
+        end_space: Option<String>,
         span: Span,
     },
-    /// An *unrecognized* `\begin{name}...\end{name}` environment: the name
-    /// plus everything between the delimiters (including any args) is
-    /// captured as raw source text — no attempt to parse its internals,
-    /// since arbitrary environments may have arbitrary argument
-    /// conventions the tokenizer/semantic layer has no way to know.
-    RawEnvironment {
-        name: String,
-        raw: String,
-        span: Span,
-    },
-    /// Raw math-mode source, `$...$`.
+    /// The untokenized body of a `verbatim` or `verbatim*` environment.
+    Verbatim { value: String, span: Span },
+    /// `$...$`. The source has no unbraced `$`, blank line, or unbalanced
+    /// `}` in it.
     MathInline { source: String, span: Span },
-    /// Raw math-mode source: `$$...$$`, `\[...\]`, or a known math
-    /// environment (`equation`, `align`, ...). `env` is `Some(name)` for
-    /// the environment form, `None` for `$$...$$`/`\[...\]`.
-    MathDisplay {
-        source: String,
-        env: Option<String>,
-        span: Span,
-    },
-    /// `&` — column separator, meaningful inside `tabular`.
+    /// `$$...$$`.
+    MathDisplay { source: String, span: Span },
+    /// `&`.
     AlignTab { span: Span },
-    /// `\\` (optionally `\\[<spacing>]`) — row break.
-    RowBreak { spacing: Option<String>, span: Span },
-    /// `\verb`/`\verb*<delim>...<delim>`.
+    /// `~`, an active character. LaTeX defines it as a space at which a line
+    /// can't break.
+    Tie { span: Span },
+    /// `\verb` or `\verb*`.
     Verb {
+        /// Ignored whitespace after `\verb`.
+        space: String,
         star: bool,
         delim: char,
         content: String,
@@ -85,135 +82,190 @@ pub enum Node {
     },
 }
 
+/// One argument of a command or environment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arg {
+    /// Comments and ignored whitespace before the argument.
+    pub before: Vec<Node>,
+    pub kind: ArgKind,
+    pub nodes: Vec<Node>,
+    /// Whether the source has the closing delimiter. Always true for kinds
+    /// without one.
+    pub closed: bool,
+    /// Includes the delimiters but not `before`.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArgKind {
+    /// `{...}`
+    Brace,
+    /// `[...]`
+    Bracket,
+    /// A single token without braces, as in `\norm x`. In a
+    /// definition, the name being defined; one with `@` in it, as in
+    /// `\def\a@b{}`, is a control sequence and text.
+    Token,
+    /// The parameter text of `\def`, such as `#1#2`.
+    Parameters,
+    /// `*`
+    Star,
+}
+
+#[cfg(feature = "writer-streaming")]
+impl ArgKind {
+    pub(crate) fn delimiters(self) -> (&'static str, &'static str) {
+        match self {
+            ArgKind::Brace => ("{", "}"),
+            ArgKind::Bracket => ("[", "]"),
+            ArgKind::Token | ArgKind::Parameters => ("", ""),
+            ArgKind::Star => ("*", ""),
+        }
+    }
+}
+
+impl Arg {
+    pub fn new(kind: ArgKind, nodes: Vec<Node>) -> Self {
+        Arg {
+            before: Vec::new(),
+            kind,
+            nodes,
+            closed: true,
+            span: Span::NONE,
+        }
+    }
+}
+
 impl Node {
     pub fn span(&self) -> Span {
         match self {
             Node::Text { span, .. }
             | Node::Comment { span, .. }
+            | Node::IgnoredSpace { span, .. }
+            | Node::ParBreak { span, .. }
             | Node::Group { span, .. }
             | Node::ControlSymbol { span, .. }
             | Node::Command { span, .. }
             | Node::Environment { span, .. }
-            | Node::RawEnvironment { span, .. }
+            | Node::Verbatim { span, .. }
             | Node::MathInline { span, .. }
             | Node::MathDisplay { span, .. }
             | Node::AlignTab { span }
-            | Node::RowBreak { span, .. }
+            | Node::Tie { span }
             | Node::Verb { span, .. } => *span,
         }
     }
 
-    fn strip_span(&mut self) {
+    fn span_mut(&mut self) -> &mut Span {
         match self {
             Node::Text { span, .. }
             | Node::Comment { span, .. }
+            | Node::IgnoredSpace { span, .. }
+            | Node::ParBreak { span, .. }
             | Node::Group { span, .. }
             | Node::ControlSymbol { span, .. }
             | Node::Command { span, .. }
             | Node::Environment { span, .. }
-            | Node::RawEnvironment { span, .. }
+            | Node::Verbatim { span, .. }
             | Node::MathInline { span, .. }
             | Node::MathDisplay { span, .. }
             | Node::AlignTab { span }
-            | Node::RowBreak { span, .. }
-            | Node::Verb { span, .. } => *span = Span::NONE,
+            | Node::Tie { span }
+            | Node::Verb { span, .. } => span,
         }
-        match self {
-            Node::Group { body, .. } | Node::Environment { body, .. } => {
-                for n in body {
-                    n.strip_span();
-                }
+    }
+}
+
+fn map_spans(nodes: &mut [Node], f: &mut impl FnMut(Span) -> Span) {
+    for node in nodes {
+        let span = node.span_mut();
+        *span = f(*span);
+        match node {
+            Node::Group { body, .. } => map_spans(body, f),
+            Node::Command { args, .. } => map_arg_spans(args, f),
+            Node::Environment { args, body, .. } => {
+                map_arg_spans(args, f);
+                map_spans(body, f);
             }
             _ => {}
         }
-        match self {
-            Node::Command { opt, args, .. } | Node::Environment { opt, args, .. } => {
-                for a in opt.iter_mut().chain(args.iter_mut()) {
-                    for n in a.iter_mut() {
-                        n.strip_span();
-                    }
-                }
-            }
-            _ => {}
-        }
+    }
+}
+
+fn map_arg_spans(args: &mut [Arg], f: &mut impl FnMut(Span) -> Span) {
+    for arg in args {
+        arg.span = f(arg.span);
+        map_spans(&mut arg.before, f);
+        map_spans(&mut arg.nodes, f);
     }
 }
 
 impl LatexDoc {
     pub fn strip_spans(&mut self) -> &mut Self {
-        for n in &mut self.nodes {
-            n.strip_span();
-        }
+        self.map_spans(|_| Span::NONE)
+    }
+
+    pub(crate) fn map_spans(&mut self, mut f: impl FnMut(Span) -> Span) -> &mut Self {
+        map_spans(&mut self.nodes, &mut f);
         self
     }
 
-    /// Puts a programmatically-built document into the canonical shape
-    /// `parse()` always produces, before round-tripping (same contract as
-    /// `rtf_fmt::RtfDoc::normalize` — see that crate for precedent).
-    ///
-    /// Concretely: merges adjacent `Text` siblings into one. `parse()`'s
-    /// tokenizer produces maximal-munch `Text` runs, so two back-to-back
-    /// `Text` nodes with nothing tokenizer-special between them can never
-    /// come out of `parse()` — but the `Node` type itself doesn't forbid
-    /// constructing that shape by hand (e.g. a fuzz/property-test
-    /// generator that emits two independent `Text` leaves in a row).
-    /// `emit(doc)` then `parse()` naturally re-merges them, which is
-    /// correct behavior, not a bug — `normalize()` makes a hand-built
-    /// `LatexDoc` match what `parse()` would have produced for the same
-    /// rendered text, so `parse(emit(doc)).strip_spans() ==
-    /// doc.normalize().strip_spans()` holds for any `doc`, not only ones
-    /// already in canonical form.
+    /// Brings a document built by hand into the shape `parse()` gives its
+    /// emitted source: adjacent `Text` nodes are one node, and a control word
+    /// is separated from a letter after it by an `IgnoredSpace`.
     pub fn normalize(&mut self) -> &mut Self {
-        merge_adjacent_text(&mut self.nodes);
-        for n in &mut self.nodes {
-            n.normalize();
-        }
+        normalize(&mut self.nodes);
         self
     }
 }
 
-fn merge_adjacent_text(nodes: &mut Vec<Node>) {
-    let mut i = 0;
-    while i + 1 < nodes.len() {
-        let can_merge = matches!(
-            (&nodes[i], &nodes[i + 1]),
-            (Node::Text { .. }, Node::Text { .. })
-        );
-        if can_merge {
-            let next_value = match nodes.remove(i + 1) {
-                Node::Text { value, .. } => value,
-                _ => unreachable!(),
-            };
-            if let Node::Text { value, .. } = &mut nodes[i] {
-                value.push_str(&next_value);
+fn normalize(nodes: &mut Vec<Node>) {
+    let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
+    for mut node in nodes.drain(..) {
+        match &mut node {
+            Node::Group { body, .. } => normalize(body),
+            Node::Command { args, .. } => normalize_args(args),
+            Node::Environment { args, body, .. } => {
+                normalize_args(args);
+                normalize(body);
             }
-        } else {
-            i += 1;
+            Node::Text { value, .. } => {
+                if let Some(Node::Text { value: last, .. }) = out.last_mut() {
+                    last.push_str(value);
+                    continue;
+                }
+                if value.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && out.last().is_some_and(ends_with_control_word)
+                {
+                    out.push(Node::IgnoredSpace {
+                        value: " ".to_string(),
+                        span: Span::NONE,
+                    });
+                }
+            }
+            _ => {}
         }
+        out.push(node);
+    }
+    *nodes = out;
+}
+
+fn normalize_args(args: &mut [Arg]) {
+    for arg in args {
+        normalize(&mut arg.nodes);
     }
 }
 
-impl Node {
-    fn normalize(&mut self) {
-        match self {
-            Node::Group { body, .. } | Node::Environment { body, .. } => {
-                merge_adjacent_text(body);
-                for n in body.iter_mut() {
-                    n.normalize();
-                }
-            }
-            _ => {}
-        }
-        match self {
-            Node::Command { opt, args, .. } | Node::Environment { opt, args, .. } => {
-                for a in opt.iter_mut().chain(args.iter_mut()) {
-                    merge_adjacent_text(a);
-                    for n in a.iter_mut() {
-                        n.normalize();
-                    }
-                }
-            }
-            _ => {}
-        }
+fn ends_with_control_word(node: &Node) -> bool {
+    match node {
+        Node::ControlSymbol { name, .. } => is_control_word(name),
+        Node::Command { name, args, .. } => args.is_empty() && is_control_word(name),
+        _ => false,
     }
+}
+
+/// Whether TeX reads `\name` up to the first non-letter, so that a letter
+/// can't follow directly.
+pub(crate) fn is_control_word(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic())
 }

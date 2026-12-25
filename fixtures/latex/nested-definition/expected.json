@@ -1,0 +1,12 @@
+{
+  "description": "In a definition body, ##1 is the parameter of a definition nested there; that definition is not in effect outside",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "span", "children_count": 2, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\def\\a{\\def\\b##1{x}\\b{y}{z}}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\b" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } }
+  ]
+}

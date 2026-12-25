@@ -1,0 +1,9 @@
+{
+  "description": "\\verb cannot continue past the end of the line; without its closer it stays text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\\verb|a\nb" } }
+  ]
+}

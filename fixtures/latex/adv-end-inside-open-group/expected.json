@@ -1,0 +1,10 @@
+{
+  "description": "\\end of an open environment closes a group left open inside it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "latex:environment": "a", "latex:begin": "\\begin{a}", "latex:end": "\\end{a}" } },
+    { "path": "/0/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "y" } }
+  ]
+}

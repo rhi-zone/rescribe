@@ -1,10 +1,12 @@
 {
-  "description": "A leading %-comment immediately followed by an unresolved command: each becomes its own raw_block, in source order",
+  "description": "A comment, an unresolved command, and the group after it are siblings in one paragraph",
   "category": "integration",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 3 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "%leading comment\n" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\undefinedcmd " } },
-    { "path": "/2", "kind": "raw_block", "props": { "format": "latex", "latex:source": "{x}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "%leading comment\n" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\undefinedcmd" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "x" } }
   ]
 }

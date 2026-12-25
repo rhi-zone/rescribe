@@ -1,0 +1,10 @@
+{
+  "description": "300 definitions in one scope, then a use of the last one",
+  "category": "pathological",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 302 },
+    { "path": "/0/300", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\mdaa{x}" } },
+    { "path": "/0/301", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } }
+  ]
+}

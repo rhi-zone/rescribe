@@ -1,109 +1,134 @@
-//! LaTeX tokenizer, AST, and emitter.
+//! LaTeX parser and writer that keeps every byte of its input.
 //!
-//! A standalone crate with **no rescribe dependency by default** — usable
-//! as a general-purpose Rust LaTeX library. The optional `rescribe` feature
-//! (default off) adds `crate::rescribe::{to_document, from_document}`, a
-//! thin adapter translating [`LatexDoc`] to and from rescribe's `Document`
-//! IR.
+//! LaTeX syntax depends on definitions: whether `\foo{a}` has an argument is
+//! decided by `\foo`, not by the braces. This crate reads the definitions in
+//! the document (`\def`, `\newcommand`, `\newenvironment`, and their
+//! variants) with TeX's scoping, and gives a command arguments only if one of
+//! them is in effect. Anything else, including `\section` and `\textbf`, is a
+//! [`Node::ControlSymbol`] followed by ordinary groups, with an `Info`
+//! [`Diagnostic`]. There is no list of standard commands.
 //!
-//! # Architecture
+//! With the `package-resolve` feature, `resolve::parse_with_package_resolution`
+//! also takes definitions from the real `.cls` and `.sty` files a document
+//! loads.
 //!
-//! Tokenization ([`tokenize`]) is catcode-driven and command-name-agnostic
-//! — see that module's docs for the full rationale, including the two
-//! explicit scope boundaries: no runtime `\catcode` redefinition, and `~`
-//! / `^` / `_` are tokenized as ordinary text rather than distinct catcode
-//! classes (math content is captured as a raw source span instead).
+//! ```
+//! use latex_fmt::{LatexDoc, Node};
+//! use rescribe_format_api::{Emit, Parse};
 //!
-//! A separate semantic layer ([`parse`]) walks tokens and resolves a
-//! control sequence's structural meaning **only** from an in-document
-//! `\def`/`\newcommand`/`\newenvironment`-family definition (tracked with
-//! real TeX grouping-scope semantics — see [`parse`]'s module docs for the
-//! full resolution model and its rationale). There is no built-in table of
-//! "standard LaTeX commands" consulted as a fallback: `\section`,
-//! `\textbf`, `\item`, and everything else the LaTeX kernel/document
-//! class/packages would normally define is raw-preserved
-//! ([`ast::Node::ControlSymbol`] / [`ast::Node::RawEnvironment`], no
-//! arguments consumed) with an `Info`-severity [`Diagnostic`] recording
-//! that the construct's meaning was not verified — unless the document
-//! itself locally defines it, in which case that definition is ground
-//! truth. Still fully round-trippable either way, just not semantically
-//! modeled in the unresolved case.
-//!
-//! # API layers
-//!
-//! `LatexDoc` implements the shared `rescribe-format-api` capability
-//! traits:
-//!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, Parse, StreamingParse, StreamingWrite};
-//!
-//! let (doc, diags): (LatexDoc, Vec<Diagnostic>) = LatexDoc::parse(input);
-//! let it = LatexDoc::events(input);
-//! let mut p = LatexDoc::streaming_parser(|ev| { /* ... */ });
-//! p.feed(chunk); p.finish();
-//! let bytes: Vec<u8> = doc.emit();
-//! let mut w = LatexDoc::writer(sink);
-//! w.write_event(event); w.finish();
+//! let src = br"\newcommand{\hi}[1]{Hello, #1!} \hi{you} \emph{x}";
+//! let (doc, _diagnostics) = LatexDoc::parse(src);
+//! assert!(matches!(&doc.nodes[2], Node::Command { args, .. } if args.len() == 1));
+//! assert!(matches!(&doc.nodes[4], Node::ControlSymbol { .. }));
+//! assert_eq!(doc.emit(), src);
 //! ```
 //!
-//! # Known limitations (tracked in TODO.md)
+//! [`events()`](events::events) gives the same structure as an iterator, and
+//! [`StreamingParser`](batch::StreamingParser) as callbacks for chunked input.
+//! [`Writer`](writer::Writer) writes events back.
 //!
-//! - No runtime `\catcode` redefinition support (see [`tokenize`]).
-//! - Optional arguments (`\cmd[...]`) are recognized via a bracket-depth
-//!   scan over raw source bytes rather than full token-level parsing; an
-//!   optional argument containing unbalanced `[`/`]` characters *inside* a
-//!   nested `{...}` group is not specially handled.
-//! - By default (and always, regardless of feature flags, for
-//!   [`parse::parse`]/[`events::events`]/[`batch::StreamingParser`]), there
-//!   is no resolution of unknown names against real `.cls`/`.sty` package
-//!   content. As a consequence, essentially every command a typical real
-//!   document uses (`\section`, `\textbf`, `\cite`, ...) raw-preserves with
-//!   an `Info` diagnostic rather than being semantically modeled, since
-//!   real documents almost never locally `\def`/`\newcommand` their own
-//!   structural commands. The optional `package-resolve` feature (default
-//!   off) adds [`resolve::parse_with_package_resolution`], which resolves
-//!   `\documentclass`/`\usepackage`/`\LoadClass`/`\RequirePackage` targets
-//!   against real package content via a local content-addressed disk
-//!   cache, a best-effort local-TeX-install filesystem probe, and a
-//!   best-effort CTAN/mirror network fetch — no package source is ever
-//!   vendored into this crate; see [`resolve`]'s module docs for the full
-//!   design, including why nothing here is a redistribution concern.
-//! - `\begingroup`/`\endgroup` are not modeled as scope boundaries for
-//!   in-document macro tracking (only `{...}` groups, command/environment
-//!   argument groups, and known-environment bodies are).
-//! - `\def`'s implied argument count is inferred by counting `#<digit>`
-//!   tokens in its parameter text; TeX's more general delimited-parameter
-//!   patterns are not specially handled (the raw parameter-text is still
-//!   captured verbatim for round-tripping even when the inferred count is
-//!   wrong).
+//! # Limits
+//!
+//! - Category codes are LaTeX's defaults throughout. After `\makeatletter`,
+//!   `\foo@bar` still reads as `\foo` and `@bar`. A definition of such a name
+//!   defines nothing and gives a diagnostic.
+//! - Only `\def`, `\newcommand`, `\newenvironment`, and their variants define
+//!   anything. `\let`, `\DeclareRobustCommand`, `\NewDocumentCommand`, and
+//!   packages' own definition commands don't.
+//! - An argument without braces that starts with `$` is the whole formula. TeX
+//!   takes only the `$`, which is an error in all but contrived macros.
+//! - `events()` and `StreamingParser` don't report diagnostics.
+//! - Macros with delimited parameters (`\def\a#1.{...}`) take no arguments;
+//!   what they would match stays in the surrounding text.
+//! - Macros are not expanded, so definitions made by calling one are missed.
+//! - Nesting is limited to 255 levels, as in TeX. Deeper braces are text.
+//!
+//! # Features
+//!
+//! `reader-ast` is `parse()`, `reader-streaming` is `events()`, `reader-batch`
+//! is `StreamingParser`, `writer-streaming` is `Writer`, and `writer-builder` is
+//! `emit()`. All are on by default.
+//!
+//! The optional `rescribe` feature adds `rescribe`, the translation to and
+//! from rescribe's `Document`.
 
 pub mod ast;
+#[cfg(feature = "reader-batch")]
 pub mod batch;
+#[cfg(feature = "writer-builder")]
 pub mod emit;
 pub mod events;
+#[cfg(feature = "reader-ast")]
 pub mod parse;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
 #[cfg(feature = "package-resolve")]
 pub mod resolve;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod structure;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
 pub mod tokenize;
+#[cfg(feature = "writer-streaming")]
 pub mod writer;
 
-pub use ast::{Ast, Diagnostic, LatexDoc, Node, Severity, Span};
+pub use ast::{Arg, ArgKind, Ast, Diagnostic, LatexDoc, Node, Severity, Span};
 
+#[cfg(feature = "reader-ast")]
 impl rescribe_format_api::Parse for LatexDoc {
+    /// Invalid UTF-8 becomes U+FFFD; spans still refer to `input`.
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
-        let text = String::from_utf8_lossy(input);
-        parse::parse(&text)
+        if let Ok(text) = std::str::from_utf8(input) {
+            return parse::parse(text);
+        }
+        let (text, offsets) = decode_lossy(input);
+        let (mut doc, mut diagnostics) = parse::parse(&text);
+        let original = |pos: usize| {
+            let (decoded, original) = offsets[offsets.partition_point(|o| o.0 <= pos) - 1];
+            original + (pos - decoded)
+        };
+        let map = |span: Span| Span::new(original(span.start), original(span.end));
+        doc.map_spans(map);
+        for diagnostic in &mut diagnostics {
+            diagnostic.span = map(diagnostic.span);
+        }
+        (doc, diagnostics)
     }
 }
 
+/// Decodes like `String::from_utf8_lossy`. Also returns where stretches of
+/// text start, as pairs of offsets into the result and into `input`.
+#[cfg(feature = "reader-ast")]
+fn decode_lossy(input: &[u8]) -> (String, Vec<(usize, usize)>) {
+    let mut text = String::with_capacity(input.len());
+    let mut offsets = vec![(0, 0)];
+    let mut pos = 0;
+    for chunk in input.utf8_chunks() {
+        text.push_str(chunk.valid());
+        pos += chunk.valid().len() + chunk.invalid().len();
+        if !chunk.invalid().is_empty() {
+            text.push(char::REPLACEMENT_CHARACTER);
+            offsets.push((text.len(), pos));
+        }
+    }
+    (text, offsets)
+}
+
+#[cfg(feature = "writer-builder")]
 impl rescribe_format_api::Emit for LatexDoc {
     fn emit(&self) -> Vec<u8> {
         emit::emit(self).into_bytes()
     }
 }
 
+#[cfg(feature = "reader-streaming")]
 impl rescribe_format_api::Events for LatexDoc {
     type Event<'a> = events::Event<'a>;
     type EventIter<'a> = events::EventIter<'a>;
@@ -113,6 +138,7 @@ impl rescribe_format_api::Events for LatexDoc {
     }
 }
 
+#[cfg(feature = "reader-batch")]
 impl rescribe_format_api::StreamingParse for LatexDoc {
     type Event = events::OwnedEvent;
     type Parser<H: rescribe_format_api::Handler<events::OwnedEvent>> = batch::StreamingParser<H>;
@@ -124,10 +150,24 @@ impl rescribe_format_api::StreamingParse for LatexDoc {
     }
 }
 
+#[cfg(feature = "writer-streaming")]
 impl rescribe_format_api::StreamingWrite for LatexDoc {
     type Writer<W: std::io::Write> = writer::Writer<W>;
 
     fn writer<W: std::io::Write>(sink: W) -> writer::Writer<W> {
         writer::Writer::new(sink)
+    }
+}
+
+#[cfg(all(test, feature = "reader-ast"))]
+mod tests {
+    use super::*;
+    use rescribe_format_api::Parse;
+
+    #[test]
+    fn spans_refer_to_undecoded_input() {
+        let (doc, _) = LatexDoc::parse(b"a\xff{b}");
+        assert_eq!(doc.nodes[0].span(), Span::new(0, 2));
+        assert_eq!(doc.nodes[1].span(), Span::new(2, 5));
     }
 }

@@ -1,0 +1,16 @@
+{
+  "description": "An @ name without braces defines nothing either; the definition ends where it would if @ were a letter",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 9 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\def\\my@x#1#2{q}" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand\\my@y[1]{z}" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\renewcommand\\@biblabel[1]{#1.}" } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand\\my@z\\relax" } },
+    { "path": "/0/5", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\my " } },
+    { "path": "/0/6", "kind": "text", "props": { "content": "text " } },
+    { "path": "/0/7", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\textbf" } },
+    { "path": "/0/8", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } }
+  ]
+}

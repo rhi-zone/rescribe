@@ -1,315 +1,175 @@
-//! `emit()` — builder writer: serialize an already-parsed [`LatexDoc`] all
-//! at once.
+//! `emit()`: writes a tree through [`Writer`].
 
-use crate::ast::{LatexDoc, Node};
-
-/// Kept in sync with `parse.rs`'s `COMMAND_DEFINERS`/`TEX_DEFINERS`/
-/// `ENV_DEFINERS` — these three sets determine the definer-specific
-/// argument ordering `emit_node` special-cases below (see its match arms'
-/// comments for why each differs from the generic `Command` shape).
-fn is_command_definer(name: &str) -> bool {
-    matches!(name, "newcommand" | "renewcommand" | "providecommand")
-}
-fn is_tex_definer(name: &str) -> bool {
-    matches!(name, "def" | "edef" | "gdef" | "xdef")
-}
-fn is_env_definer(name: &str) -> bool {
-    matches!(name, "newenvironment" | "renewenvironment")
-}
-
-fn emit_braced(nodes: &[Node], out: &mut String) {
-    out.push('{');
-    for c in nodes {
-        emit_node(c, out);
-    }
-    out.push('}');
-}
-
-fn emit_bracketed(nodes: &[Node], out: &mut String) {
-    out.push('[');
-    for c in nodes {
-        emit_node(c, out);
-    }
-    out.push(']');
-}
+use crate::ast::{Arg, LatexDoc, Node};
+use crate::events::Event;
+use crate::writer::Writer;
+use std::io::Write;
 
 pub fn emit(doc: &LatexDoc) -> String {
-    let mut out = String::new();
-    for n in &doc.nodes {
-        emit_node(n, &mut out);
+    emit_nodes(&doc.nodes)
+}
+
+/// The LaTeX source of a single node.
+pub fn emit_one(node: &Node) -> String {
+    emit_nodes(std::slice::from_ref(node))
+}
+
+fn emit_nodes(nodes: &[Node]) -> String {
+    let mut writer = Writer::new(Vec::new());
+    write_nodes(nodes, &mut writer);
+    // The writer only ever writes whole `str`s.
+    String::from_utf8(writer.finish()).unwrap_or_default()
+}
+
+fn write_nodes<W: Write>(nodes: &[Node], w: &mut Writer<W>) {
+    for node in nodes {
+        write_node(node, w);
     }
-    out
 }
 
-/// Emits a single node's LaTeX source in isolation. Used by
-/// `crate::rescribe` to re-emit one top-level AST node's raw-preserved
-/// source into a standalone `rescribe_core::Node` property value.
-pub fn emit_one(n: &Node) -> String {
-    let mut out = String::new();
-    emit_node(n, &mut out);
-    out
+fn close_or(closed: bool, event: Event<'static>) -> Event<'static> {
+    if closed { event } else { Event::Unclosed }
 }
 
-fn emit_node(n: &Node, out: &mut String) {
-    match n {
-        Node::Text { value, .. } => out.push_str(value),
-        Node::Comment { value, .. } => {
-            out.push('%');
-            out.push_str(value);
-            out.push('\n');
+fn write_node<W: Write>(node: &Node, w: &mut Writer<W>) {
+    match node {
+        Node::Text { value, .. } => w.write_event(Event::Text(value.into())),
+        Node::Comment { value, .. } => w.write_event(Event::Comment(value.into())),
+        Node::IgnoredSpace { value, .. } => w.write_event(Event::IgnoredSpace(value.into())),
+        Node::ParBreak { value, .. } => w.write_event(Event::ParBreak(value.into())),
+        Node::Group { body, closed, .. } => {
+            w.write_event(Event::GroupOpen);
+            write_nodes(body, w);
+            w.write_event(close_or(*closed, Event::GroupClose));
         }
-        Node::Group { body, .. } => {
-            out.push('{');
-            for c in body {
-                emit_node(c, out);
-            }
-            out.push('}');
-        }
-        Node::ControlSymbol { name, .. } => {
-            out.push('\\');
-            out.push_str(name);
-            // A control *word* (all-letters) needs a delimiting space if
-            // immediately followed at emit time by another letter (or
-            // this crate would misparse `\foo` `bar` re-concatenated as
-            // `\foobar` on re-parse). A control *symbol* (single
-            // non-letter char) never needs this, since the tokenizer's
-            // maximal-munch rule for control symbols only ever consumes
-            // exactly one char after the backslash regardless of what
-            // follows.
-            if name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
-                out.push(' ');
-            }
-        }
-        Node::Command {
-            name,
-            star,
-            opt,
-            args,
-            ..
-        } if is_command_definer(name) => {
-            // `\newcommand{\foo}[nargs][default]{body}` — the mandatory
-            // name argument comes *before* the optional arguments, unlike
-            // ordinary commands (`\section[short]{long}`, optionals
-            // first). `args = [name_arg, body]`.
-            out.push('\\');
-            out.push_str(name);
-            emit_braced(&args[0], out);
-            for a in opt {
-                emit_bracketed(a, out);
-            }
-            emit_braced(args.get(1).map(Vec::as_slice).unwrap_or(&[]), out);
-        }
-        Node::Command { name, args, .. } if is_tex_definer(name) => {
-            // `\def\foo#1#2{body}` — bare control-sequence name and bare
-            // parameter text, neither brace-wrapped; only the body is.
-            // `args = [name_arg (bare Cs), params (bare), body (braced)]`.
-            out.push('\\');
-            out.push_str(name);
-            out.push(' ');
-            for c in args.first().map(Vec::as_slice).unwrap_or(&[]) {
-                emit_node(c, out);
-            }
-            for c in args.get(1).map(Vec::as_slice).unwrap_or(&[]) {
-                emit_node(c, out);
-            }
-            emit_braced(args.get(2).map(Vec::as_slice).unwrap_or(&[]), out);
-        }
-        Node::Command {
-            name, opt, args, ..
-        } if is_env_definer(name) => {
-            // `\newenvironment{name}[nargs][default]{begin-def}{end-def}`.
-            out.push('\\');
-            out.push_str(name);
-            emit_braced(&args[0], out);
-            for a in opt {
-                emit_bracketed(a, out);
-            }
-            emit_braced(args.get(1).map(Vec::as_slice).unwrap_or(&[]), out);
-            emit_braced(args.get(2).map(Vec::as_slice).unwrap_or(&[]), out);
-        }
-        Node::Command {
-            name,
-            star,
-            opt,
-            args,
-            ..
-        } => {
-            out.push('\\');
-            out.push_str(name);
-            if *star {
-                out.push('*');
-            }
-            for a in opt {
-                emit_bracketed(a, out);
-            }
-            for a in args {
-                emit_braced(a, out);
-            }
-            // A zero-arg, non-starred resolved command (e.g. a
-            // `\newcommand`-defined macro taking no arguments) ends with
-            // nothing but the bare control word — a following node that
-            // starts with a letter would otherwise re-tokenize as one
-            // longer, different control word on re-parse. Same guard as
-            // `ControlSymbol` above.
-            if !*star
-                && opt.is_empty()
-                && args.is_empty()
-                && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            {
-                out.push(' ');
-            }
+        Node::ControlSymbol { name, .. } => w.write_event(Event::ControlSequence(name.into())),
+        Node::Command { name, args, .. } => {
+            w.write_event(Event::CommandStart(name.into()));
+            write_args(args, w);
+            w.write_event(Event::CommandEnd);
         }
         Node::Environment {
             name,
-            opt,
+            defined,
+            begin_space,
             args,
             body,
+            end_space,
             ..
         } => {
-            out.push_str("\\begin{");
-            out.push_str(name);
-            out.push('}');
-            for a in opt {
-                out.push('[');
-                for c in a {
-                    emit_node(c, out);
-                }
-                out.push(']');
-            }
-            for a in args {
-                out.push('{');
-                for c in a {
-                    emit_node(c, out);
-                }
-                out.push('}');
-            }
-            for c in body {
-                emit_node(c, out);
-            }
-            out.push_str("\\end{");
-            out.push_str(name);
-            out.push('}');
+            w.write_event(Event::EnvironmentBegin {
+                name: name.into(),
+                space: begin_space.into(),
+                defined: *defined,
+            });
+            write_args(args, w);
+            write_nodes(body, w);
+            w.write_event(match end_space {
+                Some(space) => Event::EnvironmentEnd {
+                    name: name.into(),
+                    space: space.into(),
+                },
+                None => Event::Unclosed,
+            });
         }
-        Node::RawEnvironment { name, raw, .. } => {
-            out.push_str("\\begin{");
-            out.push_str(name);
-            out.push('}');
-            out.push_str(raw);
-            out.push_str("\\end{");
-            out.push_str(name);
-            out.push('}');
-        }
-        Node::MathInline { source, .. } => {
-            out.push('$');
-            out.push_str(source);
-            out.push('$');
-        }
-        Node::MathDisplay { source, env, .. } => match env {
-            Some(name) => {
-                out.push_str("\\begin{");
-                out.push_str(name);
-                out.push('}');
-                out.push_str(source);
-                out.push_str("\\end{");
-                out.push_str(name);
-                out.push('}');
-            }
-            None => {
-                out.push_str("$$");
-                out.push_str(source);
-                out.push_str("$$");
-            }
-        },
-        Node::AlignTab { .. } => out.push('&'),
-        Node::RowBreak { spacing, .. } => {
-            out.push_str("\\\\");
-            if let Some(s) = spacing {
-                out.push('[');
-                out.push_str(s);
-                out.push(']');
-            }
-        }
+        Node::Verbatim { value, .. } => w.write_event(Event::VerbatimEnvBody(value.into())),
+        Node::MathInline { source, .. } => w.write_event(Event::MathInline(source.into())),
+        Node::MathDisplay { source, .. } => w.write_event(Event::MathDisplay(source.into())),
+        Node::AlignTab { .. } => w.write_event(Event::AlignTab),
+        Node::Tie { .. } => w.write_event(Event::Tie),
         Node::Verb {
+            space,
             star,
             delim,
             content,
             ..
-        } => {
-            out.push_str("\\verb");
-            if *star {
-                out.push('*');
-            }
-            out.push(*delim);
-            out.push_str(content);
-            out.push(*delim);
-        }
+        } => w.write_event(Event::Verb {
+            space: space.into(),
+            star: *star,
+            delim: *delim,
+            content: content.into(),
+        }),
     }
+}
+
+fn write_args<W: Write>(args: &[Arg], w: &mut Writer<W>) {
+    for arg in args {
+        write_nodes(&arg.before, w);
+        w.write_event(Event::ArgumentStart(arg.kind));
+        write_nodes(&arg.nodes, w);
+        w.write_event(close_or(arg.closed, Event::ArgumentEnd(arg.kind)));
+    }
+}
+
+/// The source of an environment's `\begin{name}` and arguments.
+#[cfg(feature = "rescribe")]
+pub(crate) fn emit_environment_begin(name: &str, space: &str, args: &[Arg]) -> String {
+    let mut writer = Writer::new(Vec::new());
+    writer.write_event(Event::EnvironmentBegin {
+        name: name.into(),
+        space: space.into(),
+        defined: true,
+    });
+    write_args(args, &mut writer);
+    String::from_utf8(writer.finish()).unwrap_or_default()
+}
+
+/// The source of an environment's `\end{name}`.
+#[cfg(feature = "rescribe")]
+pub(crate) fn emit_environment_end(name: &str, space: &str) -> String {
+    let mut writer = Writer::new(Vec::new());
+    writer.write_event(Event::EnvironmentEnd {
+        name: name.into(),
+        space: space.into(),
+    });
+    String::from_utf8(writer.finish()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::Span;
     use crate::parse::parse;
 
-    fn roundtrip(src: &str) {
-        let (mut doc, _) = parse(src);
-        let out = emit(&doc);
-        let (mut doc2, _) = parse(&out);
-        doc.strip_spans();
-        doc2.strip_spans();
-        assert_eq!(
-            doc.nodes, doc2.nodes,
-            "roundtrip mismatch for {src:?}: emitted {out:?}"
-        );
+    #[test]
+    fn reproduces_the_source() {
+        for src in [
+            "Hello world",
+            "  indented\n\n  \n paragraphs \n",
+            "\\section  {Intro}\\foo\nbar",
+            "\\newcommand *{\\norm}[1]{\\lVert #1 \\rVert}\\norm{x}\\norm y",
+            "\\newcommand\\R%c\n {\\mathbb{R}}",
+            "\\newenvironment{e}[1]{[}{]}\\begin{e}{a}x\\end {e}",
+            "\\begin{tabular}{ll}a & b\\\\[2pt] c & d\\end{tabular}",
+            "$x^2$ and $$y=1$$ and \\(z\\) and \\[w\\]",
+            "\\verb |a{b}| \\begin{verbatim}a\\b{c}\\end{verbatim}",
+            "{\\begin{a}}$x \\end{b}\\",
+            "%only a comment",
+            "\\begin {a",
+            "a~b \\newcommand\\a@b[1]{#1}\\def\\c@d#1{}",
+        ] {
+            assert_eq!(emit(&parse(src).0), src);
+        }
     }
 
     #[test]
-    fn roundtrip_plain_text() {
-        roundtrip("Hello world");
-    }
-
-    #[test]
-    fn roundtrip_unresolved_command_and_group() {
-        roundtrip("\\section{Intro}");
-    }
-
-    #[test]
-    fn roundtrip_resolved_command() {
-        roundtrip("\\newcommand{\\norm}[1]{\\lVert #1 \\rVert}\\norm{x}");
-    }
-
-    #[test]
-    fn roundtrip_environment() {
-        roundtrip("\\newenvironment{myenv}{[}{]}\\begin{myenv}x\\end{myenv}");
-    }
-
-    #[test]
-    fn roundtrip_unresolved_environment() {
-        roundtrip("\\begin{itemize}\\item a\\item b\\end{itemize}");
-    }
-
-    #[test]
-    fn roundtrip_math() {
-        roundtrip("$x^2$ and $$y=1$$");
-    }
-
-    #[test]
-    fn roundtrip_verb_and_verbatim_env() {
-        roundtrip("\\verb|a{b}|");
-        roundtrip("\\begin{verbatim}a\\b{c}\\end{verbatim}");
-    }
-
-    #[test]
-    fn roundtrip_tabular_align_and_rowbreak() {
-        roundtrip("\\begin{tabular}a & b\\\\ c & d\\end{tabular}");
-    }
-
-    #[test]
-    fn roundtrip_control_word_followed_by_letter_reinserts_space() {
-        // `\foo` followed directly by the letter `b` in source (`\foobar`)
-        // would be a single control word "foobar" on re-tokenization;
-        // emit() must guard against accidentally producing that shape
-        // when the AST says these are two separate nodes.
-        roundtrip("\\def\\foo{a}\\foo bar");
+    fn normalized_handmade_document_roundtrips() {
+        let text = |value: &str| Node::Text {
+            value: value.to_string(),
+            span: Span::NONE,
+        };
+        let mut doc = LatexDoc {
+            nodes: vec![
+                Node::ControlSymbol {
+                    name: "foo".to_string(),
+                    span: Span::NONE,
+                },
+                text("a"),
+                text("b"),
+            ],
+        };
+        let (mut parsed, _) = parse(&emit(&doc));
+        doc.normalize();
+        assert_eq!(doc, *parsed.strip_spans());
     }
 }

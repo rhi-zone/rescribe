@@ -1,0 +1,9 @@
+{
+  "description": "lstlisting comes from a package, so without a definition it is an ordinary environment",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "latex:environment": "lstlisting", "latex:begin": "\\begin{lstlisting}", "latex:end": "\n\\end{lstlisting}" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a = b" } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Definitions in effect outside an optional argument apply inside it",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand{\\cmd}[1][\\x{z}]{#1}" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\cmd[\\x{w}]" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "v" } }
+  ]
+}

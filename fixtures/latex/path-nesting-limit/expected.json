@@ -1,0 +1,10 @@
+{
+  "description": "1000 nested groups. TeX stops at 255 levels; how a reader represents deeper ones is not asserted, only that the text after them is outside",
+  "category": "pathological",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "b" } }
+  ]
+}

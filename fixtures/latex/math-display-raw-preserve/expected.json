@@ -1,8 +1,9 @@
 {
-  "description": "Display $$...$$ math is captured as one raw_block carrying the exact source, delimiters included",
+  "description": "$$...$$ is display math holding the source between the delimiters",
   "category": "happy",
   "assertions": [
     { "path": "", "kind": "document", "children_count": 1 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "$$E = mc^2$$" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "math_display", "props": { "math:source": "E = mc^2" } }
   ]
 }

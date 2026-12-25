@@ -1,0 +1,9 @@
+{
+  "description": "verbatim* ends only at its own \\end",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\begin{verbatim*}$a \\end{verbatim} % {\\end{verbatim*}" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

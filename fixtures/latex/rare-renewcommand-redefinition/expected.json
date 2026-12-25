@@ -1,10 +1,12 @@
 {
-  "description": "\\newcommand then \\renewcommand of the same name; the second use resolves against the latest definition (see parse_command_definer) with no fidelity warning",
+  "description": "\\renewcommand replaces the definition by \\newcommand, so \\g takes an argument",
   "category": "rare",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 3 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\greet }{v1}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\renewcommand{\\greet }{v2}" } },
-    { "path": "/2", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\greet " } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand{\\g}{a}" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\renewcommand{\\g}[1]{b}" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\g{c}" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "d" } }
   ]
 }

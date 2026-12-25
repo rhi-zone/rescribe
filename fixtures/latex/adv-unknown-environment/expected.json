@@ -1,8 +1,10 @@
 {
-  "description": "Unresolved environment with no matching \\end (truncated input): raw-preserved up to end of input, no panic. The re-emitted latex:source synthesizes the closing \\end{tikzpicture} the AST always carries (canonical form — see CLAUDE.md's roundtrip-direction rule: the AST, not the original malformed bytes, is ground truth)",
+  "description": "An environment without \\end extends to the end of input; its latex:end is empty because the source has no closer",
   "category": "adversarial",
   "assertions": [
     { "path": "", "kind": "document", "children_count": 1 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\begin{tikzpicture}\nunterminated\\end{tikzpicture}" } }
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "latex:environment": "tikzpicture", "latex:begin": "\\begin{tikzpicture}", "latex:end": "" } },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 1, "props": { "latex:before": "\n" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "unterminated" } }
   ]
 }

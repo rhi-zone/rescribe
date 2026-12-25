@@ -1,9 +1,8 @@
 {
-  "description": "\\newcommand with an optional leading argument ([2][Hi]); a use that omits the optional bracket still resolves correctly against the declared arity",
+  "description": "With [2][Hi], a use may leave out the optional argument and still takes the mandatory one",
   "category": "rare",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\greet }[2][Hi]{#1, #2!}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\greet{World}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\greet}[2][Hi]{#1, #2!}\\greet{World}" } }
   ]
 }

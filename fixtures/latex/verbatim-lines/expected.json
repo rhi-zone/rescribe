@@ -1,0 +1,9 @@
+{
+  "description": "A verbatim body with several lines and a blank line is one node",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\begin{verbatim}\na {\n\n%b \\end{x}\n\\end{verbatim}" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

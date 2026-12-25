@@ -1,12 +1,13 @@
 {
-  "description": "\\textbf, undefined in-document, raw-preserves as raw_block (no built-in \"standard commands\" table — see crate::parse's resolution model)",
+  "description": "Without a definition of \\textbf in the document, the command is raw and the group after it is an ordinary group",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
     { "path": "/0/0", "kind": "text", "props": { "content": "This has " } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\textbf " } },
-    { "path": "/2", "kind": "raw_block", "props": { "format": "latex", "latex:source": "{bold}" } },
-    { "path": "/3", "kind": "paragraph" },
-    { "path": "/3/0", "kind": "text", "props": { "content": " text." } }
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\textbf" } },
+    { "path": "/0/2", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "bold" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": " text." } }
   ]
 }

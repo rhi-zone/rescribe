@@ -1,9 +1,11 @@
 {
-  "description": "Unresolved command whose trailing group is never closed: no panic, content still captured",
+  "description": "A group without } extends to the end of input; its latex:end is empty because the source has no closer",
   "category": "adversarial",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\textbf " } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "{unterminated}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\textbf" } },
+    { "path": "/0/1", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "unterminated" } }
   ]
 }

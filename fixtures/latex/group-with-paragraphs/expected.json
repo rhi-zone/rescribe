@@ -1,0 +1,10 @@
+{
+  "description": "A group that contains a paragraph break is a div",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "div", "children_count": 2, "props": { "latex:begin": "{", "latex:end": "}" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

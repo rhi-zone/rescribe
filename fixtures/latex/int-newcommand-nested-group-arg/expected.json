@@ -1,9 +1,8 @@
 {
-  "description": "A resolved macro's argument containing a nested {...} group round-trips through raw_block source capture without losing the nested braces",
+  "description": "A resolved command takes one argument with a nested group in it. Definition and use are raw, and nothing else is in the paragraph, so it is one raw_block",
   "category": "integration",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\box }[1]{[#1]}" } },
-    { "path": "/1", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\box{{nested group}}" } }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "latex:source": "\\newcommand{\\box}[1]{[#1]}\\box{{nested group}}" } }
   ]
 }

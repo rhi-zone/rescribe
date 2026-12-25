@@ -1,0 +1,10 @@
+{
+  "description": "\\xdef inside a group defines \\x after the group too",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x{b}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "c" } }
+  ]
+}

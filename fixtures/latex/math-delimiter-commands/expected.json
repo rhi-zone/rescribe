@@ -1,0 +1,14 @@
+{
+  "description": "\\[ and \\( are commands defined by LaTeX, not math shift characters; without a definition they are raw and what is between them is text",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\[" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "x" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\]" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": " and " } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\(" } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "y" } }
+  ]
+}

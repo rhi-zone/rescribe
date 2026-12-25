@@ -1,0 +1,10 @@
+{
+  "description": "\\providecommand does nothing if the name is defined, so \\x takes no argument",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\x" } },
+    { "path": "/0/3", "kind": "span", "children_count": 1, "props": { "latex:begin": "{", "latex:end": "}" } }
+  ]
+}

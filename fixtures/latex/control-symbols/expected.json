@@ -1,0 +1,13 @@
+{
+  "description": "Escaped special characters are control symbols: they open no group, comment, or math",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\%" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " " } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\{" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "x" } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\}" } }
+  ]
+}

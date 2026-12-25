@@ -1,0 +1,4 @@
+{
+  "description": "A code block becomes verbatim, without escapes",
+  "output_contains": ["\\begin{verbatim}\na_b {%\n\\end{verbatim}"]
+}

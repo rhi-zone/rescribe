@@ -1,0 +1,10 @@
+{
+  "description": "An optional argument ends at the first ] outside braces; [ does not nest",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\g[a[b{]}c]{e}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "f" } }
+  ]
+}

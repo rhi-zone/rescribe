@@ -1,0 +1,10 @@
+{
+  "description": "TeX tokenizes an argument before \\verb can act, so } after it ends the argument",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\v{\\verb|}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "|c" } }
+  ]
+}

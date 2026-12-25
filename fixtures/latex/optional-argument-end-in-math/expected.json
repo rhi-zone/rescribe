@@ -1,0 +1,10 @@
+{
+  "description": "Only braces protect ] in an optional argument, not $: the argument is $a",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\cmd[$a]" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } }
+  ]
+}

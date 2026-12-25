@@ -1,0 +1,10 @@
+{
+  "description": "Braces protect $ in math, and \\$ is not a math shift",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "math_inline", "props": { "math:source": "a \\mbox{if $b$ \\} \\$} c" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " d" } }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "An argument without braces is the next token",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\norm x" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "y" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\norm\\alpha " } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "z" } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "With @ not a letter, {\\my@x} is not one control sequence: nothing is defined, and \\my still takes no arguments",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\newcommand{\\my@x}[2]{q}" } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "format": "latex", "latex:source": "\\my " } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "text" } }
+  ]
+}
