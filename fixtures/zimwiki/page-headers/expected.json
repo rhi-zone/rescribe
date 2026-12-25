@@ -1,0 +1,8 @@
+{
+  "description": "The headers Zim writes at the top of a page are not content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } }
+  ]
+}

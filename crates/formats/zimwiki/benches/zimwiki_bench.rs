@@ -67,10 +67,10 @@ pub fn add(a: i32, b: i32) -> i32 {
 }
 '''
 
-===== Blockquotes =====
+===== Paragraph =====
 
-> This is a blockquote that spans
-> multiple lines of text.
+Quoted lines that span
+multiple lines of text.
 
 ===== More Content =====
 

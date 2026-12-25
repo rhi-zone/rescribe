@@ -1,0 +1,10 @@
+{
+  "description": "An item of the other kind after a nested list starts a new list, so that it keeps its bullet. Zim itself makes it the second item of the numbered list.",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true }, "children_count": 1 },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

@@ -1,8 +1,10 @@
 {
-  "description": "Table with pipe-separated cells",
+  "description": "Two rows of pipe-separated cells are a table; the first row is the header, with or without an alignment row",
   "assertions": [
-    { "path": "/0", "kind": "table" },
+    { "path": "/0", "kind": "table", "children_count": 2 },
     { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/0/0", "kind": "table_cell" }
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/1/0", "kind": "table_cell" },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "30" } }
   ]
 }

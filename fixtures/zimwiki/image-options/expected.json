@@ -1,0 +1,7 @@
+{
+  "description": "An image with display options and alternative text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "./a.png", "alt": "A picture", "zimwiki:image-options": "width=100" } }
+  ]
+}

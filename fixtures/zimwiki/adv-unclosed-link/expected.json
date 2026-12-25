@@ -1,5 +1,9 @@
 {
-  "description": "Unclosed link is handled gracefully",
+  "description": "A link without closing brackets is text; the URL in it links itself, up to the next space",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "[[" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com|no" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " closing" } }
+  ]
 }

@@ -1,0 +1,10 @@
+{
+  "description": "A word after @ is a tag at the start of a line or after whitespace",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "zimwiki:tag": "home" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "@home" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " a@b " } },
+    { "path": "/0/2", "kind": "span", "props": { "zimwiki:tag": "work" } }
+  ]
+}

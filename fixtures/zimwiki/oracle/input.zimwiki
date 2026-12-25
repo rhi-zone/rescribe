@@ -39,9 +39,9 @@ fn main() {
 | Alice | 30  |
 | Bob   | 25  |
 
-===== Blockquote =====
+===== Greater-Than Signs =====
 
-> This is a quote.
+> This is text.
 > It spans two lines.
 
-----
+--------------------

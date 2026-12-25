@@ -1,0 +1,10 @@
+{
+  "description": "Blank lines may separate the header row, the alignment row and the first body row",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "table", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "table_header", "props": { "style:align": "left" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

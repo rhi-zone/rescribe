@@ -1,0 +1,9 @@
+{
+  "description": "Pipes at either end of a link are ignored",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "foo" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "foo" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "foo" } }
+  ]
+}

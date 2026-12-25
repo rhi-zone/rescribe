@@ -1,0 +1,8 @@
+{
+  "description": "Four dashes are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/2", "kind": "text", "props": { "content": "----" } }
+  ]
+}

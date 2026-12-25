@@ -1,6 +1,8 @@
 {
-  "description": "Zimwiki ---- becomes horizontal_rule node",
+  "description": "Five or more dashes after a newline are a horizontal rule",
+  "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "horizontal_rule" }
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "horizontal_rule" }
   ]
 }

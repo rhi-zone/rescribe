@@ -1,5 +1,10 @@
 {
-  "description": "Unclosed code block fence is handled gracefully",
+  "description": "A verbatim block without a closing line is text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "'''" } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "code without closing fence" } }
+  ]
 }

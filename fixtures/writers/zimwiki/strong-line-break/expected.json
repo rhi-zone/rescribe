@@ -1,0 +1,4 @@
+{
+  "description": "Bold text is closed and opened again at a line break",
+  "output_contains": ["**a**\n**b**"]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Backslash escapes in cells: a pipe, a newline, and a backslash",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "a | b" } },
+    { "path": "/0/1/0/1", "kind": "line_break" },
+    { "path": "/0/1/0/2", "kind": "text", "props": { "content": "c \\" } }
+  ]
+}

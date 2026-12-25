@@ -1,0 +1,4 @@
+{
+  "description": "A final colon follows the italics, since // after a colon doesn't close them",
+  "output_contains": ["//Note//:"]
+}

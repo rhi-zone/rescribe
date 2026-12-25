@@ -1,22 +1,19 @@
-//! Oracle harness for zimwiki.
-//!
-//! Pandoc does not support ZimWiki as an input format (`pandoc --list-input-formats`
-//! does not include `zimwiki`), so there is no oracle comparison available.
-//!
-//! This file contains a smoke test that parses a representative sample document
-//! without panicking.
+//! Pandoc writes ZimWiki but can't read it, so there is no oracle to compare
+//! with; this only checks that every construct of the sample is recognized.
 
 use rescribe_format_api::Parse;
-use zimwiki::ZimwikiDoc;
+use zimwiki::{Block, ZimwikiDoc};
 
-/// Smoke test: parse the built-in representative ZimWiki sample without panicking.
-/// Runs in normal CI (not `#[ignore]`).
 #[test]
-fn parse_sample_no_panic() {
+fn sample_has_every_block_kind() {
     let sample = include_str!("../../../../fixtures/zimwiki/oracle/input.zimwiki");
-    let (doc, _diags) = ZimwikiDoc::parse(sample.as_bytes());
-    assert!(
-        !doc.blocks.is_empty(),
-        "expected at least one block from sample input"
-    );
+    let (doc, diagnostics) = ZimwikiDoc::parse(sample.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let has = |test: fn(&Block) -> bool| doc.blocks.iter().any(test);
+    assert!(has(|b| matches!(b, Block::Heading { .. })));
+    assert!(has(|b| matches!(b, Block::Paragraph { .. })));
+    assert!(has(|b| matches!(b, Block::CodeBlock { .. })));
+    assert!(has(|b| matches!(b, Block::List { .. })));
+    assert!(has(|b| matches!(b, Block::Table { .. })));
+    assert!(has(|b| matches!(b, Block::HorizontalRule { .. })));
 }

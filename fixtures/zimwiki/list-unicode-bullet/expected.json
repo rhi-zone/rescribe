@@ -1,0 +1,9 @@
+{
+  "description": "The character U+2022 is a bullet",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0", "kind": "list_item", "props": { "zimwiki:marker": "•" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

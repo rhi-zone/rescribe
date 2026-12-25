@@ -1,11 +1,7 @@
-//! Informal throughput benchmark for the streaming `Writer`, run manually
-//! (not part of `cargo test`) to compare before/after the incremental
-//! rewrite. Input construction happens outside the timed region, and
-//! `std::hint::black_box` is applied to inputs, per
-//! `docs/format-library-design.md`'s benchmarking convention.
-
+//! Informal throughput benchmark for the streaming `Writer`, run manually.
 use std::borrow::Cow;
 use std::time::Instant;
+use zimwiki::Marker;
 use zimwiki::events::OwnedEvent;
 use zimwiki::writer::Writer;
 
@@ -15,7 +11,7 @@ fn events_for(n: usize) -> Vec<OwnedEvent> {
         evs.push(OwnedEvent::StartHeading { level: 2 });
         evs.push(OwnedEvent::Text(Cow::Owned(format!("Section {i}"))));
         evs.push(OwnedEvent::EndHeading);
-        evs.push(OwnedEvent::StartParagraph);
+        evs.push(OwnedEvent::StartParagraph { indent: 0 });
         evs.push(OwnedEvent::Text(Cow::Owned(
             "plain text before bold ".to_string(),
         )));
@@ -24,10 +20,15 @@ fn events_for(n: usize) -> Vec<OwnedEvent> {
         evs.push(OwnedEvent::EndBold);
         evs.push(OwnedEvent::Text(Cow::Owned(" and after".to_string())));
         evs.push(OwnedEvent::EndParagraph);
-        evs.push(OwnedEvent::StartList { ordered: false });
+        evs.push(OwnedEvent::StartList {
+            ordered: false,
+            indent: 0,
+        });
         for j in 0..3 {
-            evs.push(OwnedEvent::StartListItem { checked: None });
-            evs.push(OwnedEvent::StartParagraph);
+            evs.push(OwnedEvent::StartListItem {
+                marker: Marker::Bullet,
+            });
+            evs.push(OwnedEvent::StartParagraph { indent: 0 });
             evs.push(OwnedEvent::Text(Cow::Owned(format!("item {j} text"))));
             evs.push(OwnedEvent::EndParagraph);
             evs.push(OwnedEvent::EndListItem);

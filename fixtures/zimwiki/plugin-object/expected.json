@@ -1,0 +1,7 @@
+{
+  "description": "An object of a plugin is kept as a raw block",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "zimwiki", "content": "c = \\sqrt{a}", "zimwiki:object-type": "equation" } }
+  ]
+}

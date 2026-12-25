@@ -1,0 +1,4 @@
+{
+  "description": "Code with a line that closes a verbatim block emits as a code object",
+  "output_contains": ["{{{code:\n'''\nDoc.\n'''\n}}}"]
+}

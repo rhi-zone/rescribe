@@ -1,0 +1,9 @@
+{
+  "description": "Numbered lists may use letters and start anywhere",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 3 }, "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item", "props": { "zimwiki:marker": "c" } },
+    { "path": "/0/1", "kind": "list_item", "props": { "zimwiki:marker": "d" } }
+  ]
+}

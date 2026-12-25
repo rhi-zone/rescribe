@@ -1,0 +1,7 @@
+{
+  "description": "A code object with a language",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "x = 1", "language": "python3", "zimwiki:object-type": "code", "zimwiki:object-params": "lang=\"python3\" linenumbers=\"True\"" } }
+  ]
+}

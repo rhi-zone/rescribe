@@ -1,0 +1,8 @@
+{
+  "description": "A row without a second one is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "| a | b |" } }
+  ]
+}

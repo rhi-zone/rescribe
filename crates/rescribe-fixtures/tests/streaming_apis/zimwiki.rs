@@ -1,310 +1,240 @@
-//! Streaming-API cross-checks for zimwiki. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for zimwiki.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rescribe_format_api::Emit;
+use zimwiki::{Block, Event, Inline, OwnedEvent, StreamingParser, Writer, ZimwikiDoc};
 
-// ---------------------------------------------------------------------------
-// zimwiki: events() is parse()+eager-materialize-then-walk (EventIter::new
-// calls parse::parse(input), then walks the resulting tree into a Vec before
-// any event is returned — see events.rs:94-102) — a narrower claim than
-// xwiki's genuinely lazy walker, in the same spirit as asciidoc's narrower
-// "Wired" claim: the equivalence check validates the AST->event expansion
-// layer (emit_block/emit_inline), not two independent parsers.
-// StreamingParser here, like xwiki's and muse-fmt's (both fixed 2026-07-31),
-// is REAL incremental: feed_line tracks verbatim-block boundaries and
-// blank-line block termination and calls emit_block() during feed(), not
-// deferred to finish() (batch.rs:93-152).
-// ---------------------------------------------------------------------------
-mod zimwiki_events_check {
-    use super::{find_input, fixtures_root};
-    use std::borrow::Cow;
-    use zimwiki::{Block, Inline, OwnedEvent, ZimwikiDoc};
+use crate::common::{find_input, fixtures_root};
 
-    /// Reconstruct the exact [`zimwiki::OwnedEvent`] sequence `events()` must
-    /// produce for `doc`.
-    fn zimwiki_ast_to_events(doc: &ZimwikiDoc) -> Vec<OwnedEvent> {
-        let mut out = Vec::new();
-        for b in &doc.blocks {
-            zimwiki_block_events(b, &mut out);
-        }
-        out
-    }
-
-    fn zimwiki_block_events(b: &Block, out: &mut Vec<OwnedEvent>) {
-        match b {
-            Block::Paragraph { inlines, .. } => {
-                out.push(OwnedEvent::StartParagraph);
-                zimwiki_inline_events(inlines, out);
-                out.push(OwnedEvent::EndParagraph);
-            }
-            Block::Heading { level, inlines, .. } => {
-                out.push(OwnedEvent::StartHeading { level: *level });
-                zimwiki_inline_events(inlines, out);
-                out.push(OwnedEvent::EndHeading);
-            }
-            Block::CodeBlock { content, .. } => out.push(OwnedEvent::CodeBlock {
-                content: Cow::Owned(content.clone()),
-            }),
-            Block::Blockquote { children, .. } => {
-                out.push(OwnedEvent::StartBlockquote);
-                for c in children {
-                    zimwiki_block_events(c, out);
-                }
-                out.push(OwnedEvent::EndBlockquote);
-            }
-            Block::List { ordered, items, .. } => {
-                out.push(OwnedEvent::StartList { ordered: *ordered });
-                for item in items {
-                    out.push(OwnedEvent::StartListItem {
-                        checked: item.checked,
-                    });
-                    for c in &item.children {
-                        zimwiki_block_events(c, out);
-                    }
-                    out.push(OwnedEvent::EndListItem);
-                }
-                out.push(OwnedEvent::EndList);
-            }
-            Block::Table { rows, .. } => {
-                out.push(OwnedEvent::StartTable);
-                for row in rows {
-                    out.push(OwnedEvent::StartTableRow);
-                    for cell in &row.cells {
-                        out.push(OwnedEvent::StartTableCell);
-                        zimwiki_inline_events(cell, out);
-                        out.push(OwnedEvent::EndTableCell);
-                    }
-                    out.push(OwnedEvent::EndTableRow);
-                }
-                out.push(OwnedEvent::EndTable);
-            }
-            Block::HorizontalRule { .. } => out.push(OwnedEvent::HorizontalRule),
+/// Name and content of every zimwiki fixture's input.
+fn inputs() -> Vec<(String, String)> {
+    let mut inputs = Vec::new();
+    for entry in std::fs::read_dir(fixtures_root().join("zimwiki")).expect("fixtures/zimwiki") {
+        let path = entry.unwrap().path();
+        if path.is_dir()
+            && let Some(input) = find_input(&path)
+        {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            inputs.push((name, std::fs::read_to_string(input).expect("read fixture")));
         }
     }
+    assert!(inputs.len() > 20, "only {} fixtures", inputs.len());
+    inputs
+}
 
-    fn zimwiki_inline_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
-        for i in inlines {
-            match i {
-                Inline::Text(s, _) => out.push(OwnedEvent::Text(Cow::Owned(s.clone()))),
-                Inline::Bold(c, _) => {
-                    out.push(OwnedEvent::StartBold);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndBold);
-                }
-                Inline::Italic(c, _) => {
-                    out.push(OwnedEvent::StartItalic);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndItalic);
-                }
-                Inline::Underline(c, _) => {
-                    out.push(OwnedEvent::StartUnderline);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndUnderline);
-                }
-                Inline::Strikethrough(c, _) => {
-                    out.push(OwnedEvent::StartStrikethrough);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndStrikethrough);
-                }
-                Inline::Subscript(c, _) => {
-                    out.push(OwnedEvent::StartSubscript);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndSubscript);
-                }
-                Inline::Superscript(c, _) => {
-                    out.push(OwnedEvent::StartSuperscript);
-                    zimwiki_inline_events(c, out);
-                    out.push(OwnedEvent::EndSuperscript);
-                }
-                Inline::Code(s, _) => out.push(OwnedEvent::InlineCode(Cow::Owned(s.clone()))),
-                Inline::Link { url, children, .. } => {
-                    out.push(OwnedEvent::StartLink { url: url.clone() });
-                    zimwiki_inline_events(children, out);
-                    out.push(OwnedEvent::EndLink);
-                }
-                Inline::Image { url, .. } => out.push(OwnedEvent::InlineImage { url: url.clone() }),
-                Inline::LineBreak { .. } => out.push(OwnedEvent::LineBreak),
-                Inline::SoftBreak { .. } => out.push(OwnedEvent::SoftBreak),
-            }
-        }
+/// The events `events()` must produce for `doc`.
+fn ast_events(doc: &ZimwikiDoc) -> Vec<OwnedEvent> {
+    let mut out = Vec::new();
+    for header in &doc.headers {
+        out.push(Event::Header {
+            name: header.name.clone(),
+            value: own(&header.value),
+        });
     }
+    for block in &doc.blocks {
+        block_events(block, &mut out);
+    }
+    out
+}
 
-    #[test]
-    fn zimwiki_events_equals_ast_projection_over_all_fixtures() {
-        let root = fixtures_root().join("zimwiki");
-        let mut checked = 0;
-        let mut failures: Vec<String> = Vec::new();
-        for entry in std::fs::read_dir(&root).expect("fixtures/zimwiki dir") {
-            let path = entry.unwrap().path();
-            if !path.is_dir() {
-                continue;
-            }
-            let Some(input_path) = find_input(&path) else {
-                continue;
-            };
-            let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-            let (doc, _diags) = zimwiki::parse::parse(&input);
-            let expected = zimwiki_ast_to_events(&doc);
-            let actual: Vec<OwnedEvent> = zimwiki::events::events(&input).collect();
-            checked += 1;
-            if expected != actual {
-                let at = expected
-                    .iter()
-                    .zip(actual.iter())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(expected.len().min(actual.len()));
-                failures.push(format!(
-                    "{}: first divergence at event #{at} (expected len {}, actual len {})",
-                    path.file_name().unwrap().to_string_lossy(),
-                    expected.len(),
-                    actual.len(),
-                ));
-            }
+fn own(text: &str) -> Cow<'static, str> {
+    Cow::Owned(text.to_string())
+}
+
+fn block_events(block: &Block, out: &mut Vec<OwnedEvent>) {
+    match block {
+        Block::Paragraph {
+            indent, inlines, ..
+        } => {
+            out.push(Event::StartParagraph { indent: *indent });
+            inline_events(inlines, out);
+            out.push(Event::EndParagraph);
         }
-        assert!(
-            checked > 20,
-            "expected to check a substantial number of zimwiki fixtures, got {checked}"
-        );
-        assert!(
-            failures.is_empty(),
-            "events() diverged from the AST projection for {}/{checked} zimwiki fixtures:\n\n{}",
-            failures.len(),
-            failures.join("\n\n")
-        );
+        Block::Heading { level, inlines, .. } => {
+            out.push(Event::StartHeading { level: *level });
+            inline_events(inlines, out);
+            out.push(Event::EndHeading);
+        }
+        Block::CodeBlock {
+            indent, content, ..
+        } => out.push(Event::CodeBlock {
+            indent: *indent,
+            content: own(content),
+        }),
+        Block::Object {
+            indent,
+            object_type,
+            params,
+            content,
+            ..
+        } => out.push(Event::Object {
+            indent: *indent,
+            object_type: own(object_type),
+            params: own(params),
+            content: own(content),
+        }),
+        Block::List {
+            ordered,
+            indent,
+            items,
+            ..
+        } => {
+            out.push(Event::StartList {
+                ordered: *ordered,
+                indent: *indent,
+            });
+            for item in items {
+                out.push(Event::StartListItem {
+                    marker: item.marker.clone(),
+                });
+                for child in &item.children {
+                    block_events(child, out);
+                }
+                out.push(Event::EndListItem);
+            }
+            out.push(Event::EndList);
+        }
+        Block::Table { columns, rows, .. } => {
+            out.push(Event::StartTable {
+                columns: columns.clone(),
+            });
+            for row in rows {
+                out.push(Event::StartTableRow);
+                for cell in &row.cells {
+                    out.push(Event::StartTableCell);
+                    inline_events(&cell.inlines, out);
+                    out.push(Event::EndTableCell);
+                }
+                out.push(Event::EndTableRow);
+            }
+            out.push(Event::EndTable);
+        }
+        Block::HorizontalRule { .. } => out.push(Event::HorizontalRule),
     }
 }
 
-/// `StreamingParser` fed a zimwiki fixture under an adversarial chunking must
-/// deliver the same event sequence `events()` delivers over the whole input.
-/// Like xwiki's and muse-fmt's (both fixed 2026-07-31),
-/// `zimwiki::batch::StreamingParser::feed()` really is
-/// incremental — it tracks verbatim-block (`'''`) boundaries and blank-line
-/// block termination line-by-line and calls `emit_block()` during `feed()`
-/// (batch.rs:93-152) — so divergences found here are genuine block-boundary
-/// bugs, the same bug class already tracked for org/rst/asciidoc
-/// (`emit_block()` re-parses each accumulated block in isolation via
-/// `crate::events::events()`, so cross-block context such as a loose list's
-/// blank-line-separated items is lost).
+fn inline_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
+    for inline in inlines {
+        let (start, children, end) = match inline {
+            Inline::Bold(children, _) => (Event::StartBold, children, Event::EndBold),
+            Inline::Italic(children, _) => (Event::StartItalic, children, Event::EndItalic),
+            Inline::Underline(children, _) => {
+                (Event::StartUnderline, children, Event::EndUnderline)
+            }
+            Inline::Strikethrough(children, _) => {
+                (Event::StartStrikethrough, children, Event::EndStrikethrough)
+            }
+            Inline::Subscript(children, _) => {
+                (Event::StartSubscript, children, Event::EndSubscript)
+            }
+            Inline::Superscript(children, _) => {
+                (Event::StartSuperscript, children, Event::EndSuperscript)
+            }
+            Inline::Link {
+                url,
+                children,
+                autolink,
+                ..
+            } => {
+                let start = Event::StartLink {
+                    url: own(url),
+                    autolink: *autolink,
+                };
+                (start, children, Event::EndLink)
+            }
+            leaf => {
+                out.push(leaf_event(leaf));
+                continue;
+            }
+        };
+        out.push(start);
+        inline_events(children, out);
+        out.push(end);
+    }
+}
+
+fn leaf_event(inline: &Inline) -> OwnedEvent {
+    match inline {
+        Inline::Text(text, _) => Event::Text(own(text)),
+        Inline::Code(text, _) => Event::InlineCode(own(text)),
+        Inline::Image {
+            url, options, alt, ..
+        } => Event::InlineImage {
+            url: own(url),
+            options: options.as_deref().map(own),
+            alt: alt.as_deref().map(own),
+        },
+        Inline::Anchor { name, .. } => Event::Anchor { name: own(name) },
+        Inline::Tag { name, .. } => Event::Tag { name: own(name) },
+        Inline::LineBreak { .. } => Event::LineBreak,
+        container => panic!("not a leaf: {container:?}"),
+    }
+}
+
+#[test]
+fn zimwiki_events_equals_ast_projection_over_all_fixtures() {
+    for (name, input) in inputs() {
+        let (doc, _) = zimwiki::parse::parse(&input);
+        let events: Vec<_> = zimwiki::events::events(&input).collect();
+        assert_eq!(events, ast_events(&doc), "fixture {name}");
+    }
+}
+
 #[test]
 fn zimwiki_streaming_parser_matches_events_under_adversarial_chunking() {
-    let root = fixtures_root().join("zimwiki");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/zimwiki dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read(&input_path).expect("read fixture input");
-        let Ok(input_str) = std::str::from_utf8(&input) else {
-            continue;
-        };
-        let bulk: Vec<zimwiki::OwnedEvent> = zimwiki::events::events(input_str).collect();
-        checked += 1;
-
-        for (chunking_name, chunks) in adversarial_chunkings(&input) {
-            let mut streamed = Vec::new();
-            let mut parser =
-                zimwiki::batch::StreamingParser::new(|e: zimwiki::OwnedEvent| streamed.push(e));
+    let mut result = Ok(());
+    for (name, input) in inputs() {
+        let expected: Vec<_> = zimwiki::events::events(&input).collect();
+        for (chunking, chunks) in adversarial_chunkings(input.as_bytes()) {
+            let mut streamed: Vec<OwnedEvent> = Vec::new();
+            let mut parser = StreamingParser::new(|event| streamed.push(event));
             for chunk in chunks {
                 parser.feed(&chunk);
             }
             parser.finish();
-            if bulk != streamed && result.is_ok() {
+            if streamed != expected && result.is_ok() {
                 result = Err(format!(
-                    "StreamingParser diverged from events() for fixture {name} under chunking \
-                     {chunking_name}:\n  events():         {bulk:?}\n  StreamingParser: \
-                     {streamed:?}"
+                    "fixture {name}, chunking {chunking}:\n  events():        {expected:?}\n  \
+                     StreamingParser: {streamed:?}"
                 ));
             }
         }
     }
-    assert!(
-        checked > 20,
-        "expected to check a substantial number of zimwiki fixtures, got {checked}"
-    );
     assert_or_known_failure("zimwiki", "streaming_parser", result);
 }
 
-/// `zimwiki::writer::Writer::write_event()` only pushes to a `Vec`
-/// (crates/formats/zimwiki/src/writer.rs:24-26); `finish()` reconstructs the
-/// AST via `collect_doc_from_events` and calls `emit::build` once
-/// (writer.rs:29-34). Content round-trips correctly (checked below), but an
-/// incrementality probe shows zero bytes reach the sink before `finish()`.
 #[test]
 fn zimwiki_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
-    let root = fixtures_root().join("zimwiki");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/zimwiki dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
+    let mut result = Ok(());
+    for (name, input) in inputs() {
+        let (doc, _) = zimwiki::parse::parse(&input);
+        let built = String::from_utf8(doc.emit()).expect("output is UTF-8");
+        let mut writer = Writer::new(Vec::new());
+        for event in zimwiki::events::events(&input) {
+            writer.write_event(event);
         }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = zimwiki::parse::parse(&input);
-        let built = String::from_utf8(doc.emit()).expect("zimwiki emit output is UTF-8");
-
-        let mut w = zimwiki::Writer::new(Vec::<u8>::new());
-        for e in zimwiki::events::events(&input) {
-            w.write_event(e);
-        }
-        let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
-        checked += 1;
-
+        let streamed = String::from_utf8(writer.finish()).expect("output is UTF-8");
         if built != streamed && result.is_ok() {
             result = Err(format!(
-                "streaming Writer diverged from build() for fixture {name}:\n  build():  \
-                 {built:?}\n  streamed: {streamed:?}"
+                "fixture {name}:\n  emit():  {built:?}\n  Writer: {streamed:?}"
             ));
         }
     }
-    assert!(
-        checked > 20,
-        "expected to check a substantial number of zimwiki fixtures, got {checked}"
-    );
 
-    if result.is_ok() {
-        let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
-        let mut w = zimwiki::Writer::new(ObservableSink(observed.clone()));
-        w.write_event(zimwiki::OwnedEvent::StartHeading { level: 1 });
-        w.write_event(zimwiki::OwnedEvent::Text("Hello".to_string().into()));
-        w.write_event(zimwiki::OwnedEvent::EndHeading);
-        w.write_event(zimwiki::OwnedEvent::StartParagraph);
-        w.write_event(zimwiki::OwnedEvent::Text("World".to_string().into()));
-        w.write_event(zimwiki::OwnedEvent::EndParagraph);
-        let pre_finish = observed.borrow().len();
-        let _ = w.finish();
-        if pre_finish == 0 {
-            result = Err(
-                "Writer wrote zero bytes to the sink after 6 complete write_event() calls (a \
-                 full heading + paragraph) and before finish() — zimwiki::writer::Writer buffers \
-                 all events into a Vec<OwnedEvent> and only reconstructs the AST + calls \
-                 emit::build() inside finish() (crates/formats/zimwiki/src/writer.rs:24-34), so \
-                 it is not a genuine incremental streaming writer despite content round-tripping \
-                 correctly"
-                    .to_string(),
-            );
-        }
+    let written = Rc::new(RefCell::new(Vec::new()));
+    let mut writer = Writer::new(ObservableSink(written.clone()));
+    writer.write_event(Event::StartHeading { level: 1 });
+    writer.write_event(Event::Text("Hello".into()));
+    writer.write_event(Event::EndHeading);
+    if written.borrow().is_empty() && result.is_ok() {
+        result = Err("nothing was written before finish()".to_string());
     }
+    writer.finish();
     assert_or_known_failure("zimwiki", "streaming_writer", result);
 }

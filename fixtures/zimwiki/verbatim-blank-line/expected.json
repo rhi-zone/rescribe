@@ -1,0 +1,9 @@
+{
+  "description": "A verbatim block with one blank line differs from one without lines",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "\n" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "" } }
+  ]
+}

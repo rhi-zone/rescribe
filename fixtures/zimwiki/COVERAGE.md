@@ -23,15 +23,22 @@ Zim wiki markup reference: https://zim-wiki.org/manual/Help/Wiki_Syntax.html
 - [x] heading h3 (`==== h3 ====`) — `heading-h3`
 - [x] heading h4 (`=== h4 ===`) — `heading-h4`
 - [x] heading h5 (`== h5 ==`) — `heading-h5`
-- [x] horizontal rule (`---`) — `horizontal-rule`
+- [x] heading without closing signs — `heading-unclosed`
+- [x] horizontal rule (`-----` or longer) — `horizontal-rule`
 - [x] unordered list (`* item`) — `list-unordered`
 - [x] ordered list (`1. item`) — `list-ordered`
-- [x] nested list (multiple items) — `nested-list`
+- [x] nested list (one more tab per level) — `nested-list`
 - [x] code block (`'''...'''`) — `code-block`
-- [x] verbatim block (`'''...'''`) — `verbatim-block`
+- [x] verbatim block, plain and indented — `verbatim-block`, `verbatim-indented`
+- [x] verbatim block with only a blank line, or no line — `verbatim-blank-line`
+- [x] `{{{code:` object — `code-object`
+- [x] other plugin objects — `plugin-object`
+- [x] line break in a paragraph — `line-break`
+- [x] indented paragraph — `indented-paragraph`
+- [x] page headers — `page-headers`
 - [x] table — `table`
 - [x] table with header row — `table-header`
-- [x] blockquote (`> text`) — `blockquote`
+- [x] `> text`, which Zim does not define and reads as text — `blockquote`
 
 ## Inline constructs
 
@@ -43,11 +50,15 @@ Zim wiki markup reference: https://zim-wiki.org/manual/Help/Wiki_Syntax.html
 - [x] superscript (`^{text}`) — `superscript`
 - [x] link (`[[url]]` / `[[url|text]]`) — `link`
 - [x] image (`{{./image.png}}`) — `rare-image`
+- [x] bare URL — `autolink`
+- [x] bare email address — `email-autolink`
+- [x] tag (`@name`) — `tag`
+- [x] anchor (`{{id: name}}`) — `anchor`
 - [x] underline (`__text__`) — `underline`
 - [x] inline verbatim (`''text''` — same as monospace in Zim) — covered by `rare-monospace`
 - [x] WikiLink to sub-page (`[[+subpage]]`) — `wikilink-subpage`
 - [x] interwiki link (`[[wp?PageName]]`) — `interwiki-link`
-- [x] checked/unchecked checkbox inline (`[*]` / `[ ]`) — `checkbox`
+- [x] checked/unchecked checkbox items (`[ ]`, `[*]`, `[x]`, `[>]`, `[<]`) — `checkbox`, `checkbox-migrated`
 
 ## Properties
 
@@ -55,10 +66,19 @@ Zim wiki markup reference: https://zim-wiki.org/manual/Help/Wiki_Syntax.html
 - [x] link with display text — `link-display-text`
 - [x] image in paragraph context — `image-in-paragraph`
 - [x] table header row — `table-header`
+- [x] table column alignment and wrapping — `table-alignment`
+- [x] escapes in table cells — `table-escapes`
+- [x] blank lines between the first rows of a table — `table-blank-lines`
+- [x] image options and alternative text — `image-options`
+- [x] list start number and letters — `list-letters`
+- [x] Unicode bullet — `list-unicode-bullet`
+- [x] stray pipes in links — `link-stray-pipes`
 
 ## Composition (integration)
 
 - [x] inline markup inside table cells — `inline-in-table`
+- [x] formatting in link labels — `link-formatted-label`
+- [x] item of the other kind after a nested list — `list-after-nested`
 - [x] inline markup inside list items — `inline-in-list`
 - [x] image inside paragraph with text — `image-in-paragraph`
 - [x] bullet list immediately followed by a differently-marked (ordered) list — `mixed-list-markers`
@@ -70,6 +90,15 @@ Zim wiki markup reference: https://zim-wiki.org/manual/Help/Wiki_Syntax.html
 - [x] unclosed `'''` code block — `adv-unclosed-code`
 - [x] link with no closing `]]` — `adv-unclosed-link`
 - [x] table with missing closing row — `adv-unclosed-table`
+- [x] one table row alone — `adv-single-table-row`
+- [x] four dashes — `adv-short-rule`
+- [x] dashes on the first line — `adv-rule-first-line`
+- [x] markup across lines — `adv-markup-across-lines`
+- [x] overlapping markup — `adv-overlapping-markup`
+- [x] link without a target — `adv-empty-link`
+- [x] unclosed object — `adv-unclosed-object`
+- [x] heading without a space — `adv-heading-without-space`
+- [x] extra closing brackets after a link — `adv-link-brackets`
 
 ## Pathological
 

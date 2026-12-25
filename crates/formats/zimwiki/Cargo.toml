@@ -4,14 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "ZimWiki parser, AST, and builder — no rescribe dependency"
+description = "Parser, AST and writers for the wiki format of the Zim desktop wiki"
 
 [features]
 default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
 reader-ast = []
 reader-streaming = ["reader-ast"]
-reader-batch = []
+reader-batch = ["reader-ast"]
 writer-streaming = []
+# Reads its output back to find what it can't write.
 writer-builder = ["reader-ast", "writer-streaming"]
 # Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
@@ -31,3 +32,12 @@ criterion.workspace = true
 [[bench]]
 name = "zimwiki_bench"
 harness = false
+required-features = ["reader-ast", "writer-builder"]
+
+[[example]]
+name = "bench_writer"
+required-features = ["writer-streaming"]
+
+[[test]]
+name = "pandoc_harness"
+required-features = ["reader-ast"]

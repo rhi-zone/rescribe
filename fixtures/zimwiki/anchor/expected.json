@@ -1,0 +1,7 @@
+{
+  "description": "A named anchor",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "span", "props": { "id": "here" } }
+  ]
+}

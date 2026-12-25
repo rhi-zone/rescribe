@@ -1,5 +1,7 @@
 {
-  "description": "Unclosed bold markup is handled gracefully",
+  "description": "Bold without a closing delimiter is text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "**bold without closing" } }
+  ]
 }

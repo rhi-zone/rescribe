@@ -1,15 +1,13 @@
 {
-  "description": "Inline markup inside table cells",
+  "description": "Inline markup is parsed in body cells and literal in header cells",
   "category": "integration",
   "assertions": [
-    { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/0/0", "kind": "table_cell" },
-    { "path": "/0/0/0/0", "kind": "strong" },
-    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "bold" } },
-    { "path": "/0/0/1", "kind": "table_cell" },
-    { "path": "/0/0/1/0", "kind": "emphasis" },
-    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "italic" } }
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "**a**" } },
+    { "path": "/0/1/0/0", "kind": "strong" },
+    { "path": "/0/1/0/0/0", "kind": "text", "props": { "content": "bold" } },
+    { "path": "/0/1/1/0", "kind": "emphasis" },
+    { "path": "/0/1/1/0/0", "kind": "text", "props": { "content": "italic" } }
   ]
 }

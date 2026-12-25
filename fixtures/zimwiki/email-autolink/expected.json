@@ -1,0 +1,9 @@
+{
+  "description": "Bare email addresses link",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "me@example.org" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "mailto:you@example.org" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
+  ]
+}

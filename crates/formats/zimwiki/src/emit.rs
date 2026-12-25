@@ -1,223 +1,197 @@
-//! ZimWiki emitter.
+//! The builder writer: walks the AST and feeds [`Writer`].
+
+use std::borrow::Cow;
+use std::slice::Iter;
 
 use crate::ast::*;
+use crate::events::Event;
 
-/// Build a ZimWiki string from a [`ZimwikiDoc`].
-pub(crate) fn build(doc: &ZimwikiDoc) -> String {
-    let mut ctx = BuildContext::new();
-    build_blocks(&doc.blocks, &mut ctx, 0);
-    ctx.output
+#[cfg(feature = "writer-builder")]
+pub(crate) fn emit(doc: &ZimwikiDoc) -> Vec<u8> {
+    let mut writer = crate::writer::Writer::new(Vec::new());
+    walk(doc, &mut |event| writer.write_event(event));
+    writer.finish()
 }
 
-/// Collect plain text from a slice of inlines.
-pub fn collect_inline_text(inlines: &[Inline]) -> String {
-    let mut s = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text(t, _) => s.push_str(t),
-            Inline::Bold(c, _)
-            | Inline::Italic(c, _)
-            | Inline::Underline(c, _)
-            | Inline::Strikethrough(c, _)
-            | Inline::Subscript(c, _)
-            | Inline::Superscript(c, _) => s.push_str(&collect_inline_text(c)),
-            Inline::Code(t, _) => s.push_str(t),
-            Inline::Link { children, .. } => s.push_str(&collect_inline_text(children)),
-            Inline::Image { url, .. } => s.push_str(url),
-            Inline::LineBreak { .. } => s.push('\n'),
-            Inline::SoftBreak { .. } => s.push(' '),
+enum Step<'a> {
+    Blocks(Iter<'a, Block>),
+    Items(Iter<'a, ListItem>),
+}
+
+/// Calls `sink` with the events of `doc`.
+pub(crate) fn walk<'a>(doc: &'a ZimwikiDoc, sink: &mut impl FnMut(Event<'a>)) {
+    for header in &doc.headers {
+        sink(Event::Header {
+            name: header.name.clone(),
+            value: Cow::Borrowed(&header.value),
+        });
+    }
+    walk_blocks(&doc.blocks, sink);
+}
+
+/// Calls `sink` with the events of `blocks`. Keeps its own stack, since lists
+/// may be nested deeper than the call stack allows.
+pub(crate) fn walk_blocks<'a>(blocks: &'a [Block], sink: &mut impl FnMut(Event<'a>)) {
+    let mut stack = vec![Step::Blocks(blocks.iter())];
+    while let Some(step) = stack.last_mut() {
+        match step {
+            Step::Blocks(blocks) => match blocks.next() {
+                Some(Block::List {
+                    ordered,
+                    indent,
+                    items,
+                    ..
+                }) => {
+                    sink(Event::StartList {
+                        ordered: *ordered,
+                        indent: *indent,
+                    });
+                    stack.push(Step::Items(items.iter()));
+                }
+                Some(block) => walk_block(block, sink),
+                None => {
+                    stack.pop();
+                    if !stack.is_empty() {
+                        sink(Event::EndListItem);
+                    }
+                }
+            },
+            Step::Items(items) => match items.next() {
+                Some(item) => {
+                    sink(Event::StartListItem {
+                        marker: item.marker.clone(),
+                    });
+                    stack.push(Step::Blocks(item.children.iter()));
+                }
+                None => {
+                    stack.pop();
+                    sink(Event::EndList);
+                }
+            },
         }
     }
-    s
 }
 
-struct BuildContext {
-    output: String,
-}
-
-impl BuildContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-        }
-    }
-
-    fn write(&mut self, s: &str) {
-        self.output.push_str(s);
-    }
-}
-
-fn build_blocks(blocks: &[Block], ctx: &mut BuildContext, _depth: usize) {
-    for block in blocks {
-        build_block(block, ctx);
-    }
-}
-
-fn build_block(block: &Block, ctx: &mut BuildContext) {
+fn walk_block<'a>(block: &'a Block, sink: &mut impl FnMut(Event<'a>)) {
     match block {
-        Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
+        Block::Paragraph {
+            indent, inlines, ..
+        } => {
+            sink(Event::StartParagraph { indent: *indent });
+            walk_inlines(inlines, sink);
+            sink(Event::EndParagraph);
         }
-
         Block::Heading { level, inlines, .. } => {
-            let level = (*level as usize).clamp(1, 5);
-            // ZimWiki uses inverted levels: level 1 = 6 equals signs, level 2 = 5, etc.
-            let eq_count = 7 - level;
-            let marker: String = "=".repeat(eq_count);
-            ctx.write(&marker);
-            ctx.write(" ");
-            build_inlines(inlines, ctx);
-            ctx.write(" ");
-            ctx.write(&marker);
-            ctx.write("\n\n");
+            sink(Event::StartHeading { level: *level });
+            walk_inlines(inlines, sink);
+            sink(Event::EndHeading);
         }
-
-        Block::CodeBlock { content, .. } => {
-            ctx.write("'''\n");
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("'''\n\n");
-        }
-
-        Block::Blockquote { children, .. } => {
-            for child in children {
-                if let Block::Paragraph { inlines, .. } = child {
-                    ctx.write("> ");
-                    build_inlines(inlines, ctx);
-                    ctx.write("\n");
-                } else {
-                    build_block(child, ctx);
-                }
-            }
-            ctx.write("\n");
-        }
-
-        Block::List { ordered, items, .. } => {
-            let mut num = 1;
-
-            for item in items {
-                // Check for checkbox first
-                if let Some(checked) = item.checked {
-                    if checked {
-                        ctx.write("[*] ");
-                    } else {
-                        ctx.write("[ ] ");
-                    }
-                } else if *ordered {
-                    ctx.write(&format!("{}. ", num));
-                    num += 1;
-                } else {
-                    ctx.write("* ");
-                }
-
-                for child in &item.children {
-                    if let Block::Paragraph { inlines, .. } = child {
-                        build_inlines(inlines, ctx);
-                    } else {
-                        build_block(child, ctx);
-                    }
-                }
-                ctx.write("\n");
-            }
-            ctx.write("\n");
-        }
-
-        Block::Table { rows, .. } => {
+        Block::CodeBlock {
+            indent, content, ..
+        } => sink(Event::CodeBlock {
+            indent: *indent,
+            content: Cow::Borrowed(content),
+        }),
+        Block::Object {
+            indent,
+            object_type,
+            params,
+            content,
+            ..
+        } => sink(Event::Object {
+            indent: *indent,
+            object_type: Cow::Borrowed(object_type),
+            params: Cow::Borrowed(params),
+            content: Cow::Borrowed(content),
+        }),
+        // `walk` handles lists.
+        Block::List { .. } => {}
+        Block::Table { columns, rows, .. } => {
+            sink(Event::StartTable {
+                columns: columns.clone(),
+            });
             for row in rows {
-                ctx.write("|");
+                sink(Event::StartTableRow);
                 for cell in &row.cells {
-                    ctx.write(" ");
-                    build_inlines(cell, ctx);
-                    ctx.write(" |");
+                    sink(Event::StartTableCell);
+                    walk_inlines(&cell.inlines, sink);
+                    sink(Event::EndTableCell);
                 }
-                ctx.write("\n");
+                sink(Event::EndTableRow);
             }
-            ctx.write("\n");
+            sink(Event::EndTable);
         }
-
-        Block::HorizontalRule { .. } => {
-            ctx.write("----\n\n");
-        }
+        Block::HorizontalRule { .. } => sink(Event::HorizontalRule),
     }
 }
 
-fn build_inlines(inlines: &[Inline], ctx: &mut BuildContext) {
+fn walk_inlines<'a>(inlines: &'a [Inline], sink: &mut impl FnMut(Event<'a>)) {
     for inline in inlines {
-        build_inline(inline, ctx);
-    }
-}
-
-fn build_inline(inline: &Inline, ctx: &mut BuildContext) {
-    match inline {
-        Inline::Text(s, _) => ctx.write(s),
-
-        Inline::Bold(children, _) => {
-            ctx.write("**");
-            build_inlines(children, ctx);
-            ctx.write("**");
-        }
-
-        Inline::Italic(children, _) => {
-            ctx.write("//");
-            build_inlines(children, ctx);
-            ctx.write("//");
-        }
-
-        Inline::Underline(children, _) => {
-            ctx.write("__");
-            build_inlines(children, ctx);
-            ctx.write("__");
-        }
-
-        Inline::Strikethrough(children, _) => {
-            ctx.write("~~");
-            build_inlines(children, ctx);
-            ctx.write("~~");
-        }
-
-        Inline::Code(s, _) => {
-            ctx.write("''");
-            ctx.write(s);
-            ctx.write("''");
-        }
-
-        Inline::Subscript(children, _) => {
-            ctx.write("_{");
-            build_inlines(children, ctx);
-            ctx.write("}");
-        }
-
-        Inline::Superscript(children, _) => {
-            ctx.write("^{");
-            build_inlines(children, ctx);
-            ctx.write("}");
-        }
-
-        Inline::Link { url, children, .. } => {
-            ctx.write("[[");
-            ctx.write(url);
-            if !children.is_empty() {
-                ctx.write("|");
-                build_inlines(children, ctx);
+        let (start, children, end) = match inline {
+            Inline::Bold(children, _) => (Event::StartBold, children, Event::EndBold),
+            Inline::Italic(children, _) => (Event::StartItalic, children, Event::EndItalic),
+            Inline::Underline(children, _) => {
+                (Event::StartUnderline, children, Event::EndUnderline)
             }
-            ctx.write("]]");
-        }
-
-        Inline::Image { url, .. } => {
-            ctx.write("{{");
-            ctx.write(url);
-            ctx.write("}}");
-        }
-
-        Inline::LineBreak { .. } => {
-            ctx.write("\n");
-        }
-
-        Inline::SoftBreak { .. } => {
-            ctx.write(" ");
-        }
+            Inline::Strikethrough(children, _) => {
+                (Event::StartStrikethrough, children, Event::EndStrikethrough)
+            }
+            Inline::Subscript(children, _) => {
+                (Event::StartSubscript, children, Event::EndSubscript)
+            }
+            Inline::Superscript(children, _) => {
+                (Event::StartSuperscript, children, Event::EndSuperscript)
+            }
+            Inline::Link {
+                url,
+                children,
+                autolink,
+                ..
+            } => (
+                Event::StartLink {
+                    url: Cow::Borrowed(url),
+                    autolink: *autolink,
+                },
+                children,
+                Event::EndLink,
+            ),
+            Inline::Text(text, _) => {
+                sink(Event::Text(Cow::Borrowed(text)));
+                continue;
+            }
+            Inline::Code(text, _) => {
+                sink(Event::InlineCode(Cow::Borrowed(text)));
+                continue;
+            }
+            Inline::Image {
+                url, options, alt, ..
+            } => {
+                sink(Event::InlineImage {
+                    url: Cow::Borrowed(url),
+                    options: options.as_deref().map(Cow::Borrowed),
+                    alt: alt.as_deref().map(Cow::Borrowed),
+                });
+                continue;
+            }
+            Inline::Anchor { name, .. } => {
+                sink(Event::Anchor {
+                    name: Cow::Borrowed(name),
+                });
+                continue;
+            }
+            Inline::Tag { name, .. } => {
+                sink(Event::Tag {
+                    name: Cow::Borrowed(name),
+                });
+                continue;
+            }
+            Inline::LineBreak { .. } => {
+                sink(Event::LineBreak);
+                continue;
+            }
+        };
+        sink(start);
+        walk_inlines(children, sink);
+        sink(end);
     }
 }

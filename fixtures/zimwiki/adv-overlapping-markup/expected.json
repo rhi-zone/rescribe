@@ -1,0 +1,9 @@
+{
+  "description": "The construct that opens first ends at its first closing delimiter, whatever is open inside it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a //b" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " c//" } }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "Bare URLs link without trailing punctuation and unmatched parentheses",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "www.google.com/search?q=Markup+(business)" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ")) and " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "https://a.org/b" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "https://a.org/b" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
+  ]
+}

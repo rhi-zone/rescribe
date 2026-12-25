@@ -1,10 +1,8 @@
 {
-  "description": "Blockquote using > prefix",
-  "category": "happy",
+  "description": "Zim has no block quotes; a line starting with > is text",
+  "category": "rare",
   "assertions": [
-    { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "blockquote" },
-    { "path": "/0/0", "kind": "paragraph" },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "This is a quoted line." } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "> This is a quoted line." } }
   ]
 }

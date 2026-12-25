@@ -1,5 +1,8 @@
 {
-  "description": "Table row without closing pipe is handled gracefully",
+  "description": "A row that does not end with a pipe is text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "| cell one | cell two" } }
+  ]
 }

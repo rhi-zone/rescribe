@@ -1,0 +1,7 @@
+{
+  "description": "The indentation of an indented verbatim block is not part of its content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\n\tb", "zimwiki:indent": 1 } }
+  ]
+}

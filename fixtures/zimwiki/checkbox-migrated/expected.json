@@ -1,0 +1,8 @@
+{
+  "description": "Checkboxes of tasks moved forward and backward",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "props": { "checked": false, "zimwiki:marker": ">" } },
+    { "path": "/0/1", "kind": "list_item", "props": { "checked": false, "zimwiki:marker": "<" } }
+  ]
+}

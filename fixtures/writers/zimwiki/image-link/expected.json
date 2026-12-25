@@ -1,0 +1,4 @@
+{
+  "description": "A linked image emits with the href option, since labels hold no images",
+  "output_contains": ["{{a.png?href=http://example.com/|x}}"]
+}
