@@ -1,0 +1,7 @@
+{ "description": "The first three lines are the header, whatever they look like", "category": "rare",
+  "metadata": { "title": "= Not a title =", "author": null, "date": "- not a list" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "body" } }
+  ]
+}

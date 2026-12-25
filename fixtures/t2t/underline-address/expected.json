@@ -1,0 +1,5 @@
+{ "description": "An address right after an underline mark is not a link, because `_` is part of a word", "category": "rare", "assertions": [
+  { "path": "/0", "kind": "paragraph", "children_count": 1 },
+  { "path": "/0/0", "kind": "underline", "children_count": 1 },
+  { "path": "/0/0/0", "kind": "text", "props": { "content": "http://a.b" } }
+]}

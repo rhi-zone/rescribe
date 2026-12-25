@@ -1,0 +1,4 @@
+{
+  "description": "Text ending in a mark character stays outside the bold text after it",
+  "output_contains": ["\"\"*\"\"**mm**"]
+}

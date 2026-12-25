@@ -1,0 +1,4 @@
+{ "description": "Macro with a format", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "paragraph", "children_count": 3 },
+  { "path": "/0/1", "kind": "raw_inline", "props": { "format": "t2t", "content": "date(%Y-%m)", "t2t:macro": true } }
+]}

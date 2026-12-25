@@ -1,1 +1,4 @@
-{ "description": "Unclosed code block is handled gracefully", "category": "adversarial", "assertions": []}
+{ "description": "The end of the file closes a verbatim area", "category": "adversarial", "assertions": [
+  { "path": "", "kind": "document", "children_count": 1 },
+  { "path": "/0", "kind": "code_block", "props": { "content": "code without closing fence\nsome more code" } }
+]}

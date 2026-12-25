@@ -1,7 +1,8 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use t2t::{emit, parse};
 
-const SMALL: &str = r#"= Hello World =
+const SMALL: &str = r#"
+= Hello World =
 
 This is a *short* paragraph with ``inline code`` and a [link http://example.com].
 
@@ -16,7 +17,8 @@ fn main() {
 ```
 "#;
 
-const MEDIUM: &str = r#"= Document Title =
+const MEDIUM: &str = r#"
+= Document Title =
 
 == Introduction ==
 

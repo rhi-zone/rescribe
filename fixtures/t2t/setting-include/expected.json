@@ -1,0 +1,5 @@
+{ "description": "An include is kept as a setting and does not read the file", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 2 },
+  { "path": "/0", "kind": "raw_block", "props": { "format": "t2t", "content": "include: other.t2t", "t2t:comment": "setting" } },
+  { "path": "/1", "kind": "paragraph" }
+]}

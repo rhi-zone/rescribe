@@ -1,0 +1,4 @@
+{
+  "description": "An opening bracket in the text stays outside the link after it",
+  "output_contains": ["\"\"[\"\"[mm http://example.com]"]
+}

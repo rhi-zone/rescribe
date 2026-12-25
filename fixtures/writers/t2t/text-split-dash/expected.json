@@ -1,0 +1,4 @@
+{
+  "description": "A dash and a space from separate nodes at the start of a paragraph don't start a list",
+  "output_contains": ["\"\"- x\"\""]
+}

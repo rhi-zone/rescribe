@@ -1,0 +1,4 @@
+{ "description": "Setting line", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "raw_block", "props": { "content": "target: html", "t2t:comment": "setting" } },
+  { "path": "/1", "kind": "paragraph" }
+]}

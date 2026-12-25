@@ -1,0 +1,6 @@
+{ "description": "A comment does not close the paragraph", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 1 },
+  { "path": "/0", "kind": "paragraph", "children_count": 4 },
+  { "path": "/0/1", "kind": "raw_inline", "props": { "format": "t2t", "content": " note", "t2t:comment": "line" } },
+  { "path": "/0/3", "kind": "text", "props": { "content": "two" } }
+]}

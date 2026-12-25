@@ -1,0 +1,6 @@
+{ "description": "Verbatim, raw and tagged lines: mark, one space, text", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "code_block", "props": { "content": "a = **b**" } },
+  { "path": "/1", "kind": "paragraph", "props": { "t2t:raw": true } },
+  { "path": "/1/0", "kind": "text", "props": { "content": "c **d**" } },
+  { "path": "/2", "kind": "raw_block", "props": { "content": "<hr>", "t2t:tagged": true } }
+]}

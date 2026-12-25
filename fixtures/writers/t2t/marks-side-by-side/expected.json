@@ -1,0 +1,4 @@
+{
+  "description": "Neighboring bold texts with italics inside become one",
+  "output_contains": ["**//ab//**"]
+}

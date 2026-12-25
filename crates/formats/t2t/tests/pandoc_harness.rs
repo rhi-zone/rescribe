@@ -1,7 +1,7 @@
 //! Oracle harness: compare t2t parse output against Pandoc.
 //!
 //! These tests are `#[ignore]` by default. They require:
-//!   - `~/git/pandoc/test/t2t-reader.t2t` (GPL corpus, never committed)
+//!   - `~/git/pandoc/test/txt2tags.t2t` (GPL corpus, never committed)
 //!   - `pandoc` binary on PATH
 //!
 //! Run with:
@@ -56,7 +56,7 @@ fn find_pandoc() -> Option<PathBuf> {
 
 fn pandoc_to_plain(pandoc: &Path, file: &Path) -> Option<String> {
     let out = Command::new(pandoc)
-        .args(["--from", "t2t", "--to", "plain", "--quiet"])
+        .args(["--from", "t2t", "--to", "plain", "--standalone", "--quiet"])
         .arg(file)
         .output()
         .ok()?;
@@ -90,7 +90,14 @@ fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
             Inline::Code(s, _) => words_from_str(s, out),
             Inline::Verbatim(s, _) => words_from_str(s, out),
             Inline::Tagged(s, _) => words_from_str(s, out),
-            Inline::Image { .. } | Inline::LineBreak(_) | Inline::SoftBreak(_) => {}
+            Inline::Image { .. }
+            | Inline::LineBreak(_)
+            | Inline::SoftBreak(_)
+            | Inline::Macro(..)
+            | Inline::Comment { .. } => {}
+            Inline::RawArea { content, .. } | Inline::TaggedArea { content, .. } => {
+                words_from_str(content, out);
+            }
         }
     }
 }
@@ -102,7 +109,9 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
                 words_from_inlines(inlines, out);
             }
             Block::CodeBlock { content, .. } => words_from_str(content, out),
-            Block::RawBlock { content, .. } => words_from_str(content, out),
+            Block::RawBlock { content, .. } | Block::TaggedBlock { content, .. } => {
+                words_from_str(content, out);
+            }
             Block::Blockquote { children, .. } => words_from_blocks(children, out),
             Block::List { items, .. } => {
                 for item in items {
@@ -112,7 +121,7 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
             Block::Table { rows, .. } => {
                 for row in rows {
                     for cell in &row.cells {
-                        words_from_inlines(cell, out);
+                        words_from_inlines(&cell.inlines, out);
                     }
                 }
             }
@@ -122,7 +131,7 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
                     words_from_blocks(desc, out);
                 }
             }
-            Block::HorizontalRule { .. } => {}
+            Block::HorizontalRule { .. } | Block::Comment { .. } => {}
         }
     }
 }
@@ -185,7 +194,7 @@ struct HarnessFile {
 }
 
 const CORPUS_FILES: &[HarnessFile] = &[HarnessFile {
-    filename: "t2t-reader.t2t",
+    filename: "txt2tags.t2t",
 }];
 
 fn run_harness(files: &[HarnessFile]) {
@@ -293,7 +302,7 @@ fn pandoc_t2t_corpus() {
 /// Smoke test: parse a representative t2t sample without panicking.
 #[test]
 fn parse_sample_no_panic() {
-    let sample = r#"= Title =
+    let sample = r#"Title
 Author
 Date
 

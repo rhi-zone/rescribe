@@ -1,0 +1,7 @@
+{ "description": "Plain addresses are links; the protocol of guessed ones is added", "category": "happy", "assertions": [
+  { "path": "/0/1", "kind": "link", "props": { "url": "http://a.com/x" } },
+  { "path": "/0/2", "kind": "text", "props": { "content": ". or " } },
+  { "path": "/0/3", "kind": "link", "props": { "url": "http://www.b.com" } },
+  { "path": "/0/3/0", "kind": "text", "props": { "content": "www.b.com" } },
+  { "path": "/0/5", "kind": "link", "props": { "url": "mailto:c@d.com" } }
+]}

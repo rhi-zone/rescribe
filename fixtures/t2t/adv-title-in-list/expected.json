@@ -1,0 +1,6 @@
+{ "description": "Titles are not recognized inside a list; two blank lines close it", "category": "adversarial", "assertions": [
+  { "path": "", "kind": "document", "children_count": 2 },
+  { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+  { "path": "/0/0/1/0", "kind": "text", "props": { "content": "= T =" } },
+  { "path": "/1", "kind": "heading" }
+]}

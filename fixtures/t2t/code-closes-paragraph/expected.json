@@ -1,0 +1,6 @@
+{ "description": "A verbatim line closes the paragraph", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 3 },
+  { "path": "/0", "kind": "paragraph" },
+  { "path": "/1", "kind": "code_block", "props": { "content": "code" } },
+  { "path": "/2", "kind": "paragraph" }
+]}

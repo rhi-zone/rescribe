@@ -1,0 +1,5 @@
+{ "description": "Space before the first pipe centers the table; without a closing pipe it has no border", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "table", "props": { "t2t:centered": true }, "children_count": 2 },
+  { "path": "/0/0", "kind": "table_row", "props": { "t2t:border": null }, "children_count": 2 },
+  { "path": "/0/1/1/0", "kind": "text", "props": { "content": "d" } }
+]}

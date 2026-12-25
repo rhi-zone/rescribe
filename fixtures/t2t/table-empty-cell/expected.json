@@ -1,0 +1,4 @@
+{ "description": "Empty cells are kept", "category": "rare", "assertions": [
+  { "path": "/0/0", "kind": "table_row", "children_count": 3 },
+  { "path": "/0/0/1", "kind": "table_cell", "children_count": 0 }
+]}

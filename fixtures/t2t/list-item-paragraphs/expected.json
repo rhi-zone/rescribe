@@ -1,0 +1,5 @@
+{ "description": "One blank line keeps the text in the item", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "list", "children_count": 2 },
+  { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+  { "path": "/0/0/1/0", "kind": "text", "props": { "content": "b" } }
+]}

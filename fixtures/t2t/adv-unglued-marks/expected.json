@@ -1,0 +1,4 @@
+{ "description": "Spaces next to a mark invalidate it", "category": "adversarial", "assertions": [
+  { "path": "/0", "kind": "paragraph", "children_count": 1 },
+  { "path": "/0/0", "kind": "text", "props": { "content": "** a** //b // __ c __" } }
+]}

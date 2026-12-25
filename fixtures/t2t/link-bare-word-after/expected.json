@@ -1,0 +1,5 @@
+{ "description": "A plain address has only ASCII characters and ends at the last word boundary (Unicode, as in the Python 3 reference)", "category": "rare", "assertions": [
+  { "path": "/0", "kind": "paragraph", "children_count": 3 },
+  { "path": "/0/1", "kind": "link", "props": { "url": "http://a." } },
+  { "path": "/0/2", "kind": "text", "props": { "content": "été now." } }
+]}

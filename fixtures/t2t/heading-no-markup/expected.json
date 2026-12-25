@@ -1,0 +1,4 @@
+{ "description": "Titles have no inline markup", "category": "rare", "assertions": [
+  { "path": "/0", "kind": "heading", "children_count": 1 },
+  { "path": "/0/0", "kind": "text", "props": { "content": "A **b** //c//" } }
+]}

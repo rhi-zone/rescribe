@@ -1,0 +1,7 @@
+{ "description": "An empty item closes the current sublist only", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 1 },
+  { "path": "/0", "kind": "list", "children_count": 2 },
+  { "path": "/0/0", "kind": "list_item", "children_count": 3 },
+  { "path": "/0/0/1", "kind": "list", "children_count": 1 },
+  { "path": "/0/0/2/0", "kind": "text", "props": { "content": "c" } }
+]}

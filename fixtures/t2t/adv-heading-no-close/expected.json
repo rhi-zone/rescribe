@@ -1,1 +1,5 @@
-{ "description": "Heading without closing marker treated as paragraph", "category": "adversarial", "assertions": []}
+{ "description": "Title without closing marks is a paragraph", "category": "adversarial", "assertions": [
+  { "path": "", "kind": "document", "children_count": 2 },
+  { "path": "/0", "kind": "paragraph" },
+  { "path": "/0/0", "kind": "text", "props": { "content": "= Heading without closing marker" } }
+]}

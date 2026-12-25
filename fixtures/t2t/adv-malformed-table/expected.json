@@ -1,1 +1,7 @@
-{ "description": "Malformed table is handled gracefully", "category": "adversarial", "assertions": []}
+{ "description": "The closing pipe is optional, and a line without a pipe ends the table", "category": "adversarial", "assertions": [
+  { "path": "", "kind": "document", "children_count": 3 },
+  { "path": "/0", "kind": "table", "children_count": 2 },
+  { "path": "/0/0", "kind": "table_row", "children_count": 1 },
+  { "path": "/1", "kind": "paragraph" },
+  { "path": "/2", "kind": "table", "children_count": 1 }
+]}

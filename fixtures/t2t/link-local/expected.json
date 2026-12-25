@@ -1,0 +1,4 @@
+{ "description": "Labeled link to a local file and anchor", "category": "happy", "assertions": [
+  { "path": "/0/0", "kind": "link", "props": { "url": "dir/a.html#top" } },
+  { "path": "/0/0/0", "kind": "text", "props": { "content": "the file" } }
+]}

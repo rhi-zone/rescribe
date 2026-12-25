@@ -13,8 +13,10 @@ section for the full evidence; this format's `CC` status there is `U` (unverifie
 construct registry (in design, see `docs/adr/`) checks this list against the format's own
 spec.
 
-txt2tags (t2t) uses a three-section document structure: header (lines 1-3), settings
-(%%...%%), and body. The reference is the txt2tags user guide and source.
+The first three lines of a txt2tags file are always the header (title, author, date); a file without a
+header starts with a blank line. So every input here except `document-header`, `header-fixed-lines` and
+`adv-headerless-code` starts with a blank line. The references are the markup rules (https://txt2tags.org/rules.html), the
+user guide and the reference implementation.
 
 ## Block constructs
 - [x] paragraph — `paragraph`
@@ -33,10 +35,31 @@ txt2tags (t2t) uses a three-section document structure: header (lines 1-3), sett
 - [x] blockquote (\t indent) — `blockquote`
 - [x] code block (``` ... ```) — `code-block`
 - [x] horizontal rule (20+ dashes/equals/underscores) — `horizontal-rule`
+- [x] title label — `heading-label`
+- [x] titles have no inline markup — `heading-no-markup`
+- [x] nested quote — `nested-quote`
+- [x] several paragraphs in a list item — `list-item-paragraphs`
+- [x] list closed by two blank lines — `list-close`
+- [x] sublist closed by an empty item — `list-close-item`
 - [x] table — `table`
 - [x] table with header row — `table-header`
 - [x] image ([image.png]) — `image`
-- [x] raw block (""" ... """) — `raw-block`
+- [x] raw area (""" ... """) — `raw-block`
+- [x] tagged area (''' ... ''') — `tagged-block`
+- [x] one-line verbatim, raw and tagged — `one-line-areas`
+- [x] raw and tagged areas inside a paragraph — `area-in-paragraph`
+- [x] raw area inside a quote — `area-in-quote`
+- [x] verbatim line closes a paragraph — `code-closes-paragraph`
+- [x] cell alignment and column span — `table-align-span`
+- [x] empty cell — `table-empty-cell`
+- [x] centered table, table without border — `table-centered`
+- [x] strong line (=) — `strong-line`
+- [x] comment area — `comment-area`
+- [x] comment inside a paragraph — `comment-in-paragraph`
+- [x] comment between table rows — `table-comment`
+- [x] setting (%!key: value) — `setting`
+- [x] include that is not carried out — `setting-include`
+- [x] table of contents macro — `toc`
 - [x] comment line (%) — `rare-comment`
 
 ## Inline constructs
@@ -45,13 +68,21 @@ txt2tags (t2t) uses a three-section document structure: header (lines 1-3), sett
 - [x] strikethrough (--text--) — `strikethrough`
 - [x] underline (__text__) — `rare-underline`
 - [x] inline code (``text``) — `rare-code-inline`
-- [x] link ([label url] or bare URL) — `link`
+- [x] link ([label url]) — `link`
+- [x] plain URL and e-mail address — `link-bare`
+- [x] plain URL that ends before a non-ASCII letter — `link-bare-word-after`
+- [x] no link right after an underline mark — `underline-address`
+- [x] link to a local file or anchor — `link-local`
+- [x] image as link label — `link-image`
+- [x] macro — `macro`
+- [x] greedy marks — `rare-greedy-marks`
 - [x] verbatim (""text"") — `verbatim-inline`
 - [x] tagged inline (''text'') — `tagged-inline`
 - [x] line break — `line-break`
 
 ## Properties
 - [x] document header (title, author, date — lines 1-3) — `document-header`
+- [x] header is recognized by position only — `header-fixed-lines`
 
 ## Composition (integration)
 - [x] table with inline formatting in cells — `comp-table-inline`
@@ -67,6 +98,10 @@ txt2tags (t2t) uses a three-section document structure: header (lines 1-3), sett
 - [x] malformed table — `adv-malformed-table`
 - [x] unclosed code block — `adv-unclosed-code`
 - [x] link with missing closing bracket — `adv-link-no-close`
+- [x] marks with spaces inside — `adv-unglued-marks`
+- [x] marks across lines — `adv-marks-across-lines`
+- [x] title inside a list — `adv-title-in-list`
+- [x] code area on the header lines — `adv-headerless-code`
 
 ## Pathological
 - [x] document with many sections — `path-many-sections`

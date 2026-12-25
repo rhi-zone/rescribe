@@ -3,8 +3,8 @@
 //! txt2tags roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with txt2tags-compatible constructs,
-//! emits them to txt2tags text via rescribe-write-t2t, parses them back via
-//! rescribe-read-t2t, and asserts that text content is preserved.
+//! emits them to txt2tags text via `t2t::rescribe::emit`, parses them back via
+//! `t2t::rescribe::parse`, and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -220,7 +220,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to txt2tags bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_t2t::emit(&doc) else {
+    let Ok(emit_result) = t2t::rescribe::emit(&doc) else {
         return;
     };
     let _t2t_for_debug = std::str::from_utf8(&emit_result.value)
@@ -231,7 +231,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(t2t_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_t2t::parse(t2t_str) else {
+    let Ok(parse_result) = t2t::rescribe::parse(t2t_str) else {
         return;
     };
 

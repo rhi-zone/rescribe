@@ -1,0 +1,8 @@
+{ "description": "Raw and tagged areas do not close the quote", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 1 },
+  { "path": "/0", "kind": "blockquote", "children_count": 1 },
+  { "path": "/0/0", "kind": "paragraph", "children_count": 5 },
+  { "path": "/0/0/0", "kind": "text", "props": { "content": "one" } },
+  { "path": "/0/0/2", "kind": "text", "props": { "content": "raw" } },
+  { "path": "/0/0/4", "kind": "text", "props": { "content": "two" } }
+]}

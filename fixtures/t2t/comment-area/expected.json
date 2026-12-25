@@ -1,0 +1,5 @@
+{ "description": "Comment area", "category": "happy", "assertions": [
+  { "path": "", "kind": "document", "children_count": 2 },
+  { "path": "/0", "kind": "raw_block", "props": { "content": "hidden\nlines", "t2t:comment": "area" } },
+  { "path": "/1", "kind": "paragraph" }
+]}

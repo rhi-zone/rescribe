@@ -1,0 +1,4 @@
+{ "description": "The table of contents macro alone on a line", "category": "rare", "assertions": [
+  { "path": "/0", "kind": "paragraph", "children_count": 1 },
+  { "path": "/0/0", "kind": "raw_inline", "props": { "content": "toc", "t2t:macro": true } }
+]}

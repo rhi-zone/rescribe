@@ -1,6 +1,4 @@
-{
-  "description": "T2T \"\"\" delimited block becomes raw_block node",
-  "assertions": [
-    { "path": "/0", "kind": "raw_block" }
-  ]
-}
+{ "description": "Raw area is ordinary text in which marks are not interpreted", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "paragraph", "props": { "t2t:raw": true }, "children_count": 1 },
+  { "path": "/0/0", "kind": "text", "props": { "content": "<b>raw html content</b>" } }
+]}

@@ -1,4 +1,5 @@
-{ "description": "Comment lines starting with percent are skipped", "category": "rare", "assertions": [
-  { "path": "/", "kind": "document" },
-  { "path": "/0", "kind": "paragraph" }
+{ "description": "Comment lines are kept as raw t2t content and are not part of the text", "category": "rare", "assertions": [
+  { "path": "", "kind": "document", "children_count": 2 },
+  { "path": "/0", "kind": "raw_block", "props": { "format": "t2t", "content": " This is a comment", "t2t:comment": "line" } },
+  { "path": "/1", "kind": "paragraph" }
 ]}

@@ -1,3 +1,7 @@
-{ "description": "List items (nested lists not supported in t2t syntax, flat list)", "category": "happy", "assertions": [
-  { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 3 }
+{ "description": "Deeper indentation opens a sublist inside the item above it", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
+  { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+  { "path": "/0/0/1", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
+  { "path": "/0/0/1/1/0/0", "kind": "text", "props": { "content": "Sub two" } },
+  { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Item two" } }
 ]}

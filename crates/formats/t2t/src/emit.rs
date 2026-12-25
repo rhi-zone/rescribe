@@ -1,233 +1,209 @@
-//! txt2tags emitter / builder.
+//! Writes a tree, by walking it into the streaming [`Writer`].
 
-use crate::ast::{Block, Inline, T2tDoc};
+use crate::ast::*;
+use crate::events::Event;
+use crate::writer::Writer;
 
-/// Build a txt2tags string from a [`T2tDoc`].
+/// Write `doc` as txt2tags text.
+///
+/// Trees that the parser can produce come back unchanged. Others are written as close as the
+/// format allows; see [`crate::writer`].
 pub fn emit(doc: &T2tDoc) -> String {
-    let mut ctx = BuildContext::new();
-
-    // Always emit the 3-line header section (title / author / date).
-    // Without it the reader treats the first body paragraph as the title.
-    ctx.write(doc.title.as_deref().unwrap_or(""));
-    ctx.write("\n");
-    ctx.write(doc.author.as_deref().unwrap_or(""));
-    ctx.write("\n");
-    ctx.write(doc.date.as_deref().unwrap_or(""));
-    ctx.write("\n\n");
-
-    for block in &doc.blocks {
-        build_block(block, &mut ctx);
-    }
-    ctx.output
+    emit_with_losses(doc).0
 }
 
-struct BuildContext {
-    output: String,
+/// Write `doc`, and say what doesn't read back as it was; see [`Writer::losses`].
+pub fn emit_with_losses(doc: &T2tDoc) -> (String, Vec<&'static str>) {
+    let mut w = Writer::new(Vec::new());
+    w.write_event(Event::StartDocument);
+    if doc.title.is_some() || doc.author.is_some() || doc.date.is_some() {
+        w.write_event(Event::Header {
+            title: doc.title.clone(),
+            author: doc.author.clone(),
+            date: doc.date.clone(),
+        });
+    }
+    blocks(&doc.blocks, &mut w);
+    w.write_event(Event::EndDocument);
+    let losses = w.losses().to_vec();
+    let text = String::from_utf8(w.finish()).expect("the writer only writes strings");
+    (text, losses)
 }
 
-impl BuildContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-        }
-    }
+type Out = Writer<Vec<u8>>;
 
-    fn write(&mut self, s: &str) {
-        self.output.push_str(s);
+fn blocks(list: &[Block], w: &mut Out) {
+    for b in list {
+        block(b, w);
     }
 }
 
-fn build_block(block: &Block, ctx: &mut BuildContext) {
+fn block(block: &Block, w: &mut Out) {
     match block {
         Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
+            w.write_event(Event::StartParagraph);
+            write_inlines(inlines, w);
+            w.write_event(Event::EndParagraph);
         }
-
         Block::Heading {
             level,
             numbered,
+            label,
             inlines,
             ..
         } => {
-            let marker = if *numbered { '+' } else { '=' };
-            let level_capped = (*level as usize).min(5);
-
-            for _ in 0..level_capped {
-                ctx.write(&marker.to_string());
-            }
-            ctx.write(" ");
-            build_inlines(inlines, ctx);
-            ctx.write(" ");
-            for _ in 0..level_capped {
-                ctx.write(&marker.to_string());
-            }
-            ctx.write("\n\n");
+            w.write_event(Event::StartHeading {
+                level: *level,
+                numbered: *numbered,
+                label: label.as_deref().map(Into::into),
+            });
+            write_inlines(inlines, w);
+            w.write_event(Event::EndHeading);
         }
-
-        Block::CodeBlock { content, .. } => {
-            ctx.write("```\n");
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("```\n\n");
-        }
-
-        Block::RawBlock { content, .. } => {
-            ctx.write("\"\"\"\n");
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("\"\"\"\n\n");
-        }
-
+        Block::CodeBlock {
+            content, one_line, ..
+        } => w.write_event(Event::CodeBlock {
+            content: content.as_str().into(),
+            one_line: *one_line,
+        }),
+        Block::RawBlock {
+            content, one_line, ..
+        } => w.write_event(Event::RawBlock {
+            content: content.as_str().into(),
+            one_line: *one_line,
+        }),
+        Block::TaggedBlock {
+            content, one_line, ..
+        } => w.write_event(Event::TaggedBlock {
+            content: content.as_str().into(),
+            one_line: *one_line,
+        }),
         Block::Blockquote { children, .. } => {
-            for child in children {
-                if let Block::Paragraph { inlines, .. } = child {
-                    ctx.write("\t");
-                    build_inlines(inlines, ctx);
-                    ctx.write("\n");
-                } else {
-                    build_block(child, ctx);
-                }
-            }
-            ctx.write("\n");
+            w.write_event(Event::StartBlockquote);
+            blocks(children, w);
+            w.write_event(Event::EndBlockquote);
         }
-
         Block::List { ordered, items, .. } => {
-            let marker = if *ordered { "+ " } else { "- " };
-
-            for item_blocks in items {
-                ctx.write(marker);
-                for block in item_blocks {
-                    if let Block::Paragraph { inlines, .. } = block {
-                        build_inlines(inlines, ctx);
-                    } else {
-                        build_block(block, ctx);
-                    }
-                }
-                ctx.write("\n");
+            w.write_event(Event::StartList { ordered: *ordered });
+            for item in items {
+                w.write_event(Event::StartListItem);
+                blocks(item, w);
+                w.write_event(Event::EndListItem);
             }
-            ctx.write("\n");
+            w.write_event(Event::EndList);
         }
-
-        Block::Table { rows, .. } => {
+        Block::Table { rows, centered, .. } => {
+            w.write_event(Event::StartTable {
+                centered: *centered,
+            });
             for row in rows {
-                if row.is_header {
-                    ctx.write("||");
-                } else {
-                    ctx.write("|");
-                }
-
-                for cell in &row.cells {
-                    ctx.write(" ");
-                    build_inlines(cell, ctx);
-                    ctx.write(" |");
-                }
-                ctx.write("\n");
+                table_row(row, w);
             }
-            ctx.write("\n");
+            w.write_event(Event::EndTable);
         }
-
-        Block::HorizontalRule { .. } => {
-            ctx.write("--------------------\n\n");
-        }
-
+        Block::HorizontalRule { marks, .. } => w.write_event(Event::HorizontalRule {
+            marks: marks.as_str().into(),
+        }),
         Block::DefinitionList { items, .. } => {
-            for (term, desc) in items {
-                ctx.write(": ");
-                build_inlines(term, ctx);
-                ctx.write("\n");
-                for block in desc {
-                    if let Block::Paragraph { inlines, .. } = block {
-                        build_inlines(inlines, ctx);
-                        ctx.write("\n");
-                    } else {
-                        build_block(block, ctx);
-                    }
-                }
+            w.write_event(Event::StartDefinitionList);
+            for (term, description) in items {
+                w.write_event(Event::StartDefinitionTerm);
+                write_inlines(term, w);
+                w.write_event(Event::EndDefinitionTerm);
+                w.write_event(Event::StartDefinitionDesc);
+                blocks(description, w);
+                w.write_event(Event::EndDefinitionDesc);
             }
-            ctx.write("\n");
+            w.write_event(Event::EndDefinitionList);
         }
+        Block::Comment { content, kind, .. } => comment(content, *kind, w),
     }
 }
 
-fn build_inlines(inlines: &[Inline], ctx: &mut BuildContext) {
+fn comment(content: &str, kind: CommentKind, w: &mut Out) {
+    w.write_event(Event::Comment {
+        content: content.into(),
+        kind,
+    });
+}
+
+fn table_row(row: &TableRow, w: &mut Out) {
+    w.write_event(Event::StartTableRow {
+        header: row.is_header,
+        border: row.border,
+    });
+    for cell in &row.cells {
+        w.write_event(Event::StartTableCell {
+            align: cell.align,
+            colspan: cell.colspan,
+        });
+        write_inlines(&cell.inlines, w);
+        w.write_event(Event::EndTableCell);
+    }
+    w.write_event(Event::EndTableRow);
+    for c in &row.comments {
+        comment(&c.content, c.kind, w);
+    }
+}
+
+fn write_inlines(inlines: &[Inline], w: &mut Out) {
     for inline in inlines {
-        build_inline(inline, ctx);
+        write_inline(inline, w);
     }
 }
 
-fn build_inline(inline: &Inline, ctx: &mut BuildContext) {
-    match inline {
-        Inline::Text(s, _) => ctx.write(s),
-
-        Inline::Bold(children, _) => {
-            ctx.write("**");
-            build_inlines(children, ctx);
-            ctx.write("**");
-        }
-
-        Inline::Italic(children, _) => {
-            ctx.write("//");
-            build_inlines(children, ctx);
-            ctx.write("//");
-        }
-
-        Inline::Underline(children, _) => {
-            ctx.write("__");
-            build_inlines(children, ctx);
-            ctx.write("__");
-        }
-
+fn write_inline(inline: &Inline, w: &mut Out) {
+    let (children, start, end) = match inline {
+        Inline::Bold(children, _) => (children, Event::StartBold, Event::EndBold),
+        Inline::Italic(children, _) => (children, Event::StartItalic, Event::EndItalic),
+        Inline::Underline(children, _) => (children, Event::StartUnderline, Event::EndUnderline),
         Inline::Strikethrough(children, _) => {
-            ctx.write("--");
-            build_inlines(children, ctx);
-            ctx.write("--");
+            (children, Event::StartStrikethrough, Event::EndStrikethrough)
         }
-
-        Inline::Code(s, _) => {
-            ctx.write("``");
-            ctx.write(s);
-            ctx.write("``");
-        }
-
-        Inline::Link { url, children, .. } => {
-            ctx.write("[");
-            if !children.is_empty() {
-                build_inlines(children, ctx);
-                ctx.write(" ");
-            }
-            ctx.write(url);
-            ctx.write("]");
-        }
-
+        Inline::Link {
+            url,
+            children,
+            bare,
+            ..
+        } => (
+            children,
+            Event::StartLink {
+                url: url.as_str().into(),
+                bare: *bare,
+            },
+            Event::EndLink,
+        ),
+        Inline::Text(s, _) => return w.write_event(Event::Text(s.as_str().into())),
+        Inline::Code(s, _) => return w.write_event(Event::Code(s.as_str().into())),
+        Inline::Verbatim(s, _) => return w.write_event(Event::Verbatim(s.as_str().into())),
+        Inline::Tagged(s, _) => return w.write_event(Event::Tagged(s.as_str().into())),
+        Inline::Macro(s, _) => return w.write_event(Event::Macro(s.as_str().into())),
         Inline::Image { url, .. } => {
-            ctx.write("[");
-            ctx.write(url);
-            ctx.write("]");
+            return w.write_event(Event::Image {
+                src: url.as_str().into(),
+            });
         }
-
-        Inline::LineBreak(_) => {
-            ctx.write("\n");
+        Inline::LineBreak(_) => return w.write_event(Event::LineBreak),
+        Inline::SoftBreak(_) => return w.write_event(Event::SoftBreak),
+        Inline::Comment { content, kind, .. } => return comment(content, *kind, w),
+        Inline::RawArea {
+            content, one_line, ..
+        } => {
+            return w.write_event(Event::RawBlock {
+                content: content.as_str().into(),
+                one_line: *one_line,
+            });
         }
-
-        Inline::SoftBreak(_) => {
-            ctx.write(" ");
+        Inline::TaggedArea {
+            content, one_line, ..
+        } => {
+            return w.write_event(Event::TaggedBlock {
+                content: content.as_str().into(),
+                one_line: *one_line,
+            });
         }
-
-        Inline::Verbatim(s, _) => {
-            ctx.write("\"\"");
-            ctx.write(s);
-            ctx.write("\"\"");
-        }
-
-        Inline::Tagged(s, _) => {
-            ctx.write("''");
-            ctx.write(s);
-            ctx.write("''");
-        }
-    }
+    };
+    w.write_event(start);
+    write_inlines(children, w);
+    w.write_event(end);
 }

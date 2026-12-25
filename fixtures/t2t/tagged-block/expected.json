@@ -1,0 +1,3 @@
+{ "description": "Tagged area is passed through to the output format", "category": "happy", "assertions": [
+  { "path": "/0", "kind": "raw_block", "props": { "content": "<b>x</b>", "t2t:tagged": true } }
+]}
