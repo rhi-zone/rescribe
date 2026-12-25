@@ -1,0 +1,8 @@
+{
+  "description": "Line block with a hard break",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "line_block", "children_count": 3 },
+    { "path": "/0/1", "kind": "line_break" }
+  ]
+}

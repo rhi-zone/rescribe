@@ -1,0 +1,6 @@
+Document {
+  content:
+  document() [
+    "html:div"( { "style:align": "center" })
+  ]
+}

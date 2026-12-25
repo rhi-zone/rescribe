@@ -1,0 +1,7 @@
+{
+  "description": "Unknown kinds and properties are kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "gizmo", "props": { "shiny": true }, "children_count": 1 }
+  ]
+}

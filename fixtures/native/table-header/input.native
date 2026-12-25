@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    table() [ table_row() [ table_header() [ text( { content: "H" }) ] table_header() [ text( { content: "I" }) ] ] table_row() [ table_cell( { align: "right", colspan: 2 }) [ text( { content: "1" }) ] ] ]
+  ]
+  metadata: {}
+  resources: {}
+}

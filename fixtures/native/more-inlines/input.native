@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    paragraph() [ span( { "style:color": "red" }) [ text( { content: "a" }) ] quoted( { quote_type: "double" }) [ text( { content: "b" }) ] small_caps() [ text( { content: "c" }) ] cite() [ text( { content: "d" }) ] math_inline( { "math:source": "x^2" }) ]
+  ]
+  metadata: {}
+  resources: {}
+}

@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    paragraph() [ text( { content: "x" }) footnote_ref( { label: "1" }) ] footnote_def( { label: "1" }) [ paragraph() [ text( { content: "Note" }) ] ]
+  ]
+  metadata: {}
+  resources: {}
+}

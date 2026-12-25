@@ -1,0 +1,11 @@
+{
+  "description": "Span, quoted, small caps, cite and inline math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "red" }, "children_count": 1 },
+    { "path": "/0/1", "kind": "quoted", "props": { "quote_type": "double" }, "children_count": 1 },
+    { "path": "/0/2", "kind": "small_caps", "children_count": 1 },
+    { "path": "/0/3", "kind": "cite", "children_count": 1 },
+    { "path": "/0/4", "kind": "math_inline", "props": { "math:source": "x^2" } }
+  ]
+}

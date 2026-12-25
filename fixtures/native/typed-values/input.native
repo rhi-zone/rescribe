@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    "x:values"( { int: -3, float: 1.5, whole: 2.0, yes: true, no: false, digits: "7", word: "true", list: [1, "a", [false]], map: { a: 1, b: { c: "d" } } })
+  ]
+  metadata: {}
+  resources: {}
+}

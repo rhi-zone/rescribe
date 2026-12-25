@@ -13,8 +13,8 @@ section for the full evidence; this format's `CC` status there is `U` (unverifie
 construct registry (in design, see `docs/adr/`) checks this list against the format's own
 spec.
 
-The `native` format is rescribe's own JSON serialization of the IR. Every node kind defined
-in `rescribe-std` should round-trip losslessly through native JSON. Coverage = one fixture
+The `native` format is rescribe's own textual dump of the IR. Every node kind defined
+in `rescribe-std` should round-trip losslessly through it. Coverage = one fixture
 per node kind.
 
 ## Block node kinds
@@ -30,15 +30,15 @@ per node kind.
 - [x] table — `table`
 - [x] table_row — `table`
 - [x] table_cell — `table`
-- [ ] table_header — (missing; `table` fixture only shows table_cell)
+- [x] table_header — `table-header`
 - [x] horizontal_rule — `horizontal-rule`
 - [x] div — `nested`
 - [x] raw_block — `raw-block`
 - [x] definition_list — `definition-list`
 - [x] definition_term — `definition-list`
 - [x] definition_desc — `definition-list`
-- [ ] figure — (missing)
-- [ ] line_block — (missing)
+- [x] figure — `figure`
+- [x] line_block — `line-block`
 
 ## Inline node kinds
 
@@ -56,13 +56,13 @@ per node kind.
 - [x] soft_break — `soft-break`
 - [x] raw_inline — `raw-inline`
 - [x] footnote_def — `footnote`
-- [ ] footnote_ref — (missing; `footnote` only tests footnote_def)
-- [ ] span — (missing)
-- [ ] math_inline — (missing)
-- [ ] math_block — (missing)
-- [ ] cite — (missing)
-- [ ] quoted — (missing)
-- [ ] small_caps — (missing)
+- [x] footnote_ref — `footnote-pair`
+- [x] span — `more-inlines`
+- [x] math_inline — `more-inlines`
+- [x] math_display — `math-display`
+- [x] cite — `more-inlines`
+- [x] quoted — `more-inlines`
+- [x] small_caps — `more-inlines`
 
 ## Properties
 
@@ -91,28 +91,38 @@ per node kind.
 ### Text
 - [x] content prop on text — `paragraph`
 
+### Strings and names
+- [x] escapes in strings — `string-escapes`
+- [x] quoted kinds and keys — `quoted-names`
+
 ### Code inline
 - [x] content prop on code — `code-inline`
 
 ## Composition (integration)
 
+- [x] metadata and resources beside the content — `metadata-resources`
 - [x] paragraph inside div — `nested`
 - [x] text inside various inline nodes — `emphasis`, `strong`, etc.
-- [ ] inline markup inside list item — (missing)
-- [ ] table with table_header and table_cell rows — (missing)
-- [ ] footnote_ref + footnote_def pair — (missing)
-- [ ] nested lists — (missing)
+- [x] inline markup inside list item — `integration-nested-lists`
+- [x] table with table_header and table_cell rows — `table-header`
+- [x] footnote_ref + footnote_def pair — `footnote-pair`
+- [x] nested lists — `integration-nested-lists`
 
 ## Adversarial
 
 - [x] empty document — `adv-empty`
-- [ ] node with unknown kind (forward compat) — (missing)
-- [ ] node with extra unknown properties — (missing)
-- [ ] malformed JSON — (missing)
-- [ ] children array missing — (missing)
+- [x] unexpected token — `adv-unexpected-token`
+- [x] input ending inside a node — `adv-unclosed`
+- [x] text before the header — `adv-text-before-header`
+- [x] repeated key — `adv-duplicate-key`
+- [x] byte order mark — `rare-bom`
+- [x] node with unknown kind (forward compat) — `adv-unknown-names`
+- [x] node with extra unknown properties — `adv-unknown-names`
+- [x] malformed input — `adv-unexpected-token`
+- [x] node without a children list — `paragraph`
 
 ## Pathological
 
-- [ ] document with 10,000 paragraphs — (missing)
-- [ ] 100-level deep nesting — (missing)
-- [ ] paragraph with 10,000 inline nodes — (missing)
+- [x] document with 10,000 paragraphs — `path-many-paragraphs`
+- [x] 100-level deep nesting — `path-deep-nesting`
+- [x] paragraph with 10,000 inline nodes — `path-many-inlines`

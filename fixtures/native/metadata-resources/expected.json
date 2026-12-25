@@ -1,0 +1,8 @@
+{
+  "description": "Metadata and resources beside the content do not become nodes",
+  "category": "integration",
+  "metadata": { "title": "T", "year": 2020 },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 }
+  ]
+}

@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    math_display( { "math:source": "x" })
+  ]
+  metadata: {}
+  resources: {}
+}

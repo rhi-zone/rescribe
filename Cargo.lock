@@ -705,6 +705,7 @@ name = "csv-fmt"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-format-api",
  "rescribe-std",
 ]
 
@@ -2276,6 +2277,7 @@ name = "native"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-format-api",
  "rescribe-std",
 ]
 

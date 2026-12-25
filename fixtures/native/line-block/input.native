@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    line_block() [ text( { content: "a" }) line_break() text( { content: "b" }) ]
+  ]
+  metadata: {}
+  resources: {}
+}

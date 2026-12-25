@@ -1,0 +1,4 @@
+Document {
+  content:
+  document() [ paragraph() ?? paragraph() ]
+}

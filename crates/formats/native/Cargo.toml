@@ -4,14 +4,23 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rescribe native format parser and builder — no rescribe dependency"
+description = "rescribe native format parser, AST, and emitter — no rescribe dependency"
 
 [features]
-default = []
+default = ["read", "write"]
+reader-ast = []
+reader-streaming = []
+reader-batch = []
+writer-streaming = []
+writer-builder = ["writer-streaming"]
+# All reader or all writer modes at once.
+read = ["reader-ast", "reader-streaming", "reader-batch"]
+write = ["writer-builder", "writer-streaming"]
 # AST<->rescribe::Document translation. Off by default so consumers who only
 # want the standalone native-format library never pull in rescribe-core.
 rescribe = ["dep:rescribe-core", "dep:rescribe-std"]
 
 [dependencies]
+rescribe-format-api = { workspace = true }
 rescribe-core = { workspace = true, optional = true }
 rescribe-std = { workspace = true, optional = true }

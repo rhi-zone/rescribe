@@ -1,0 +1,15 @@
+Document {
+  metadata: {
+    title: "T"
+    year: 2020
+  }
+  content:
+    document() [
+      paragraph() [
+        image( { url: "r" })
+      ]
+    ]
+  resources: [
+    Resource { id: "r", mime: "image/png", size: 0, name: "a.png", width: 5, metadata: { id: 7 } }
+  ]
+}

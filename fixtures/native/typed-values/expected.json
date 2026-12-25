@@ -1,0 +1,7 @@
+{
+  "description": "Integers, floats, booleans, lists and maps keep their type; quoted ones are strings",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "x:values", "props": { "int": -3, "float": 1.5, "whole": 2.0, "yes": true, "no": false, "digits": "7", "word": "true", "list": [1, "a", [false]], "map": { "a": 1, "b": { "c": "d" } } } }
+  ]
+}

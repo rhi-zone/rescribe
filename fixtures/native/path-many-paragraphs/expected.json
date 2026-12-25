@@ -1,0 +1,8 @@
+{
+  "description": "10,000 paragraphs",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 10000 },
+    { "path": "/9999/0", "kind": "text", "props": { "content": "p10000" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "An unexpected token between nodes becomes a raw_inline node",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "raw_inline", "props": { "format": "native", "content": "??" } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

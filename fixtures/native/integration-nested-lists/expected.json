@@ -1,0 +1,11 @@
+{
+  "description": "An ordered list within an unordered one, and markup in an item",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": true }, "children_count": 1 },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "inner" } },
+    { "path": "/0/1/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "strong" }
+  ]
+}

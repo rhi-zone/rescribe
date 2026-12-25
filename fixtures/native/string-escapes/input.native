@@ -1,0 +1,6 @@
+Document {
+  content:
+  document() [
+    text( { content: "a\nb\tc \"q\" \\ \u{e9}" })
+  ]
+}

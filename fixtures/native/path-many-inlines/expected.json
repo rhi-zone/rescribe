@@ -1,0 +1,8 @@
+{
+  "description": "A paragraph with 10,000 inline nodes",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 10000 },
+    { "path": "/0/9999", "kind": "text", "props": { "content": "i10000" } }
+  ]
+}

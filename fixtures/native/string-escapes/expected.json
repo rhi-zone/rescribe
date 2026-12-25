@@ -1,0 +1,7 @@
+{
+  "description": "Strings decode the escapes the writer produces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "text", "props": { "content": "a\nb\tc \"q\" \\ é" } }
+  ]
+}

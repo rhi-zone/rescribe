@@ -1,0 +1,8 @@
+{
+  "description": "A leading byte order mark is recorded and not part of the header",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "props": { "native:bom": true }, "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" }
+  ]
+}

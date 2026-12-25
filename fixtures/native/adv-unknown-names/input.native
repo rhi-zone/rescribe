@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    gizmo( { shiny: true }) [ text( { content: "x" }) ]
+  ]
+  metadata: {}
+  resources: {}
+}

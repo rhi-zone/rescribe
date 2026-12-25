@@ -1,0 +1,7 @@
+{
+  "description": "Namespaced kinds and keys are written as strings",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "html:div", "props": { "style:align": "center" } }
+  ]
+}

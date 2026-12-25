@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    figure() [ image( { url: "a.png" }) caption() [ text( { content: "C" }) ] ]
+  ]
+  metadata: {}
+  resources: {}
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Display math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "math_display", "props": { "math:source": "x" } }
+  ]
+}

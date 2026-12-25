@@ -1,0 +1,8 @@
+Document {
+  content:
+  document() [
+    list( { ordered: false }) [ list_item() [ text( { content: "outer" }) list( { ordered: true }) [ list_item() [ text( { content: "inner" }) ] ] ] list_item() [ paragraph() [ strong() [ text( { content: "b" }) ] text( { content: "c" }) ] ] ]
+  ]
+  metadata: {}
+  resources: {}
+}
