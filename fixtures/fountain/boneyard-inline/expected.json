@@ -1,0 +1,8 @@
+{
+  "description": "A boneyard within a line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "fountain", "content": " or stands " } }
+  ]
+}

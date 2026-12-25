@@ -1,7 +1,7 @@
 {
-  "description": "Boneyard block comment is preserved as raw_block",
+  "description": "A boneyard is preserved verbatim, including the spaces inside its delimiters, as a raw_block",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "raw_block", "props": { "fountain:type": "boneyard", "content": "This is a boneyard comment" } }
+    { "path": "/0", "kind": "raw_block", "props": { "format": "fountain", "fountain:type": "boneyard", "content": " This is a boneyard comment " } }
   ]
 }

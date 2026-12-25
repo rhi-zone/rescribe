@@ -1,0 +1,11 @@
+{
+  "description": "An asterisk after a space can't close emphasis; one after text can",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "He dialed *69 and then *23, and then hung up." } },
+    { "path": "/1", "children_count": 3 },
+    { "path": "/1/1", "kind": "emphasis" },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "69 and then 23" } }
+  ]
+}

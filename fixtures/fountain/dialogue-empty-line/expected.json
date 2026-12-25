@@ -1,0 +1,12 @@
+{
+  "description": "Two spaces on an empty line keep the dialogue together",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "children_count": 2 },
+    { "path": "/0/1", "kind": "paragraph", "props": { "fountain:type": "dialogue" }, "children_count": 4 },
+    { "path": "/0/1/1", "kind": "line_break" },
+    { "path": "/0/1/2", "kind": "line_break" },
+    { "path": "/0/1/3", "kind": "text", "props": { "content": "Hit or stand sir?" } }
+  ]
+}

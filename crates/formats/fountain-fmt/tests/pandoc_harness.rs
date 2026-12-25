@@ -89,28 +89,11 @@ FADE OUT.
 "#;
 
     let (doc, diags) = fountain_fmt::parse(sample);
-    // Should not panic
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
-    assert!(!doc.blocks.is_empty(), "document should have blocks");
+    assert_eq!(doc.title_page[0].key, "Title");
+    assert_eq!(doc.title_page[0].value, "The Test");
+    assert_eq!(doc.title_page[2].value, "A Programmer");
 
-    // Verify metadata was parsed
-    assert_eq!(
-        doc.metadata.get("title").map(|s| s.as_str()),
-        Some("The Test")
-    );
-    assert_eq!(
-        doc.metadata.get("author").map(|s| s.as_str()),
-        Some("A Programmer")
-    );
-
-    // Verify we can emit without panic
-    let emitted = fountain_fmt::build(&doc);
-    assert!(!emitted.is_empty());
-
-    // Verify events iterator doesn't panic
-    let events: Vec<_> = fountain_fmt::events(sample).collect();
-    assert!(!events.is_empty());
-
-    // Verify strip_spans doesn't panic
-    let _stripped = doc.strip_spans();
+    let (again, _) = fountain_fmt::parse(&fountain_fmt::build(&doc));
+    assert_eq!(doc.strip_spans(), again.strip_spans());
 }

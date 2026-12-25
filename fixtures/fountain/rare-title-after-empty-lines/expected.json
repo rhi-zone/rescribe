@@ -1,0 +1,10 @@
+{
+  "description": "Empty lines before the title page are skipped",
+  "category": "rare",
+  "metadata": { "fountain:title": "Big Fish" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "He sits." } }
+  ]
+}

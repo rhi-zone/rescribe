@@ -1,0 +1,13 @@
+{
+  "description": "A scene heading needs an empty line below it; with text there, the line is action",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "INT. HOUSE - DAY" } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "He sits." } },
+    { "path": "/1", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Int. monologue, he thinks." } }
+  ]
+}

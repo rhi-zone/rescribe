@@ -1,0 +1,11 @@
+{
+  "description": "A forced scene heading doesn't need an empty line below it",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:forced": true }, "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "SNIPER POV" } },
+    { "path": "/1", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 1 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "He aims." } }
+  ]
+}

@@ -2,6 +2,10 @@
   "description": "Inline note [[text]] within action text",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "note" } }
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "He walks to the door " } },
+    { "path": "/0/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "should we add music here?" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " and leaves." } }
   ]
 }

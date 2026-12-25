@@ -1,0 +1,12 @@
+{
+  "description": "Non-ASCII text at the start of lines, and accented capitals as a character cue",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Élan vital." } },
+    { "path": "/1", "kind": "div", "props": { "fountain:type": "dialogue_block" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "ÉLODIE" } },
+    { "path": "/1/1/1", "kind": "emphasis" },
+    { "path": "/2/0/0", "kind": "text", "props": { "content": "日本" } },
+    { "path": "/2/1/0", "kind": "text", "props": { "content": "はい。" } }
+  ]
+}

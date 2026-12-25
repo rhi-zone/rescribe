@@ -1,8 +1,10 @@
 {
-  "description": "Many notes embedded in text parses without error",
+  "description": "Many notes embedded in action text",
   "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "note" } },
-    { "path": "/1", "kind": "paragraph", "props": { "fountain:type": "note" } }
+    { "path": "", "kind": "document", "children_count": 50 },
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } },
+    { "path": "/49/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/49/1/0", "kind": "text", "props": { "content": "note number 49" } }
   ]
 }

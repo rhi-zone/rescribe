@@ -1,0 +1,10 @@
+{
+  "description": "A note after the closing < leaves the text centered",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "centered" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "THE END" } },
+    { "path": "/0/1/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "or is it?" } }
+  ]
+}

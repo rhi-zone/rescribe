@@ -1,0 +1,15 @@
+{
+  "description": "A note after a scene number, a transition or the ^ of dual dialogue leaves the element what it is",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:scene_number": "1A" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "INT. X" } },
+    { "path": "/0/1/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "check" } },
+    { "path": "/1", "kind": "paragraph", "props": { "fountain:type": "transition" }, "children_count": 2 },
+    { "path": "/1/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/2", "kind": "div", "props": { "fountain:type": "dialogue_block", "fountain:dual": true } },
+    { "path": "/2/0/0", "kind": "text", "props": { "content": "JOHN" } }
+  ]
+}

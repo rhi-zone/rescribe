@@ -1,0 +1,17 @@
+{
+  "description": "Every scene heading prefix, in any case, followed by a period or a space",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 7 },
+    { "path": "/0", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "EXT" } },
+    { "path": "/1", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "EST" } },
+    { "path": "/2", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "INT/EXT" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "INT/EXT. C" } },
+    { "path": "/3", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "INT/EXT" } },
+    { "path": "/3/0", "kind": "text", "props": { "content": "INT./EXT. D" } },
+    { "path": "/4", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "I/E" } },
+    { "path": "/5", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "INT" } },
+    { "path": "/5/0", "kind": "text", "props": { "content": "int. f" } },
+    { "path": "/6", "kind": "heading", "props": { "fountain:type": "scene_heading", "fountain:location_type": "EXT" } }
+  ]
+}

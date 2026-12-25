@@ -1,7 +1,10 @@
 {
-  "description": "Consecutive action lines form a single action block with embedded newlines",
+  "description": "Consecutive action lines form one action with explicit line breaks",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } }
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "First line of action." } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "Second line continues the same action block." } }
   ]
 }

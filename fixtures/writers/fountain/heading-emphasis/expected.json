@@ -1,0 +1,4 @@
+{
+  "description": "A level-2 heading that can't be a scene heading, which starts with a letter or digit, emits as a section",
+  "output_contains": ["## **Loud**"]
+}

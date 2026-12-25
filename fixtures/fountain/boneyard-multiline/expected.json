@@ -1,0 +1,10 @@
+{
+  "description": "A boneyard spans empty lines and hides the elements inside it; it separates its neighbors like an empty line",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "transition" } },
+    { "path": "/1", "kind": "raw_block", "props": { "fountain:type": "boneyard", "content": "\nINT. GARAGE - DAY\n\nJOHN\nHello.\n" } },
+    { "path": "/2", "kind": "heading", "props": { "fountain:type": "scene_heading" } }
+  ]
+}

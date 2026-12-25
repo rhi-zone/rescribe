@@ -1,0 +1,8 @@
+{
+  "description": "A space after the colon makes a would-be transition action",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "CUT TO: " } }
+  ]
+}

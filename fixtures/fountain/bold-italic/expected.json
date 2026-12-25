@@ -1,7 +1,10 @@
 {
-  "description": "Bold-italic with ***text*** produces nested strong+emphasis",
+  "description": "***text*** is italic containing bold",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } }
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/1", "kind": "emphasis" },
+    { "path": "/0/1/0", "kind": "strong" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "furious" } }
   ]
 }

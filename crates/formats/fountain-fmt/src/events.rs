@@ -1,27 +1,52 @@
-//! Streaming event iterator over a parsed `FountainDoc`.
+//! Pull-mode event reader.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::ops::Range;
 
-use crate::ast::{Block, FountainDoc};
+use crate::ast::Span;
+use crate::block::{BlockParser, Element, Sink};
+use crate::inline::{Piece, Style};
 
-/// A streaming event from a Fountain document.
+/// An event in a Fountain document.
 ///
-/// Raw text content fields use `Cow<'a, str>` so that future optimisations can
-/// yield borrowed slices of the input without changing the public API.
-#[derive(Debug, PartialEq)]
+/// A block is a `Start*` event, its inline events, and the matching `End*`.
+/// `forced` records that the source used the element's forcing prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event<'a> {
-    // ── Document events ──────────────────────────────────────────────────────
     StartDocument,
     EndDocument,
 
-    // ── Block events ─────────────────────────────────────────────────────────
-    StartSceneHeading,
-    EndSceneHeading,
-    StartAction,
+    /// A title page field. See [`TitleField`](crate::TitleField) for the form
+    /// of `value`.
+    Metadata {
+        key: Cow<'a, str>,
+        value: Cow<'a, str>,
+    },
+
+    /// Empty lines before the title page, the next block or the end of the
+    /// document.
+    /// Not sent when there are none.
+    BlankLines {
+        count: usize,
+    },
+
+    StartSceneHeading {
+        forced: bool,
+    },
+    EndSceneHeading {
+        number: Option<Cow<'a, str>>,
+    },
+    StartAction {
+        forced: bool,
+    },
     EndAction,
+    /// Groups a character cue with the dialogue, parentheticals and lyrics
+    /// below it.
     StartDialogueBlock,
     EndDialogueBlock,
     StartCharacter {
+        forced: bool,
         dual: bool,
     },
     EndCharacter,
@@ -29,103 +54,344 @@ pub enum Event<'a> {
     EndDialogue,
     StartParenthetical,
     EndParenthetical,
-    StartTransition,
+    StartTransition {
+        forced: bool,
+    },
     EndTransition,
     StartCentered,
     EndCentered,
     StartLyric,
     EndLyric,
-    StartNote,
-    EndNote,
     StartSynopsis,
     EndSynopsis,
     StartSection {
         level: usize,
     },
     EndSection,
-    PageBreak,
-    StartBoneyard,
-    EndBoneyard,
-
-    // ── Leaf / inline events ─────────────────────────────────────────────────
-    Text(Cow<'a, str>),
-    Metadata {
-        key: Cow<'a, str>,
-        value: Cow<'a, str>,
+    PageBreak {
+        equals: usize,
     },
+    /// A note on lines of its own.
+    NoteBlock(Cow<'a, str>),
+    /// A boneyard on lines of its own, or before a block on the same line.
+    BoneyardBlock {
+        text: Cow<'a, str>,
+        same_line: bool,
+    },
+
+    /// Notes and boneyards that follow a scene heading's number, a character
+    /// cue's `^` or the `<` of centered text come after this, up to the end of
+    /// the element. Not sent when there are none.
+    Trailing,
+
+    Text(Cow<'a, str>),
+    StartBold,
+    EndBold,
+    StartItalic,
+    EndItalic,
+    StartUnderline,
+    EndUnderline,
+    Note(Cow<'a, str>),
+    Boneyard(Cow<'a, str>),
+    LineBreak,
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that doesn't borrow from the input.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event (all `Cow::Borrowed` text fields become `Cow::Owned`).
+impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
+        let own = |text: Cow<'_, str>| Cow::Owned(text.into_owned());
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
+            Event::StartDocument => Event::StartDocument,
+            Event::EndDocument => Event::EndDocument,
             Event::Metadata { key, value } => Event::Metadata {
-                key: Cow::Owned(key.into_owned()),
-                value: Cow::Owned(value.into_owned()),
+                key: own(key),
+                value: own(value),
             },
-            // Safety: all other variants contain only owned fields or no references.
-            other => unsafe { std::mem::transmute::<Event<'_>, OwnedEvent>(other) },
+            Event::BlankLines { count } => Event::BlankLines { count },
+            Event::StartSceneHeading { forced } => Event::StartSceneHeading { forced },
+            Event::EndSceneHeading { number } => Event::EndSceneHeading {
+                number: number.map(own),
+            },
+            Event::StartAction { forced } => Event::StartAction { forced },
+            Event::EndAction => Event::EndAction,
+            Event::StartDialogueBlock => Event::StartDialogueBlock,
+            Event::EndDialogueBlock => Event::EndDialogueBlock,
+            Event::StartCharacter { forced, dual } => Event::StartCharacter { forced, dual },
+            Event::EndCharacter => Event::EndCharacter,
+            Event::StartDialogue => Event::StartDialogue,
+            Event::EndDialogue => Event::EndDialogue,
+            Event::StartParenthetical => Event::StartParenthetical,
+            Event::EndParenthetical => Event::EndParenthetical,
+            Event::StartTransition { forced } => Event::StartTransition { forced },
+            Event::EndTransition => Event::EndTransition,
+            Event::StartCentered => Event::StartCentered,
+            Event::EndCentered => Event::EndCentered,
+            Event::StartLyric => Event::StartLyric,
+            Event::EndLyric => Event::EndLyric,
+            Event::StartSynopsis => Event::StartSynopsis,
+            Event::EndSynopsis => Event::EndSynopsis,
+            Event::StartSection { level } => Event::StartSection { level },
+            Event::EndSection => Event::EndSection,
+            Event::PageBreak { equals } => Event::PageBreak { equals },
+            Event::NoteBlock(text) => Event::NoteBlock(own(text)),
+            Event::BoneyardBlock { text, same_line } => Event::BoneyardBlock {
+                text: own(text),
+                same_line,
+            },
+            Event::Trailing => Event::Trailing,
+            Event::Text(text) => Event::Text(own(text)),
+            Event::StartBold => Event::StartBold,
+            Event::EndBold => Event::EndBold,
+            Event::StartItalic => Event::StartItalic,
+            Event::EndItalic => Event::EndItalic,
+            Event::StartUnderline => Event::StartUnderline,
+            Event::EndUnderline => Event::EndUnderline,
+            Event::Note(text) => Event::Note(own(text)),
+            Event::Boneyard(text) => Event::Boneyard(own(text)),
+            Event::LineBreak => Event::LineBreak,
         }
     }
 }
 
-// ── Pull iterator ────────────────────────────────────────────────────────────
+/// A block's part in a dialogue block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DialogueRole {
+    /// A character cue.
+    Cue,
+    /// Dialogue or a parenthetical.
+    Speech,
+    /// A lyric, or a boneyard before another block on its line. They can be
+    /// anywhere, and are part of a dialogue block directly below its lines.
+    Either,
+    Outside,
+}
 
-/// Pull-mode event iterator over a Fountain document.
-///
-/// The iterator owns the parsed `FountainDoc` and yields events by walking the
-/// AST lazily.
-pub struct EventIter<'a> {
-    doc: &'a FountainDoc,
-    /// Phase of iteration: metadata, blocks, done.
-    phase: Phase,
-    /// Current block index.
-    block_idx: usize,
-    /// State within the current block.
-    inner: InnerState,
-    /// Metadata keys, iterated in order.
-    meta_keys: Vec<&'a String>,
-    meta_idx: usize,
-    /// Whether we have emitted StartDocument.
+/// Decides which blocks belong to a dialogue block.
+#[derive(Default)]
+pub(crate) struct DialogueGroup {
+    open: bool,
+}
+
+impl DialogueGroup {
+    /// Whether the block placed last is part of a dialogue block.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Place the next block. Returns whether the dialogue block before it ends.
+    pub(crate) fn place(&mut self, role: DialogueRole, blank_lines: usize) -> bool {
+        let was_open = self.open;
+        self.open = match role {
+            DialogueRole::Cue => true,
+            DialogueRole::Speech => was_open,
+            DialogueRole::Either => was_open && blank_lines == 0,
+            DialogueRole::Outside => false,
+        };
+        was_open && (role == DialogueRole::Cue || !self.open)
+    }
+
+    /// Emit the events before a block. The end of the previous dialogue block
+    /// comes before the empty lines, the start of a new one after them.
+    pub(crate) fn before_block<'a>(
+        &mut self,
+        role: DialogueRole,
+        blank_lines: usize,
+        emit: &mut impl FnMut(Event<'a>),
+    ) {
+        if self.place(role, blank_lines) {
+            emit(Event::EndDialogueBlock);
+        }
+        if blank_lines > 0 {
+            emit(Event::BlankLines { count: blank_lines });
+        }
+        if role == DialogueRole::Cue {
+            emit(Event::StartDialogueBlock);
+        }
+    }
+
+    /// Emit the events after the last block.
+    pub(crate) fn end_document<'a>(
+        &mut self,
+        blank_lines: usize,
+        emit: &mut impl FnMut(Event<'a>),
+    ) {
+        self.before_block(DialogueRole::Outside, blank_lines, emit);
+        emit(Event::EndDocument);
+    }
+}
+
+/// Turns what the block parser finds into events, shared by [`EventIter`] and
+/// [`StreamingParser`](crate::StreamingParser).
+pub(crate) struct EventParser {
+    pub(crate) blocks: BlockParser,
+    group: DialogueGroup,
     started: bool,
-    /// Whether we have emitted EndDocument.
-    finished: bool,
-    /// Pending events from dialogue block expansion.
-    pending: Vec<Event<'a>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Phase {
-    Metadata,
-    Blocks,
-    Done,
+impl EventParser {
+    pub(crate) fn new() -> Self {
+        EventParser {
+            blocks: BlockParser::new(),
+            group: DialogueGroup::default(),
+            started: false,
+        }
+    }
+
+    /// Advance by one line of `buf`. Returns `false` when more input is needed,
+    /// or after the last event.
+    pub(crate) fn step<'a>(
+        &mut self,
+        buf: &'a str,
+        eof: bool,
+        emit: &mut impl FnMut(Event<'a>),
+    ) -> bool {
+        if !self.started {
+            self.started = true;
+            emit(Event::StartDocument);
+            return true;
+        }
+        let mut sink = EventSink {
+            group: &mut self.group,
+            emit,
+        };
+        self.blocks.step(buf, eof, &mut sink)
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum InnerState {
-    /// Ready to emit the start event for the current block.
-    Start,
-    /// Text content has been emitted; emit the end event next.
-    End,
+struct EventSink<'s, F> {
+    group: &'s mut DialogueGroup,
+    emit: &'s mut F,
+}
+
+impl<'a, F: FnMut(Event<'a>)> Sink<'a> for EventSink<'_, F> {
+    fn start_title_page(&mut self, blank_lines: usize) {
+        if blank_lines > 0 {
+            (self.emit)(Event::BlankLines { count: blank_lines });
+        }
+    }
+
+    fn title_field(&mut self, buf: &'a str, key: &'a str, lines: &[Range<usize>], _span: Span) {
+        let value = match lines {
+            [line] => Cow::Borrowed(&buf[line.clone()]),
+            _ => Cow::Owned(crate::parse::title_value(buf, lines)),
+        };
+        (self.emit)(Event::Metadata {
+            key: Cow::Borrowed(key),
+            value,
+        });
+    }
+
+    fn start(&mut self, element: Element, blank_lines: usize, _start: usize) {
+        let role = match element {
+            Element::Character { .. } => DialogueRole::Cue,
+            Element::Dialogue | Element::Parenthetical => DialogueRole::Speech,
+            Element::Lyric => DialogueRole::Either,
+            _ => DialogueRole::Outside,
+        };
+        self.group.before_block(role, blank_lines, self.emit);
+        (self.emit)(match element {
+            Element::Scene { forced } => Event::StartSceneHeading { forced },
+            Element::Action { forced } => Event::StartAction { forced },
+            Element::Character { forced, dual } => Event::StartCharacter { forced, dual },
+            Element::Dialogue => Event::StartDialogue,
+            Element::Parenthetical => Event::StartParenthetical,
+            Element::Transition { forced } => Event::StartTransition { forced },
+            Element::Centered => Event::StartCentered,
+            Element::Lyric => Event::StartLyric,
+            Element::Synopsis => Event::StartSynopsis,
+            Element::Section { level } => Event::StartSection { level },
+        });
+    }
+
+    fn inlines(&mut self, pieces: Vec<Piece<'a>>) {
+        for piece in pieces {
+            (self.emit)(match piece {
+                Piece::Text(text, _) => Event::Text(text),
+                Piece::Start(Style::Bold, _) => Event::StartBold,
+                Piece::Start(Style::Italic, _) => Event::StartItalic,
+                Piece::Start(Style::Underline, _) => Event::StartUnderline,
+                Piece::End(Style::Bold) => Event::EndBold,
+                Piece::End(Style::Italic) => Event::EndItalic,
+                Piece::End(Style::Underline) => Event::EndUnderline,
+                Piece::Note(text, _) => Event::Note(Cow::Borrowed(text)),
+                Piece::Boneyard(text, _) => Event::Boneyard(Cow::Borrowed(text)),
+            });
+        }
+    }
+
+    fn line_break(&mut self, _span: Span) {
+        (self.emit)(Event::LineBreak);
+    }
+
+    fn trailing(&mut self) {
+        (self.emit)(Event::Trailing);
+    }
+
+    fn end(&mut self, element: Element, scene_number: Option<&'a str>, _end: usize) {
+        (self.emit)(match element {
+            Element::Scene { .. } => Event::EndSceneHeading {
+                number: scene_number.map(Cow::Borrowed),
+            },
+            Element::Action { .. } => Event::EndAction,
+            Element::Character { .. } => Event::EndCharacter,
+            Element::Dialogue => Event::EndDialogue,
+            Element::Parenthetical => Event::EndParenthetical,
+            Element::Transition { .. } => Event::EndTransition,
+            Element::Centered => Event::EndCentered,
+            Element::Lyric => Event::EndLyric,
+            Element::Synopsis => Event::EndSynopsis,
+            Element::Section { .. } => Event::EndSection,
+        });
+    }
+
+    fn note(&mut self, text: &'a str, blank_lines: usize, _span: Span) {
+        self.group
+            .before_block(DialogueRole::Outside, blank_lines, self.emit);
+        (self.emit)(Event::NoteBlock(Cow::Borrowed(text)));
+    }
+
+    fn boneyard(&mut self, text: &'a str, same_line: bool, blank_lines: usize, _span: Span) {
+        let role = if same_line {
+            DialogueRole::Either
+        } else {
+            DialogueRole::Outside
+        };
+        self.group.before_block(role, blank_lines, self.emit);
+        (self.emit)(Event::BoneyardBlock {
+            text: Cow::Borrowed(text),
+            same_line,
+        });
+    }
+
+    fn page_break(&mut self, equals: usize, blank_lines: usize, _span: Span) {
+        self.group
+            .before_block(DialogueRole::Outside, blank_lines, self.emit);
+        (self.emit)(Event::PageBreak { equals });
+    }
+
+    fn end_document(&mut self, blank_lines: usize) {
+        self.group.end_document(blank_lines, self.emit);
+    }
+}
+
+/// Iterator over the events of a Fountain document.
+///
+/// Parses a line at a time and holds the events of at most two lines. It
+/// doesn't report diagnostics; [`parse`](crate::parse()) does.
+pub struct EventIter<'a> {
+    input: Cow<'a, str>,
+    parser: EventParser,
+    queue: VecDeque<Event<'a>>,
 }
 
 impl<'a> EventIter<'a> {
-    pub fn new(doc: &'a FountainDoc) -> Self {
-        let meta_keys: Vec<&'a String> = doc.metadata.keys().collect();
+    pub(crate) fn new(input: Cow<'a, str>) -> Self {
         EventIter {
-            doc,
-            phase: Phase::Metadata,
-            block_idx: 0,
-            inner: InnerState::Start,
-            meta_keys,
-            meta_idx: 0,
-            started: false,
-            finished: false,
-            pending: Vec::new(),
+            input,
+            parser: EventParser::new(),
+            queue: VecDeque::new(),
         }
     }
 }
@@ -134,375 +400,31 @@ impl<'a> Iterator for EventIter<'a> {
     type Item = Event<'a>;
 
     fn next(&mut self) -> Option<Event<'a>> {
-        // Drain pending events first (from dialogue block expansion).
-        if let Some(ev) = self.pending.pop() {
-            return Some(ev);
-        }
-
-        if !self.started {
-            self.started = true;
-            return Some(Event::StartDocument);
-        }
-
-        if self.finished {
-            return None;
-        }
-
-        // ── Metadata phase ──────────────────────────────────────────────────
-        if self.phase == Phase::Metadata {
-            if self.meta_idx < self.meta_keys.len() {
-                let key = self.meta_keys[self.meta_idx];
-                let value = &self.doc.metadata[key];
-                self.meta_idx += 1;
-                return Some(Event::Metadata {
-                    key: Cow::Borrowed(key.as_str()),
-                    value: Cow::Borrowed(value.as_str()),
-                });
+        loop {
+            if let Some(event) = self.queue.pop_front() {
+                return Some(event);
             }
-            self.phase = Phase::Blocks;
-        }
-
-        // ── Blocks phase ────────────────────────────────────────────────────
-        if self.phase == Phase::Blocks {
-            if self.block_idx >= self.doc.blocks.len() {
-                self.phase = Phase::Done;
-                self.finished = true;
-                return Some(Event::EndDocument);
-            }
-
-            let block = &self.doc.blocks[self.block_idx];
-
-            match self.inner {
-                InnerState::Start => {
-                    // Check for dialogue block pattern: Character followed by
-                    // Dialogue/Parenthetical blocks.
-                    if matches!(block, Block::Character { .. }) {
-                        return Some(self.expand_dialogue_block());
-                    }
-
-                    self.inner = InnerState::End;
-                    Some(start_event_for(block))
+            let queue = &mut self.queue;
+            let advanced = match &self.input {
+                Cow::Borrowed(input) => {
+                    let input: &'a str = input;
+                    self.parser
+                        .step(input, true, &mut |event| queue.push_back(event))
                 }
-                InnerState::End => {
-                    self.inner = InnerState::Start;
-                    self.block_idx += 1;
-                    Some(end_event_for(block))
-                }
-            }
-        } else {
-            self.finished = true;
-            Some(Event::EndDocument)
-        }
-    }
-}
-
-impl<'a> EventIter<'a> {
-    /// Expand a character + following dialogue/parenthetical blocks into a
-    /// dialogue block event sequence. Returns the first event; remaining
-    /// events are pushed onto `self.pending` (in reverse order for pop()).
-    fn expand_dialogue_block(&mut self) -> Event<'a> {
-        let mut events = Vec::new();
-
-        // StartDialogueBlock
-        events.push(Event::StartDialogueBlock);
-
-        // Character
-        let char_block = &self.doc.blocks[self.block_idx];
-        events.push(start_event_for(char_block));
-        events.push(text_event_for(char_block));
-        events.push(end_event_for(char_block));
-        self.block_idx += 1;
-
-        // Following Dialogue/Parenthetical
-        while self.block_idx < self.doc.blocks.len() {
-            let next = &self.doc.blocks[self.block_idx];
-            match next {
-                Block::Dialogue { .. } | Block::Parenthetical { .. } => {
-                    events.push(start_event_for(next));
-                    events.push(text_event_for(next));
-                    events.push(end_event_for(next));
-                    self.block_idx += 1;
-                }
-                _ => break,
+                Cow::Owned(input) => self.parser.step(input, true, &mut |event: Event<'_>| {
+                    queue.push_back(event.into_owned());
+                }),
+            };
+            if !advanced {
+                return None;
             }
         }
-
-        events.push(Event::EndDialogueBlock);
-
-        // Return the first, push the rest in reverse for pop().
-        let first = events.remove(0);
-        events.reverse();
-        self.pending = events;
-        first
     }
 }
 
-fn start_event_for<'a>(block: &'a Block) -> Event<'a> {
-    match block {
-        Block::SceneHeading { .. } => Event::StartSceneHeading,
-        Block::Action { .. } => Event::StartAction,
-        Block::Character { dual, .. } => Event::StartCharacter { dual: *dual },
-        Block::Dialogue { .. } => Event::StartDialogue,
-        Block::Parenthetical { .. } => Event::StartParenthetical,
-        Block::Transition { .. } => Event::StartTransition,
-        Block::Centered { .. } => Event::StartCentered,
-        Block::Lyric { .. } => Event::StartLyric,
-        Block::Note { .. } => Event::StartNote,
-        Block::Synopsis { .. } => Event::StartSynopsis,
-        Block::Section { level, .. } => Event::StartSection { level: *level },
-        Block::PageBreak { .. } => Event::PageBreak,
-        Block::Boneyard { .. } => Event::StartBoneyard,
-    }
-}
-
-fn text_event_for<'a>(block: &'a Block) -> Event<'a> {
-    match block {
-        Block::SceneHeading { text, .. }
-        | Block::Action { text, .. }
-        | Block::Dialogue { text, .. }
-        | Block::Parenthetical { text, .. }
-        | Block::Transition { text, .. }
-        | Block::Centered { text, .. }
-        | Block::Lyric { text, .. }
-        | Block::Note { text, .. }
-        | Block::Synopsis { text, .. }
-        | Block::Section { text, .. }
-        | Block::Boneyard { text, .. } => Event::Text(Cow::Borrowed(text.as_str())),
-        Block::Character { name, .. } => Event::Text(Cow::Borrowed(name.as_str())),
-        Block::PageBreak { .. } => Event::Text(Cow::Borrowed("")),
-    }
-}
-
-fn end_event_for<'a>(block: &'a Block) -> Event<'a> {
-    match block {
-        Block::SceneHeading { .. } => Event::EndSceneHeading,
-        Block::Action { .. } => Event::EndAction,
-        Block::Character { .. } => Event::EndCharacter,
-        Block::Dialogue { .. } => Event::EndDialogue,
-        Block::Parenthetical { .. } => Event::EndParenthetical,
-        Block::Transition { .. } => Event::EndTransition,
-        Block::Centered { .. } => Event::EndCentered,
-        Block::Lyric { .. } => Event::EndLyric,
-        Block::Note { .. } => Event::EndNote,
-        Block::Synopsis { .. } => Event::EndSynopsis,
-        Block::Section { .. } => Event::EndSection,
-        Block::PageBreak { .. } => Event::PageBreak, // leaf — no end
-        Block::Boneyard { .. } => Event::EndBoneyard,
-    }
-}
-
-/// Parse `input` and return a streaming iterator of events.
-pub fn events(input: &str) -> OwnedEventIter {
-    let (doc, _diags) = crate::parse::parse(input);
-    OwnedEventIter::new(doc)
-}
-
-/// Parse `input` as screenplay body content only (no title-page detection,
-/// no `Metadata` events) and return a streaming iterator of its block
-/// events — still wrapped in `StartDocument`/`EndDocument`, same as
-/// [`events`]. See [`crate::parse::parse_screenplay_only`]'s doc comment
-/// for why this exists: [`crate::batch::StreamingParser`] re-parses each
-/// accumulated block in isolation, and only the very first block may ever
-/// be a title page.
-pub(crate) fn events_body(input: &str) -> OwnedEventIter {
-    let blocks = crate::parse::parse_screenplay_only(input);
-    OwnedEventIter::new(FountainDoc {
-        metadata: Default::default(),
-        blocks,
-        span: crate::ast::Span::new(0, 0),
-    })
-}
-
-/// Owned event iterator that owns the document.
-pub struct OwnedEventIter {
-    doc: FountainDoc,
-    phase: Phase,
-    block_idx: usize,
-    inner: InnerState,
-    meta_keys: Vec<String>,
-    meta_idx: usize,
-    started: bool,
-    finished: bool,
-    pending: Vec<OwnedEvent>,
-}
-
-impl OwnedEventIter {
-    fn new(doc: FountainDoc) -> Self {
-        let meta_keys: Vec<String> = doc.metadata.keys().cloned().collect();
-        OwnedEventIter {
-            doc,
-            phase: Phase::Metadata,
-            block_idx: 0,
-            inner: InnerState::Start,
-            meta_keys,
-            meta_idx: 0,
-            started: false,
-            finished: false,
-            pending: Vec::new(),
-        }
-    }
-}
-
-impl Iterator for OwnedEventIter {
-    type Item = OwnedEvent;
-
-    fn next(&mut self) -> Option<OwnedEvent> {
-        if let Some(ev) = self.pending.pop() {
-            return Some(ev);
-        }
-
-        if !self.started {
-            self.started = true;
-            return Some(Event::StartDocument);
-        }
-
-        if self.finished {
-            return None;
-        }
-
-        if self.phase == Phase::Metadata {
-            if self.meta_idx < self.meta_keys.len() {
-                let key = self.meta_keys[self.meta_idx].clone();
-                let value = self.doc.metadata[&key].clone();
-                self.meta_idx += 1;
-                return Some(Event::Metadata {
-                    key: Cow::Owned(key),
-                    value: Cow::Owned(value),
-                });
-            }
-            self.phase = Phase::Blocks;
-        }
-
-        if self.phase == Phase::Blocks {
-            if self.block_idx >= self.doc.blocks.len() {
-                self.phase = Phase::Done;
-                self.finished = true;
-                return Some(Event::EndDocument);
-            }
-
-            let block = &self.doc.blocks[self.block_idx];
-
-            match self.inner {
-                InnerState::Start => {
-                    if matches!(block, Block::Character { .. }) {
-                        return Some(self.expand_dialogue_block());
-                    }
-
-                    self.inner = InnerState::End;
-                    let ev = start_event_for(block).into_owned();
-                    // For non-PageBreak blocks, also emit text
-                    if !matches!(block, Block::PageBreak { .. }) {
-                        // Push the text event as pending (will be popped next)
-                        // Actually for the simple Start/Text/End pattern we handle
-                        // Text in End state.
-                    }
-                    Some(ev)
-                }
-                InnerState::End => {
-                    self.inner = InnerState::Start;
-                    self.block_idx += 1;
-                    // For leaf PageBreak, we already emitted it
-                    if matches!(block, Block::PageBreak { .. }) {
-                        // PageBreak is a leaf, skip end event
-                        return self.next();
-                    }
-                    // Push text event and end event: text first (pending reversed)
-                    let end = end_event_for(block).into_owned();
-                    let text = text_event_for(block).into_owned();
-                    self.pending.push(end);
-                    Some(text)
-                }
-            }
-        } else {
-            self.finished = true;
-            Some(Event::EndDocument)
-        }
-    }
-}
-
-impl OwnedEventIter {
-    fn expand_dialogue_block(&mut self) -> OwnedEvent {
-        let mut events: Vec<OwnedEvent> = Vec::new();
-
-        events.push(Event::StartDialogueBlock);
-
-        let char_block = &self.doc.blocks[self.block_idx];
-        events.push(start_event_for(char_block).into_owned());
-        events.push(text_event_for(char_block).into_owned());
-        events.push(end_event_for(char_block).into_owned());
-        self.block_idx += 1;
-
-        while self.block_idx < self.doc.blocks.len() {
-            let next = &self.doc.blocks[self.block_idx];
-            match next {
-                Block::Dialogue { .. } | Block::Parenthetical { .. } => {
-                    events.push(start_event_for(next).into_owned());
-                    events.push(text_event_for(next).into_owned());
-                    events.push(end_event_for(next).into_owned());
-                    self.block_idx += 1;
-                }
-                _ => break,
-            }
-        }
-
-        events.push(Event::EndDialogueBlock);
-
-        let first = events.remove(0);
-        events.reverse();
-        self.pending = events;
-        first
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_events_scene_heading() {
-        let evs: Vec<_> = events("INT. COFFEE SHOP - DAY").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartSceneHeading)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndSceneHeading)));
-    }
-
-    #[test]
-    fn test_events_dialogue() {
-        let evs: Vec<_> = events("JOHN\nHello there.").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartDialogueBlock)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartCharacter { .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::StartDialogue)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndDialogueBlock)));
-    }
-
-    #[test]
-    fn test_events_transition() {
-        let evs: Vec<_> = events("CUT TO:").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartTransition)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndTransition)));
-    }
-
-    #[test]
-    fn test_events_page_break() {
-        let evs: Vec<_> = events("===").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::PageBreak)));
-    }
-
-    #[test]
-    fn test_events_boneyard() {
-        let evs: Vec<_> = events("/* This is a comment */").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartBoneyard)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndBoneyard)));
-    }
-
-    #[test]
-    fn test_events_metadata() {
-        let evs: Vec<_> = events("Title: My Script\n\nINT. HOUSE - DAY").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::Metadata { key, .. } if key == "title"))
-        );
-    }
+/// Iterate over the events of `input`. Text borrows from `input` unless it
+/// contained escapes. Unclosed notes and boneyards are kept as text; only
+/// [`parse`](crate::parse()) also reports them.
+pub fn events(input: &str) -> EventIter<'_> {
+    EventIter::new(Cow::Borrowed(input))
 }

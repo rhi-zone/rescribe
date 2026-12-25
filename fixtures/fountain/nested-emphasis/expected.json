@@ -1,0 +1,9 @@
+{
+  "description": "Italic within an underlined phrase",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "underline", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "emphasis" },
+    { "path": "/0/1", "kind": "text", "props": { "content": "." } }
+  ]
+}

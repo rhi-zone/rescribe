@@ -1,7 +1,10 @@
 {
-  "description": "Unclosed boneyard comment is consumed to end of input",
+  "description": "A boneyard that is never closed is kept as action text rather than hidden",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "raw_block", "props": { "fountain:type": "boneyard" } }
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "/* This boneyard is never closed" } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "and continues to the end." } }
   ]
 }

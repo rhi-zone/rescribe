@@ -1,6 +1,6 @@
 {
   "description": "Parenthetical, dialogue, then another parenthetical in sequence",
-  "category": "composition",
+  "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "div", "props": { "fountain:type": "dialogue_block" } },
     { "path": "/0/0", "kind": "paragraph", "props": { "fountain:type": "character" } },

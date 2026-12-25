@@ -1,0 +1,9 @@
+{
+  "description": "A backslash makes an emphasis character literal",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "children_count": 2 },
+    { "path": "/0/1", "kind": "strong", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "*9765*" } }
+  ]
+}

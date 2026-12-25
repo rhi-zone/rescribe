@@ -1,0 +1,13 @@
+{
+  "description": "A boneyard before a parenthetical or lyric in dialogue doesn't hide its marker",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "div", "props": { "fountain:type": "dialogue_block" }, "children_count": 5 },
+    { "path": "/0/1", "kind": "raw_block", "props": { "fountain:type": "boneyard", "content": "x" } },
+    { "path": "/0/2", "kind": "paragraph", "props": { "fountain:type": "parenthetical" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "(beat)" } },
+    { "path": "/0/4", "kind": "paragraph", "props": { "fountain:type": "lyric" } },
+    { "path": "/0/4/0", "kind": "text", "props": { "content": "la la" } }
+  ]
+}

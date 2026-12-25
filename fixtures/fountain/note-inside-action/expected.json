@@ -1,7 +1,9 @@
 {
   "description": "Note embedded inside action text",
-  "category": "composition",
+  "category": "integration",
   "assertions": [
-    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "note" } }
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " and exits." } }
   ]
 }

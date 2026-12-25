@@ -1,0 +1,8 @@
+{
+  "description": "Empty lines beyond the usual one are recorded",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action", "fountain:blank_lines": null } },
+    { "path": "/1", "kind": "paragraph", "props": { "fountain:type": "action", "fountain:blank_lines": 3 } }
+  ]
+}

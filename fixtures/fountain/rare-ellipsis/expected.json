@@ -1,0 +1,9 @@
+{
+  "description": "Only a single period before an alphanumeric forces a scene heading",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" } },
+    { "path": "/1", "kind": "heading", "props": { "fountain:type": "scene_heading" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "SNIPER SCOPE POV" } }
+  ]
+}

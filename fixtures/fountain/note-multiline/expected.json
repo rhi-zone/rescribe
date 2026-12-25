@@ -1,0 +1,10 @@
+{
+  "description": "A note spans lines, and an empty line within it if that line has two spaces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "fountain:type": "action" }, "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "fountain:type": "note" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "This needs work.\nOr coffee.\n  \nDefinitely." } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " He looks." } }
+  ]
+}

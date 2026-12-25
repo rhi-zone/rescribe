@@ -1,118 +1,121 @@
-//! Streaming Fountain writer — converts a stream of events to Fountain text.
+//! Streaming Fountain writer: events → text.
 //!
-//! Classification of every construct `events()` produces:
+//! What a line means in Fountain can depend on the line after it: capitals are
+//! a character cue above dialogue and action above an empty line. So the writer
+//! holds the first line of an unforced block until it knows what follows, and
+//! adds the forcing prefix if the line would otherwise be read as something
+//! else. Later lines of action and dialogue, and other blocks, are written to
+//! the sink as they end.
 //!
-//! - **Write-straight-through** (no buffering beyond the current byte, once
-//!   any prefix is known): `SceneHeading`, `Action`, `Dialogue`,
-//!   `Parenthetical`, `Centered`, `Lyric`, `Note`, `Synopsis`, `Section`,
-//!   `PageBreak`, `Boneyard`. None of these transform their text (no case
-//!   change, no conditional prefix based on the *whole* string), so their
-//!   fixed prefix is written at `Start*` and each `Text` event is appended
-//!   immediately.
-//! - **`StartDialogueBlock`/`EndDialogueBlock`**: pure grouping wrapper with
-//!   zero output effect — `ast::Block` has no `DialogueBlock` variant;
-//!   `emit::emit_block` never sees one. No frame is pushed for it.
-//! - **Genuinely deferred, O(one block's text)**: `Character` (needs the
-//!   full name before uppercasing + appending the dual-dialogue `" ^"`
-//!   suffix) and `Transition` (needs the full text before uppercasing +
-//!   deciding whether to force a `>` prefix based on whether it already
-//!   ends in `"TO:"`). Both accumulate into a small `String` on their frame,
-//!   bounded by that one block's text — not the document — exactly the same
-//!   category as rst-fmt's heading-underline deferral.
-//! - **Genuinely deferred, O(nesting depth) persistent state, not a
-//!   buffer**: `ensure_blank_line` (mirroring `emit::BuildContext::
-//!   ensure_blank_line`) inspects the *tail* of everything written so far to
-//!   decide whether a blank line is needed before the next block. Because
-//!   `out` is cleared after each flush, that tail can't be read back out of
-//!   `out` itself — so a tiny `Trailing` enum (0/1/2+ trailing newlines,
-//!   updated on every push) tracks it persistently instead.
-//! - **Genuinely deferred, O(metadata field count)**: title-page
-//!   `Metadata { key, value }` events all arrive contiguously right after
-//!   `StartDocument` (see `events.rs`'s `Phase::Metadata`), but
-//!   `emit::emit_title_page` reorders them into a fixed field order before
-//!   any extras — so they're buffered in a small map (bounded by the
-//!   number of metadata fields, not document size) and flushed in that
-//!   canonical order the moment the first non-metadata event arrives.
-//!
-//! # Example
 //! ```no_run
-//! use fountain_fmt::writer::Writer;
-//! use fountain_fmt::OwnedEvent;
+//! use fountain_fmt::{OwnedEvent, Writer};
 //!
 //! let mut w = Writer::new(Vec::<u8>::new());
-//! w.write_event(OwnedEvent::StartSceneHeading);
-//! w.write_event(OwnedEvent::Text("INT. OFFICE - DAY".to_string().into()));
-//! w.write_event(OwnedEvent::EndSceneHeading);
+//! w.write_event(OwnedEvent::StartSceneHeading { forced: false });
+//! w.write_event(OwnedEvent::Text("INT. OFFICE - DAY".into()));
+//! w.write_event(OwnedEvent::EndSceneHeading { number: None });
 //! let bytes = w.finish();
 //! ```
 
-use crate::events::OwnedEvent;
-use std::collections::BTreeMap;
 use std::io::Write;
 
-/// Streaming Fountain writer.
-///
-/// Feed events with [`write_event`](Writer::write_event); each top-level
-/// construct is emitted to the sink as soon as it closes. Call
-/// [`finish`](Writer::finish) to flush any remainder and recover the sink.
-pub struct Writer<W: Write> {
-    sink: W,
-    /// Shared output buffer. Cleared (capacity retained) after each
-    /// top-level block is flushed.
-    out: String,
-    /// Frame stack for the block currently being assembled. Empty at top
-    /// level — closing a construct with an empty stack flushes.
-    stack: Vec<Frame>,
-    /// Persists across `out` being cleared, so `ensure_blank_line` still
-    /// knows what the last flushed bytes ended with. See the module doc.
-    trailing: Trailing,
-    /// Whether anything has been written yet (`ensure_blank_line` is a
-    /// no-op before the very first block, unlike `Trailing::Zero`, which
-    /// means "wrote something that doesn't end in a newline").
-    any_output: bool,
-    /// Buffered title-page metadata (see the module doc's O(metadata field
-    /// count) note). `None` once flushed.
-    metadata: Option<BTreeMap<String, String>>,
-}
+use crate::events::{DialogueGroup, DialogueRole, Event};
+use crate::scan::{self, Line, Marker, TitleStart};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Trailing {
-    Zero,
-    One,
-    TwoPlus,
-}
-
-enum Frame {
-    SceneHeading,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Scene,
     Action,
-    Character { name: String, dual: bool },
+    Character,
     Dialogue,
     Parenthetical,
-    Transition { text: String },
+    Transition,
     Centered,
     Lyric,
-    Note,
     Synopsis,
     Section,
+    PageBreak,
+    Note,
     Boneyard,
+    /// A boneyard that the next block follows on the same line.
+    BoneyardPrefix,
 }
 
-const DEFAULT_OUT_CAPACITY: usize = 4096;
-const TITLE_PAGE_FIELD_ORDER: [&str; 9] = [
-    "title",
-    "credit",
-    "author",
-    "authors",
-    "source",
-    "draft_date",
-    "contact",
-    "copyright",
-    "notes",
-];
+impl Kind {
+    /// See [`Marker::separates`].
+    fn separates(self) -> bool {
+        matches!(
+            self,
+            Kind::Synopsis
+                | Kind::Section
+                | Kind::PageBreak
+                | Kind::Note
+                | Kind::Boneyard
+                | Kind::BoneyardPrefix
+        )
+    }
+
+    fn dialogue_role(self) -> DialogueRole {
+        match self {
+            Kind::Character => DialogueRole::Cue,
+            Kind::Dialogue | Kind::Parenthetical => DialogueRole::Speech,
+            Kind::Lyric | Kind::BoneyardPrefix => DialogueRole::Either,
+            _ => DialogueRole::Outside,
+        }
+    }
+}
+
+/// An unforced block whose forcing prefix depends on what follows its first
+/// line.
+struct Held {
+    kind: Kind,
+    /// Offset of the block in `out`.
+    start: usize,
+    /// Offset of the end of its first line in `out`.
+    first_line_end: usize,
+    has_more_lines: bool,
+    separated: bool,
+    /// Where the lines start that may yet turn out to be a title page, if this
+    /// block starts the document.
+    title_from: Option<usize>,
+}
+
+/// The block being written.
+struct Frame {
+    kind: Kind,
+    forced: bool,
+    dual: bool,
+    /// Offset of the content in `out`.
+    start: usize,
+    /// Offset in `out` of the content after the closer, which is written when
+    /// the block ends.
+    trailing: Option<usize>,
+}
+
+/// Streaming Fountain writer. Feed it events with
+/// [`write_event`](Writer::write_event), then call [`finish`](Writer::finish).
+///
+/// Errors from the sink are ignored; wrap the sink to observe them.
+pub struct Writer<W: Write> {
+    sink: W,
+    /// Output not yet passed to the sink.
+    out: String,
+    frame: Option<Frame>,
+    held: Option<Held>,
+    previous: Option<(Kind, bool)>,
+    after_title: bool,
+    group: DialogueGroup,
+    /// Whether an empty line, or equivalent, precedes the current block.
+    separated: bool,
+    blank_lines: usize,
+    /// Nothing but whitespace and boneyards on the current line so far.
+    at_line_start: bool,
+    line_is_empty: bool,
+}
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
-        Self::with_capacity(sink, DEFAULT_OUT_CAPACITY)
+        Self::with_capacity(sink, 4096)
     }
 
     /// Like [`Writer::new`], but reserves `out_capacity` bytes up front.
@@ -120,543 +123,518 @@ impl<W: Write> Writer<W> {
         Writer {
             sink,
             out: String::with_capacity(out_capacity),
-            stack: Vec::new(),
-            trailing: Trailing::Zero,
-            any_output: false,
-            metadata: Some(BTreeMap::new()),
+            frame: None,
+            held: None,
+            previous: None,
+            after_title: false,
+            group: DialogueGroup::default(),
+            separated: true,
+            blank_lines: 0,
+            at_line_start: true,
+            line_is_empty: true,
         }
     }
 
-    /// Feed one event to the writer. Writes bytes to the sink immediately
-    /// whenever this event completes a top-level construct.
-    pub fn write_event(&mut self, event: OwnedEvent) {
-        // Metadata events accumulate; `StartDocument` always precedes them
-        // (see `events.rs`'s `Phase::Metadata` starting only after
-        // `StartDocument` is emitted), so it must NOT trigger the flush —
-        // doing so would take (and permanently drop) the still-empty
-        // metadata map before any real `Metadata` events arrive. Every
-        // other event first flushes any pending title page (a no-op once
-        // already flushed), then proceeds.
-        match &event {
-            OwnedEvent::Metadata { key, value } => {
-                if let Some(meta) = &mut self.metadata {
-                    meta.insert(key.clone().into_owned(), value.clone().into_owned());
-                }
-                return;
+    pub fn write_event(&mut self, event: Event<'_>) {
+        match event {
+            Event::StartDocument | Event::StartDialogueBlock | Event::EndDialogueBlock => {}
+            Event::EndDocument => self.end_document(),
+            Event::Metadata { key, value } => self.title_field(&key, &value),
+            Event::BlankLines { count } => self.blank_lines += count,
+
+            Event::StartSceneHeading { forced } => {
+                self.start(Kind::Scene, forced);
+                self.prefix(if forced { "." } else { "" });
             }
-            OwnedEvent::StartDocument => {}
-            _ => self.flush_metadata_if_pending(),
+            Event::StartAction { forced } => {
+                self.start(Kind::Action, forced);
+                self.prefix(if forced { "!" } else { "" });
+            }
+            Event::StartCharacter { forced, dual } => {
+                self.start(Kind::Character, forced);
+                self.prefix(if forced { "@" } else { "" });
+                if let Some(frame) = &mut self.frame {
+                    frame.dual = dual;
+                }
+            }
+            Event::StartDialogue => self.start(Kind::Dialogue, false),
+            Event::StartParenthetical => self.start(Kind::Parenthetical, false),
+            Event::StartTransition { forced } => {
+                self.start(Kind::Transition, forced);
+                self.prefix(if forced { "> " } else { "" });
+            }
+            Event::StartCentered => {
+                self.start(Kind::Centered, true);
+                self.prefix("> ");
+            }
+            Event::StartLyric => {
+                self.start(Kind::Lyric, true);
+                self.prefix("~");
+            }
+            Event::StartSynopsis => {
+                self.start(Kind::Synopsis, true);
+                self.prefix("= ");
+            }
+            Event::StartSection { level } => {
+                self.start(Kind::Section, true);
+                for _ in 0..level.max(1) {
+                    self.out.push('#');
+                }
+                self.prefix(" ");
+            }
+            Event::PageBreak { equals } => {
+                self.start(Kind::PageBreak, true);
+                for _ in 0..equals.max(3) {
+                    self.out.push('=');
+                }
+                self.end(None);
+            }
+            Event::NoteBlock(text) => {
+                self.start(Kind::Note, true);
+                self.note(&text);
+                self.end(None);
+            }
+            Event::BoneyardBlock { text, same_line } => {
+                let kind = if same_line {
+                    Kind::BoneyardPrefix
+                } else {
+                    Kind::Boneyard
+                };
+                self.start(kind, true);
+                self.boneyard(&text);
+                self.end(None);
+            }
+
+            Event::EndSceneHeading { number } => self.end(number.as_deref()),
+            Event::EndAction
+            | Event::EndCharacter
+            | Event::EndDialogue
+            | Event::EndParenthetical
+            | Event::EndTransition
+            | Event::EndCentered
+            | Event::EndLyric
+            | Event::EndSynopsis
+            | Event::EndSection => self.end(None),
+
+            // Inline content outside a block has no place in the output.
+            _ if self.frame.is_none() => {}
+            Event::Text(text) => self.text(&text),
+            Event::StartBold | Event::EndBold => self.delimiter("**"),
+            Event::StartItalic | Event::EndItalic => self.delimiter("*"),
+            Event::StartUnderline | Event::EndUnderline => self.delimiter("_"),
+            Event::Note(text) => self.note(&text),
+            Event::Boneyard(text) => self.boneyard(&text),
+            Event::LineBreak => self.line_break(),
+            Event::Trailing => {
+                if let Some(frame) = &mut self.frame {
+                    frame.trailing.get_or_insert(self.out.len());
+                }
+            }
         }
-        self.process(event);
-        self.maybe_flush();
     }
 
-    /// Flush any remaining buffered bytes and recover the sink.
+    /// Write whatever is left and return the sink.
     pub fn finish(mut self) -> W {
-        self.flush_metadata_if_pending();
-        self.flush();
+        self.end_document();
         self.sink
     }
 
+    fn end_document(&mut self) {
+        self.end(None);
+        self.resolve_held(true, false);
+        if matches!(self.previous, Some((Kind::BoneyardPrefix, _))) {
+            self.out.push('\n');
+            self.previous = Some((Kind::Boneyard, true));
+        }
+        for _ in 0..std::mem::take(&mut self.blank_lines) {
+            self.out.push('\n');
+        }
+        self.flush();
+    }
+
     fn flush(&mut self) {
-        if !self.out.is_empty() {
-            let _ = self.sink.write_all(self.out.as_bytes());
-            self.out.clear();
+        let _ = self.sink.write_all(self.out.as_bytes());
+        self.out.clear();
+    }
+
+    fn title_field(&mut self, key: &str, value: &str) {
+        let blank_lines = std::mem::take(&mut self.blank_lines);
+        // An empty line between fields would end the title page.
+        if !self.after_title {
+            for _ in 0..blank_lines {
+                self.out.push('\n');
+            }
+        }
+        self.out.push_str(key);
+        self.out.push(':');
+        for (i, line) in value.split('\n').enumerate() {
+            let line = scan::trim(line);
+            if line.is_empty() {
+                continue;
+            }
+            self.out.push_str(if i == 0 { " " } else { "\n    " });
+            self.out.push_str(line);
+        }
+        self.out.push('\n');
+        self.after_title = true;
+        self.flush();
+    }
+
+    /// Position the output for a new block.
+    fn start(&mut self, kind: Kind, forced: bool) {
+        self.end(None);
+        let mut blank_lines = std::mem::take(&mut self.blank_lines);
+        let is_speech = matches!(kind, Kind::Dialogue | Kind::Parenthetical);
+        if is_speech && self.group.is_open() {
+            blank_lines = 0;
+        }
+        let after_prefix = matches!(self.previous, Some((Kind::BoneyardPrefix, _)));
+        if self.needs_blank_line(kind, forced) {
+            blank_lines = blank_lines.max(1);
+        }
+        self.group.place(kind.dialogue_role(), blank_lines);
+        // A boneyard says nothing about the block after it on its line.
+        if kind != Kind::BoneyardPrefix || blank_lines > 0 {
+            let speech = blank_lines == 0 && (is_speech || kind == Kind::Lyric);
+            self.resolve_held(blank_lines > 0 || kind.separates(), speech);
+        }
+        if self.held.is_none() {
+            self.flush();
+        }
+
+        if after_prefix && blank_lines > 0 {
+            self.out.push('\n');
+        }
+        if !after_prefix || blank_lines > 0 {
+            self.separated = blank_lines > 0
+                || self
+                    .previous
+                    .is_none_or(|(previous, _)| previous.separates());
+        }
+        for _ in 0..blank_lines {
+            self.out.push('\n');
+        }
+        let starts_document = self.previous.is_none() && !self.after_title;
+        self.at_line_start = true;
+        self.line_is_empty = true;
+        let start = self.out.len();
+        self.frame = Some(Frame {
+            kind,
+            forced,
+            dual: false,
+            start,
+            trailing: None,
+        });
+        if !forced
+            && matches!(
+                kind,
+                Kind::Scene | Kind::Action | Kind::Character | Kind::Transition
+            )
+        {
+            self.held = Some(Held {
+                kind,
+                start,
+                first_line_end: start,
+                has_more_lines: false,
+                separated: self.separated,
+                title_from: starts_document.then_some(start),
+            });
         }
     }
 
-    fn maybe_flush(&mut self) {
-        if self.stack.is_empty() {
+    /// Whether `kind` directly below the previous block would change how either
+    /// is read. Never the case for blocks as the parser produced them.
+    fn needs_blank_line(&self, kind: Kind, forced: bool) -> bool {
+        let Some((previous, previous_forced)) = self.previous else {
+            return self.after_title;
+        };
+        if previous == Kind::BoneyardPrefix {
+            return false;
+        }
+        let joins_text = self.group.is_open()
+            || matches!(
+                previous,
+                Kind::Action | Kind::Dialogue | Kind::Parenthetical
+            );
+        let previous_needs_it = !previous_forced
+            && matches!(previous, Kind::Scene | Kind::Transition)
+            && !kind.separates();
+        previous_needs_it
+            || match kind {
+                Kind::Scene | Kind::Transition | Kind::Character if !forced => {
+                    !previous.separates()
+                }
+                Kind::Action if !forced => joins_text,
+                Kind::Note => joins_text,
+                _ => false,
+            }
+    }
+
+    fn prefix(&mut self, prefix: &str) {
+        self.out.push_str(prefix);
+        if let Some(frame) = &mut self.frame {
+            frame.start = self.out.len();
+        }
+        self.at_line_start = prefix.is_empty();
+        self.line_is_empty = prefix.is_empty();
+    }
+
+    /// Finish the current block, if there is one.
+    fn end(&mut self, scene_number: Option<&str>) {
+        let Some(frame) = self.frame.take() else {
+            return;
+        };
+        let closer_at = frame.trailing.unwrap_or(self.out.len());
+        let mut forced = frame.forced;
+        match frame.kind {
+            Kind::Scene => {
+                if let Some(number) = scene_number {
+                    self.out.insert_str(closer_at, &format!(" #{number}#"));
+                }
+                if !forced && scan::scene_prefix(&self.out[frame.start..]).is_none() {
+                    self.out.insert(frame.start, '.');
+                    forced = true;
+                }
+            }
+            Kind::Transition if !forced => {
+                let text = &self.out[frame.start..];
+                if !Line::of(text).is_transition(text, 0) || scan::scene_prefix(text).is_some() {
+                    self.out.insert_str(frame.start, "> ");
+                    forced = true;
+                }
+            }
+            Kind::Character => {
+                if frame.dual {
+                    self.out.insert_str(closer_at, " ^");
+                }
+                let text = &self.out[frame.start..];
+                if !forced && !self.reads_as_character(text) {
+                    self.out.insert(frame.start, '@');
+                    forced = true;
+                }
+            }
+            // Two spaces keep an empty line part of the dialogue.
+            Kind::Dialogue if self.line_is_empty => self.out.push_str("  "),
+            Kind::Centered => self.out.insert_str(closer_at, " <"),
+            Kind::Action => self.check_title(),
+            _ => {}
+        }
+        if frame.kind != Kind::BoneyardPrefix {
+            if forced {
+                self.held = None;
+            } else if let Some(held) = &mut self.held
+                && !held.has_more_lines
+            {
+                held.first_line_end = self.out.len();
+            }
+            self.out.push('\n');
+        }
+        self.previous = Some((frame.kind, forced));
+        if self.held.is_none() {
             self.flush();
         }
     }
 
-    /// Append to the shared buffer, updating the persistent trailing-newline
-    /// state so it survives `out` being cleared by a flush.
-    fn push(&mut self, s: &str) {
-        if s.is_empty() {
+    /// Whether `text`, written without a prefix, is a character cue if dialogue
+    /// follows.
+    fn reads_as_character(&self, text: &str) -> bool {
+        let line = Line::of(text);
+        let starts_document = self
+            .held
+            .as_ref()
+            .is_some_and(|held| held.title_from.is_some());
+        !text.is_empty()
+            && line.is_character(text, 0)
+            && scan::scene_prefix(text).is_none()
+            && line.shape(text).marker == Marker::Plain
+            && !(starts_document && scan::is_title_line(text))
+    }
+
+    /// Force the held action if its lines so far would be read as a title page.
+    fn check_title(&mut self) {
+        let Some(held) = &mut self.held else {
             return;
+        };
+        let Some(from) = held.title_from else {
+            return;
+        };
+        match scan::title_start(&self.out[from..], from == held.start) {
+            TitleStart::Yes => {
+                self.out.insert(held.start, '!');
+                self.held = None;
+            }
+            TitleStart::No => held.title_from = None,
+            // The next line starts after the line break.
+            TitleStart::Undecided => held.title_from = Some(self.out.len() + 1),
         }
-        self.out.push_str(s);
-        self.any_output = true;
-        let bytes = s.as_bytes();
-        let mut trailing_in_s = 0usize;
-        for &b in bytes.iter().rev() {
-            if b == b'\n' && trailing_in_s < 2 {
-                trailing_in_s += 1;
+    }
+
+    /// Decide whether the held block needs its forcing prefix, now that it is
+    /// known what follows its first line: an empty line or equivalent, or a
+    /// line of speech.
+    fn resolve_held(&mut self, separated_after: bool, speech_after: bool) {
+        let Some(held) = self.held.take() else {
+            return;
+        };
+        let prefix = match held.kind {
+            Kind::Scene if !separated_after || !held.separated => ".",
+            Kind::Transition if !separated_after || !held.separated => "> ",
+            Kind::Character if !speech_after || !held.separated => "@",
+            Kind::Action if self.reads_as_other(&held, separated_after, speech_after) => "!",
+            _ => return,
+        };
+        self.out.insert_str(held.start, prefix);
+    }
+
+    /// Whether the held action would be read as something else.
+    fn reads_as_other(&self, held: &Held, separated_after: bool, speech_after: bool) -> bool {
+        let text = &self.out[held.start..held.first_line_end];
+        if scan::is_ws_only(text.as_bytes()) {
+            return true;
+        }
+        let line = Line::of(text);
+        let shape = line.shape(text);
+        if shape.marker != Marker::Plain {
+            return true;
+        }
+        if !held.separated {
+            return false;
+        }
+        let set_off = !held.has_more_lines && separated_after;
+        if scan::scene_prefix(&text[shape.start..shape.end]).is_some() {
+            return set_off;
+        }
+        set_off && line.is_transition(text, shape.start)
+            || (held.has_more_lines || speech_after) && line.is_character(text, shape.start)
+    }
+
+    fn delimiter(&mut self, delimiter: &str) {
+        self.out.push_str(delimiter);
+        self.at_line_start = false;
+        self.line_is_empty = false;
+    }
+
+    fn line_break(&mut self) {
+        let Some(frame) = &self.frame else {
+            return;
+        };
+        match frame.kind {
+            Kind::Action => {
+                if let Some(held) = &mut self.held
+                    && !held.has_more_lines
+                {
+                    held.first_line_end = self.out.len();
+                    held.has_more_lines = true;
+                }
+                self.check_title();
+                if self
+                    .held
+                    .as_ref()
+                    .is_some_and(|held| held.title_from.is_none())
+                {
+                    self.resolve_held(false, false);
+                }
+            }
+            Kind::Dialogue => {
+                if self.line_is_empty {
+                    self.out.push_str("  ");
+                }
+            }
+            // The other elements are single lines.
+            _ => {
+                self.out.push(' ');
+                return;
+            }
+        }
+        self.out.push('\n');
+        self.at_line_start = true;
+        self.line_is_empty = true;
+        if self.held.is_none() {
+            self.flush();
+        }
+    }
+
+    fn note(&mut self, text: &str) {
+        self.out.push_str("[[");
+        // Only text that didn't come from the parser can contain `]]`, or an
+        // empty line without the two spaces that keep a note together.
+        for (i, line) in text.split_inclusive('\n').enumerate() {
+            let content = line.trim_end_matches(['\n', '\r']);
+            let first_or_last = i == 0 || content.len() == line.len();
+            if !first_or_last
+                && scan::is_ws_only(content.as_bytes())
+                && !scan::is_connecting(content.as_bytes())
+            {
+                self.out.push_str("  ");
+            }
+            if line.contains("]]") {
+                self.out.push_str(&line.replace("]]", "] ]"));
             } else {
-                break;
+                self.out.push_str(line);
             }
         }
-        self.trailing = if trailing_in_s == bytes.len() {
-            // `s` was entirely newlines (1 or 2 of them): they extend
-            // whatever trailing run preceded `s`.
-            match (self.trailing, trailing_in_s) {
-                (Trailing::Zero, 1) => Trailing::One,
-                (_, _) if trailing_in_s >= 2 => Trailing::TwoPlus,
-                (Trailing::One, 1) | (Trailing::TwoPlus, 1) => Trailing::TwoPlus,
-                _ => Trailing::One,
-            }
+        if text.ends_with(']') {
+            self.out.push(' ');
+        }
+        self.out.push_str("]]");
+        self.at_line_start = false;
+        self.line_is_empty = false;
+    }
+
+    fn boneyard(&mut self, text: &str) {
+        self.out.push_str("/*");
+        if text.contains("*/") {
+            self.out.push_str(&text.replace("*/", "* /"));
         } else {
-            match trailing_in_s {
-                0 => Trailing::Zero,
-                1 => Trailing::One,
-                _ => Trailing::TwoPlus,
-            }
-        };
+            self.out.push_str(text);
+        }
+        self.out.push_str("*/");
+        self.line_is_empty = false;
     }
 
-    /// Mirrors `emit::BuildContext::ensure_blank_line`: guarantee exactly
-    /// one blank line before the next block, using persistent state instead
-    /// of re-inspecting `out` (which may have already been flushed away).
-    fn ensure_blank_line(&mut self) {
-        if !self.any_output {
-            return;
-        }
-        match self.trailing {
-            Trailing::TwoPlus => {}
-            Trailing::One => self.push("\n"),
-            Trailing::Zero => self.push("\n\n"),
-        }
-    }
-
-    fn flush_metadata_if_pending(&mut self) {
-        let Some(metadata) = self.metadata.take() else {
+    /// Write text, escaping what would be read as markup.
+    fn text(&mut self, text: &str) {
+        let Some(kind) = self.frame.as_ref().map(|frame| frame.kind) else {
             return;
         };
-        if metadata.is_empty() {
-            return;
+        let mut previous = None;
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let next = chars.peek().copied();
+            let is_space = |c: Option<char>| matches!(c, Some(' ' | '\t'));
+            // Notes may follow a closer.
+            let ends_text = || chars.clone().all(|c| matches!(c, ' ' | '\t'));
+            if c == '\n' || c == '\r' {
+                if c == '\n' || next != Some('\n') {
+                    self.line_break();
+                }
+                previous = Some(c);
+                continue;
+            }
+            // At the end of `text`, what follows is unknown.
+            let escape = match c {
+                '*' | '_' => !(is_space(previous) && is_space(next)),
+                '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
+                '[' => matches!(next, None | Some('[')),
+                '/' => next.is_none(),
+                '#' if kind == Kind::Scene => ends_text(),
+                '^' if kind == Kind::Character => ends_text(),
+                '<' if kind == Kind::Transition => ends_text(),
+                '#' | '=' | '>' | '!' | '~' | '@' => self.at_line_start,
+                '.' => {
+                    self.at_line_start
+                        && next.is_none_or(|n| scan::can_force_scene(n.encode_utf8(&mut [0; 4])))
+                }
+                '(' => self.at_line_start && kind == Kind::Dialogue,
+                _ => false,
+            };
+            if escape {
+                self.out.push('\\');
+            }
+            self.out.push(c);
+            self.line_is_empty = false;
+            self.at_line_start &= is_space(Some(c));
+            previous = Some(c);
         }
-        let mut has_output = false;
-        let write_field = |this: &mut Self, key: &str, value: &str| {
-            let display_key = key
-                .split('_')
-                .map(|s| {
-                    let mut c = s.chars();
-                    match c.next() {
-                        None => String::new(),
-                        Some(f) => f.to_uppercase().chain(c).collect(),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            this.push(&display_key);
-            this.push(": ");
-            this.push(value);
-            this.push("\n");
-        };
-        for field in TITLE_PAGE_FIELD_ORDER {
-            if let Some(value) = metadata.get(field) {
-                write_field(self, field, value);
-                has_output = true;
-            }
-        }
-        for (key, value) in metadata.iter() {
-            if !TITLE_PAGE_FIELD_ORDER.contains(&key.as_str()) {
-                write_field(self, key, value);
-                has_output = true;
-            }
-        }
-        if has_output {
-            self.push("\n");
-        }
-    }
-
-    fn process(&mut self, event: OwnedEvent) {
-        match event {
-            OwnedEvent::StartDocument | OwnedEvent::EndDocument => {}
-            OwnedEvent::Metadata { .. } => unreachable!("handled in write_event"),
-
-            OwnedEvent::StartDialogueBlock | OwnedEvent::EndDialogueBlock => {}
-
-            OwnedEvent::StartSceneHeading => {
-                self.ensure_blank_line();
-                self.stack.push(Frame::SceneHeading);
-            }
-            OwnedEvent::EndSceneHeading => {
-                if matches!(self.stack.last(), Some(Frame::SceneHeading)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartAction => {
-                self.ensure_blank_line();
-                self.stack.push(Frame::Action);
-            }
-            OwnedEvent::EndAction => {
-                if matches!(self.stack.last(), Some(Frame::Action)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartCharacter { dual } => {
-                self.ensure_blank_line();
-                self.stack.push(Frame::Character {
-                    name: String::new(),
-                    dual,
-                });
-            }
-            OwnedEvent::EndCharacter => {
-                if let Some(Frame::Character { name, dual }) = self.stack.pop() {
-                    self.push(&name.to_uppercase());
-                    if dual {
-                        self.push(" ^");
-                    }
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartDialogue => self.stack.push(Frame::Dialogue),
-            OwnedEvent::EndDialogue => {
-                if matches!(self.stack.last(), Some(Frame::Dialogue)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartParenthetical => self.stack.push(Frame::Parenthetical),
-            OwnedEvent::EndParenthetical => {
-                if matches!(self.stack.last(), Some(Frame::Parenthetical)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartTransition => {
-                self.ensure_blank_line();
-                self.stack.push(Frame::Transition {
-                    text: String::new(),
-                });
-            }
-            OwnedEvent::EndTransition => {
-                if let Some(Frame::Transition { text }) = self.stack.pop() {
-                    let upper = text.to_uppercase();
-                    if !upper.ends_with("TO:") {
-                        self.push(">");
-                    }
-                    self.push(&upper);
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartCentered => {
-                self.ensure_blank_line();
-                self.push(">");
-                self.stack.push(Frame::Centered);
-            }
-            OwnedEvent::EndCentered => {
-                if matches!(self.stack.last(), Some(Frame::Centered)) {
-                    self.stack.pop();
-                    self.push("<\n");
-                }
-            }
-
-            OwnedEvent::StartLyric => {
-                self.push("~");
-                self.stack.push(Frame::Lyric);
-            }
-            OwnedEvent::EndLyric => {
-                if matches!(self.stack.last(), Some(Frame::Lyric)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartNote => {
-                self.push("[[");
-                self.stack.push(Frame::Note);
-            }
-            OwnedEvent::EndNote => {
-                if matches!(self.stack.last(), Some(Frame::Note)) {
-                    self.stack.pop();
-                    self.push("]]\n");
-                }
-            }
-
-            OwnedEvent::StartSynopsis => {
-                self.push("= ");
-                self.stack.push(Frame::Synopsis);
-            }
-            OwnedEvent::EndSynopsis => {
-                if matches!(self.stack.last(), Some(Frame::Synopsis)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::StartSection { level } => {
-                self.ensure_blank_line();
-                self.push(&"#".repeat(level));
-                self.push(" ");
-                self.stack.push(Frame::Section);
-            }
-            OwnedEvent::EndSection => {
-                if matches!(self.stack.last(), Some(Frame::Section)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            OwnedEvent::PageBreak => {
-                self.ensure_blank_line();
-                self.push("===\n");
-            }
-
-            OwnedEvent::StartBoneyard => {
-                self.ensure_blank_line();
-                self.push("/* ");
-                self.stack.push(Frame::Boneyard);
-            }
-            OwnedEvent::EndBoneyard => {
-                if matches!(self.stack.last(), Some(Frame::Boneyard)) {
-                    self.stack.pop();
-                    self.push(" */\n");
-                }
-            }
-
-            OwnedEvent::Text(cow) => match self.stack.last_mut() {
-                Some(Frame::Character { name, .. }) => name.push_str(&cow),
-                Some(Frame::Transition { text }) => text.push_str(&cow),
-                Some(
-                    Frame::SceneHeading
-                    | Frame::Action
-                    | Frame::Dialogue
-                    | Frame::Parenthetical
-                    | Frame::Centered
-                    | Frame::Lyric
-                    | Frame::Note
-                    | Frame::Synopsis
-                    | Frame::Section
-                    | Frame::Boneyard,
-                ) => {
-                    let s = cow.into_owned();
-                    self.push(&s);
-                }
-                None => {}
-            },
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_writer_scene_heading() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedEvent::StartDocument);
-        w.write_event(OwnedEvent::StartSceneHeading);
-        w.write_event(OwnedEvent::Text("INT. OFFICE - DAY".to_string().into()));
-        w.write_event(OwnedEvent::EndSceneHeading);
-        w.write_event(OwnedEvent::EndDocument);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("INT. OFFICE - DAY"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_action() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedEvent::StartDocument);
-        w.write_event(OwnedEvent::StartAction);
-        w.write_event(OwnedEvent::Text("John enters.".to_string().into()));
-        w.write_event(OwnedEvent::EndAction);
-        w.write_event(OwnedEvent::EndDocument);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("John enters."), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_via_events() {
-        let input = "INT. OFFICE - DAY\n\nJohn sits down.\n\nCUT TO:\n";
-        let evts: Vec<_> = crate::events::events(input).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
-        }
-        let bytes = w.finish();
-        let emitted = String::from_utf8(bytes).unwrap();
-        let (doc_orig, _) = crate::parse::parse(input);
-        let (doc_emit, _) = crate::parse::parse(&emitted);
-        assert_eq!(
-            doc_orig.blocks.len(),
-            doc_emit.blocks.len(),
-            "writer roundtrip block count mismatch"
-        );
-    }
-
-    /// The streaming `Writer` must produce byte-identical output to the
-    /// tree-based `emit::emit` for the same document — including dual
-    /// dialogue and a title page, the two constructs most likely to need
-    /// real deferral.
-    #[test]
-    fn test_writer_byte_identical_to_builder() {
-        let inputs = [
-            "INT. OFFICE - DAY\n\nJohn sits down.\n\nCUT TO:\n",
-            "Title: My Screenplay\nAuthor: Jane Doe\nDraft date: 2024-01-01\n\nINT. ROOM - DAY\n\nSomething happens.\n",
-            "INT. ROOM - DAY\n\nJOHN\nHello there.\n\nJANE ^\nHi John.\n",
-            "> CENTERED TEXT <\n",
-            "~Singing a song\n~another line\n",
-            "[[a note]]\n",
-            "= a synopsis line\n",
-            "# Act One\n\n## Scene One\n\nSome action.\n",
-            "===\n",
-            "/* a boneyard comment */\n",
-            "FADE OUT.\n",
-            "INT. HALL - DAY\n\nJOHN\n(whispering)\nQuiet.\n",
-        ];
-        for input in inputs {
-            let (doc, _) = crate::parse::parse(input);
-            let built = crate::emit::emit(&doc);
-
-            let mut w = Writer::new(Vec::<u8>::new());
-            for e in crate::events::events(input) {
-                w.write_event(e);
-            }
-            let streamed = String::from_utf8(w.finish()).unwrap();
-
-            assert_eq!(
-                built, streamed,
-                "streaming Writer diverged from build() for input:\n{input}\n\
-                 build():\n{built:?}\nWriter:\n{streamed:?}"
-            );
-        }
-    }
-
-    /// Regression guard against reintroducing per-event `Block` subtree
-    /// reconstruction.
-    #[test]
-    fn test_writer_no_subtree_reconstruction_blowup() {
-        use std::alloc::{GlobalAlloc, Layout, System};
-        use std::cell::Cell;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        struct TrackingAlloc;
-        static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-        // current/peak bytes are tracked per-thread (`thread_local!`, not a
-        // shared `AtomicUsize`): the allocator is process-wide, and `cargo
-        // test` runs other tests concurrently on other threads by default,
-        // so a shared counter lets an unrelated test's allocations inflate
-        // this measurement — confirmed as a real flake in this batch's
-        // `pod-fmt` sibling (a spurious 407x ratio under full-workspace
-        // `cargo test -q`, passing cleanly under `--test-threads=1`).
-        // Thread-local counters make the measurement immune to what other
-        // threads in the same binary do.
-        thread_local! {
-            static CURRENT_BYTES: Cell<usize> = const { Cell::new(0) };
-            static PEAK_BYTES: Cell<usize> = const { Cell::new(0) };
-        }
-        unsafe impl GlobalAlloc for TrackingAlloc {
-            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-                ALLOCS.fetch_add(1, Ordering::Relaxed);
-                let cur = CURRENT_BYTES.with(|c| {
-                    let v = c.get() + layout.size();
-                    c.set(v);
-                    v
-                });
-                PEAK_BYTES.with(|p| {
-                    if cur > p.get() {
-                        p.set(cur);
-                    }
-                });
-                unsafe { System.alloc(layout) }
-            }
-            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-                CURRENT_BYTES.with(|c| c.set(c.get().saturating_sub(layout.size())));
-                unsafe { System.dealloc(ptr, layout) }
-            }
-        }
-        #[global_allocator]
-        static GLOBAL: TrackingAlloc = TrackingAlloc;
-
-        fn events_for(n: usize) -> Vec<OwnedEvent> {
-            let mut evs = Vec::new();
-            for i in 0..n {
-                evs.push(OwnedEvent::StartSceneHeading);
-                evs.push(OwnedEvent::Text(format!("INT. ROOM {i} - DAY").into()));
-                evs.push(OwnedEvent::EndSceneHeading);
-                evs.push(OwnedEvent::StartAction);
-                evs.push(OwnedEvent::Text(format!("Something happens {i}.").into()));
-                evs.push(OwnedEvent::EndAction);
-                evs.push(OwnedEvent::StartDialogueBlock);
-                evs.push(OwnedEvent::StartCharacter { dual: false });
-                evs.push(OwnedEvent::Text("JOHN".to_string().into()));
-                evs.push(OwnedEvent::EndCharacter);
-                evs.push(OwnedEvent::StartDialogue);
-                evs.push(OwnedEvent::Text(format!("Line number {i}.").into()));
-                evs.push(OwnedEvent::EndDialogue);
-                evs.push(OwnedEvent::EndDialogueBlock);
-            }
-            evs
-        }
-
-        fn run(n: usize) -> usize {
-            let before = ALLOCS.load(Ordering::Relaxed);
-            let evs = events_for(n);
-            let after_build = ALLOCS.load(Ordering::Relaxed);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                w.write_event(OwnedEvent::StartDocument);
-                for e in evs {
-                    w.write_event(e);
-                }
-                w.write_event(OwnedEvent::EndDocument);
-                w.finish();
-            }
-            let after = ALLOCS.load(Ordering::Relaxed);
-            std::hint::black_box(&out);
-            after - after_build.max(before)
-        }
-
-        let small = run(200).max(1);
-        let large = run(2000);
-
-        let ratio = large as f64 / small as f64;
-        assert!(
-            ratio < 20.0,
-            "allocation count did not scale near-linearly: {small} allocs @200 -> \
-             {large} allocs @2000 (ratio {ratio:.2}); this suggests reintroduced \
-             per-block subtree reconstruction"
-        );
-
-        // Peak memory should also stay roughly constant across document
-        // sizes (a ratio, not an absolute byte ceiling, for the same reason
-        // given in `pod-fmt`/`haddock-fmt`'s equivalent tests: this test
-        // binary's threads share one process-wide `#[global_allocator]`, so
-        // an absolute threshold isn't robust to unrelated concurrent tests'
-        // allocation noise).
-        fn run_peak(n: usize) -> usize {
-            let before = CURRENT_BYTES.with(|c| c.get());
-            PEAK_BYTES.with(|p| p.set(before));
-            let evs = events_for(n);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                w.write_event(OwnedEvent::StartDocument);
-                for e in evs {
-                    w.write_event(e);
-                }
-                w.write_event(OwnedEvent::EndDocument);
-                w.finish();
-            }
-            std::hint::black_box(&out);
-            PEAK_BYTES.with(|p| p.get()).saturating_sub(before)
-        }
-
-        let small_peak = run_peak(500).max(1);
-        let large_peak = run_peak(5000);
-        let peak_ratio = large_peak as f64 / small_peak as f64;
-        assert!(
-            peak_ratio < 20.0,
-            "peak memory did not stay roughly constant across document sizes: \
-             {small_peak} bytes peak @500 -> {large_peak} bytes peak @5000 \
-             (ratio {peak_ratio:.2}); this suggests the writer is buffering O(document) \
-             instead of O(nesting depth)"
-        );
     }
 }
