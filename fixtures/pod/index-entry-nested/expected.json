@@ -1,0 +1,9 @@
+{
+  "description": "Codes inside X<> do not appear in the entry",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "content": "chmod modes" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "text" } }
+  ]
+}

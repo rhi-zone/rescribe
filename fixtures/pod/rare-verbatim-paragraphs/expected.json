@@ -1,0 +1,8 @@
+{
+  "description": "Consecutive verbatim paragraphs are one block; relative indentation is kept",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "if (1) {\n    a();\n\n    b();\n}" } }
+  ]
+}

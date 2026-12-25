@@ -1,0 +1,6 @@
+=pod
+
+Text
+=head1 same
+=cut
+code

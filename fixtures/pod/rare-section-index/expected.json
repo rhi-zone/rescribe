@@ -1,0 +1,9 @@
+{
+  "description": "An index entry and the space before it are not part of the section that a link names. An id with nothing left of the text is section",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "id": "section" } },
+    { "path": "/1", "kind": "heading", "props": { "id": "section-1" } },
+    { "path": "/2/0", "kind": "link", "props": { "url": "#section-1" } }
+  ]
+}

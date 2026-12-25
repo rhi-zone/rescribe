@@ -1,632 +1,425 @@
-//! Streaming event iterator over a parsed `PodDoc`.
+//! The event type shared by the readers and the streaming writer, and the pull
+//! reader [`EventIter`].
 
 use std::borrow::Cow;
 
-use crate::ast::*;
+use crate::ast::FormatCode;
 
-/// A streaming event from a POD document.
-#[derive(Debug, PartialEq)]
+/// One step through a POD document. Fields mean what they mean on the
+/// matching [`Block`](crate::Block) or [`Inline`](crate::Inline).
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
     StartParagraph,
     EndParagraph,
     StartHeading {
         level: u32,
     },
     EndHeading,
-    /// Leaf: a verbatim / code block.
-    CodeBlock {
-        content: Cow<'a, str>,
-    },
+    /// A verbatim block, given as [`Event::Literal`]s.
+    StartCodeBlock,
+    EndCodeBlock,
     StartList {
         ordered: bool,
+        indent: Option<Cow<'a, str>>,
     },
     EndList,
-    StartListItem,
+    StartListItem {
+        marker: Cow<'a, str>,
+        /// The next event starts a paragraph written on the `=item` line.
+        inline: bool,
+    },
     EndListItem,
-    StartDefinitionList,
+    StartDefinitionList {
+        indent: Option<Cow<'a, str>>,
+    },
     EndDefinitionList,
     StartDefinitionTerm,
     EndDefinitionTerm,
+    /// Follows every term, even one without a description.
     StartDefinitionDesc,
     EndDefinitionDesc,
-    /// Leaf: `=begin`/`=end` raw region.
-    RawBlock {
-        format: String,
-        content: String,
+    StartBlockQuote {
+        indent: Option<Cow<'a, str>>,
     },
-    /// Leaf: `=for` format-specific paragraph.
+    EndBlockQuote,
+    StartRegion {
+        format: Cow<'a, str>,
+        parameter: Cow<'a, str>,
+        is_for: bool,
+    },
+    EndRegion,
+    /// `=begin`/`=end` data, given as [`Event::Literal`]s.
+    StartRawBlock {
+        format: Cow<'a, str>,
+        parameter: Cow<'a, str>,
+    },
+    EndRawBlock,
+    /// Leaf: `=for` data.
     ForBlock {
-        format: String,
-        content: String,
+        format: Cow<'a, str>,
+        content: Cow<'a, str>,
     },
-    /// Leaf: `=encoding` declaration.
+    /// Leaf: `=encoding`.
     Encoding {
-        encoding: String,
+        encoding: Cow<'a, str>,
     },
+    /// Leaf: an unrecognized or misplaced command.
+    Command {
+        name: Cow<'a, str>,
+        text: Cow<'a, str>,
+    },
+    /// Text outside POD blocks, given as [`Event::Literal`]s.
+    StartNonPod,
+    EndNonPod,
+    /// The next piece of the content of a verbatim block, a raw block or
+    /// non-POD text. Pieces are to be concatenated: line breaks are included. A
+    /// piece ends at the end of a line, before its line break.
+    Literal(Cow<'a, str>),
 
-    // ── Inline events ─────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
-    StartBold,
-    EndBold,
-    StartItalic,
-    EndItalic,
-    StartUnderline,
-    EndUnderline,
-    StartFilename,
-    EndFilename,
-    StartNonBreaking,
-    EndNonBreaking,
-    /// Leaf: inline code span.
-    InlineCode(Cow<'a, str>),
+    StartFormat {
+        code: FormatCode,
+        brackets: usize,
+    },
+    EndFormat {
+        code: FormatCode,
+    },
+    /// The link's text follows if `has_text`; otherwise `EndLink` does.
     StartLink {
-        url: String,
-        label: String,
+        target: Cow<'a, str>,
+        has_text: bool,
+        brackets: usize,
     },
     EndLink,
-    /// Leaf: index entry (invisible).
-    IndexEntry(String),
-    /// Leaf: zero-width / null.
-    Null,
-    /// Leaf: resolved entity text.
-    Entity(String),
+    /// Leaf: the name in `E<name>`.
+    Entity(Cow<'a, str>),
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that borrows nothing.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
+fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+    Cow::Owned(s.into_owned())
+}
+
+impl Event<'_> {
     /// Convert to an owned event.
     pub fn into_owned(self) -> OwnedEvent {
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
-            Event::CodeBlock { content } => Event::CodeBlock {
-                content: Cow::Owned(content.into_owned()),
-            },
             Event::StartParagraph => Event::StartParagraph,
             Event::EndParagraph => Event::EndParagraph,
             Event::StartHeading { level } => Event::StartHeading { level },
             Event::EndHeading => Event::EndHeading,
-            Event::StartList { ordered } => Event::StartList { ordered },
+            Event::StartCodeBlock => Event::StartCodeBlock,
+            Event::EndCodeBlock => Event::EndCodeBlock,
+            Event::StartList { ordered, indent } => Event::StartList {
+                ordered,
+                indent: indent.map(own),
+            },
             Event::EndList => Event::EndList,
-            Event::StartListItem => Event::StartListItem,
+            Event::StartListItem { marker, inline } => Event::StartListItem {
+                marker: own(marker),
+                inline,
+            },
             Event::EndListItem => Event::EndListItem,
-            Event::StartDefinitionList => Event::StartDefinitionList,
+            Event::StartDefinitionList { indent } => Event::StartDefinitionList {
+                indent: indent.map(own),
+            },
             Event::EndDefinitionList => Event::EndDefinitionList,
             Event::StartDefinitionTerm => Event::StartDefinitionTerm,
             Event::EndDefinitionTerm => Event::EndDefinitionTerm,
             Event::StartDefinitionDesc => Event::StartDefinitionDesc,
             Event::EndDefinitionDesc => Event::EndDefinitionDesc,
-            Event::RawBlock { format, content } => Event::RawBlock { format, content },
-            Event::ForBlock { format, content } => Event::ForBlock { format, content },
-            Event::Encoding { encoding } => Event::Encoding { encoding },
-            Event::StartBold => Event::StartBold,
-            Event::EndBold => Event::EndBold,
-            Event::StartItalic => Event::StartItalic,
-            Event::EndItalic => Event::EndItalic,
-            Event::StartUnderline => Event::StartUnderline,
-            Event::EndUnderline => Event::EndUnderline,
-            Event::StartFilename => Event::StartFilename,
-            Event::EndFilename => Event::EndFilename,
-            Event::StartNonBreaking => Event::StartNonBreaking,
-            Event::EndNonBreaking => Event::EndNonBreaking,
-            Event::StartLink { url, label } => Event::StartLink { url, label },
+            Event::StartBlockQuote { indent } => Event::StartBlockQuote {
+                indent: indent.map(own),
+            },
+            Event::EndBlockQuote => Event::EndBlockQuote,
+            Event::StartRegion {
+                format,
+                parameter,
+                is_for,
+            } => Event::StartRegion {
+                format: own(format),
+                parameter: own(parameter),
+                is_for,
+            },
+            Event::EndRegion => Event::EndRegion,
+            Event::StartRawBlock { format, parameter } => Event::StartRawBlock {
+                format: own(format),
+                parameter: own(parameter),
+            },
+            Event::EndRawBlock => Event::EndRawBlock,
+            Event::ForBlock { format, content } => Event::ForBlock {
+                format: own(format),
+                content: own(content),
+            },
+            Event::Encoding { encoding } => Event::Encoding {
+                encoding: own(encoding),
+            },
+            Event::Command { name, text } => Event::Command {
+                name: own(name),
+                text: own(text),
+            },
+            Event::StartNonPod => Event::StartNonPod,
+            Event::EndNonPod => Event::EndNonPod,
+            Event::Literal(s) => Event::Literal(own(s)),
+            Event::Text(s) => Event::Text(own(s)),
+            Event::StartFormat { code, brackets } => Event::StartFormat { code, brackets },
+            Event::EndFormat { code } => Event::EndFormat { code },
+            Event::StartLink {
+                target,
+                has_text,
+                brackets,
+            } => Event::StartLink {
+                target: own(target),
+                has_text,
+                brackets,
+            },
             Event::EndLink => Event::EndLink,
-            Event::IndexEntry(s) => Event::IndexEntry(s),
-            Event::Null => Event::Null,
-            Event::Entity(s) => Event::Entity(s),
+            Event::Entity(name) => Event::Entity(own(name)),
         }
     }
 }
 
-// ── True pull iterator ────────────────────────────────────────────────────────
+#[cfg(any(feature = "reader-streaming", feature = "reader-batch"))]
+pub(crate) use sink::EventSink;
 
-/// Event iterator that walks a parsed `PodDoc` using a frame stack,
-/// yielding events lazily without buffering.
-pub struct EventIter<'a> {
-    /// Stack of frames; we iterate depth-first.
-    stack: Vec<Frame<'a>>,
-}
+#[cfg(any(feature = "reader-streaming", feature = "reader-batch"))]
+mod sink {
+    use std::borrow::Cow;
 
-enum Frame<'a> {
-    // Block frames — each carries a slice of children still to emit.
-    DocBlocks {
-        blocks: std::slice::Iter<'a, Block>,
-    },
-    HeadingOpen {
-        level: u32,
-        inlines: std::slice::Iter<'a, Inline>,
-    },
-    HeadingClose,
-    ParagraphOpen {
-        inlines: std::slice::Iter<'a, Inline>,
-    },
-    ParagraphClose,
-    ListOpen {
-        ordered: bool,
-        items: std::slice::Iter<'a, Vec<Block>>,
-    },
-    ListClose,
-    ListItemOpen {
-        blocks: std::slice::Iter<'a, Block>,
-    },
-    ListItemClose,
-    DefListOpen {
-        items: std::slice::Iter<'a, DefinitionItem>,
-    },
-    DefListClose,
-    DefTermOpen {
-        inlines: std::slice::Iter<'a, Inline>,
-    },
-    DefTermClose,
-    DefDescOpen {
-        blocks: std::slice::Iter<'a, Block>,
-    },
-    DefDescClose,
+    use super::Event;
+    use crate::ast::{FormatCode, Span};
+    use crate::parse::Sink;
 
-    // Inline frames
-    InlineBoldOpen {
-        children: std::slice::Iter<'a, Inline>,
-    },
-    InlineBoldClose,
-    InlineItalicOpen {
-        children: std::slice::Iter<'a, Inline>,
-    },
-    InlineItalicClose,
-    InlineUnderlineOpen {
-        children: std::slice::Iter<'a, Inline>,
-    },
-    InlineUnderlineClose,
-    InlineFilenameOpen {
-        children: std::slice::Iter<'a, Inline>,
-    },
-    InlineFilenameClose,
-    InlineNonBreakingOpen {
-        children: std::slice::Iter<'a, Inline>,
-    },
-    InlineNonBreakingClose,
+    /// Turns the parser's output into events.
+    pub(crate) struct EventSink<F>(pub F);
 
-    // Leaf inlines
-    LeafText(&'a str),
-    LeafCode(&'a str),
-    LeafLinkOpen {
-        url: &'a str,
-        label: &'a str,
-    },
-    LeafLinkClose,
-    LeafIndexEntry(&'a str),
-    LeafNull,
-    LeafEntity(&'a str),
-
-    // Leaf blocks
-    LeafCodeBlock(&'a str),
-    LeafRawBlock {
-        format: &'a str,
-        content: &'a str,
-    },
-    LeafForBlock {
-        format: &'a str,
-        content: &'a str,
-    },
-    LeafEncoding(&'a str),
-}
-
-impl<'a> EventIter<'a> {
-    pub fn new(doc: &'a PodDoc) -> Self {
-        EventIter {
-            stack: vec![Frame::DocBlocks {
-                blocks: doc.blocks.iter(),
-            }],
+    impl<'a, F: FnMut(Event<'a>)> Sink<'a> for EventSink<F> {
+        fn start_paragraph(&mut self, _at: usize) {
+            (self.0)(Event::StartParagraph);
+        }
+        fn end_paragraph(&mut self, _end: usize) {
+            (self.0)(Event::EndParagraph);
+        }
+        fn start_heading(&mut self, level: u32, _at: usize) {
+            (self.0)(Event::StartHeading { level });
+        }
+        fn end_heading(&mut self, _end: usize) {
+            (self.0)(Event::EndHeading);
+        }
+        fn start_list(&mut self, ordered: bool, indent: Option<String>, _at: usize) {
+            (self.0)(Event::StartList {
+                ordered,
+                indent: indent.map(Cow::Owned),
+            });
+        }
+        fn end_list(&mut self, _end: usize) {
+            (self.0)(Event::EndList);
+        }
+        fn start_item(&mut self, marker: Cow<'a, str>, inline: bool, _at: usize) {
+            (self.0)(Event::StartListItem { marker, inline });
+        }
+        fn end_item(&mut self, _end: usize) {
+            (self.0)(Event::EndListItem);
+        }
+        fn start_definition_list(&mut self, indent: Option<String>, _at: usize) {
+            (self.0)(Event::StartDefinitionList {
+                indent: indent.map(Cow::Owned),
+            });
+        }
+        fn end_definition_list(&mut self, _end: usize) {
+            (self.0)(Event::EndDefinitionList);
+        }
+        fn start_term(&mut self, _at: usize) {
+            (self.0)(Event::StartDefinitionTerm);
+        }
+        fn end_term(&mut self, _end: usize) {
+            (self.0)(Event::EndDefinitionTerm);
+            (self.0)(Event::StartDefinitionDesc);
+        }
+        fn end_description(&mut self, _end: usize) {
+            (self.0)(Event::EndDefinitionDesc);
+        }
+        fn start_quote(&mut self, indent: Option<String>, _at: usize) {
+            (self.0)(Event::StartBlockQuote {
+                indent: indent.map(Cow::Owned),
+            });
+        }
+        fn end_quote(&mut self, _end: usize) {
+            (self.0)(Event::EndBlockQuote);
+        }
+        fn start_region(
+            &mut self,
+            format: Cow<'a, str>,
+            parameter: Cow<'a, str>,
+            is_for: bool,
+            _at: usize,
+        ) {
+            (self.0)(Event::StartRegion {
+                format,
+                parameter,
+                is_for,
+            });
+        }
+        fn end_region(&mut self, _end: usize) {
+            (self.0)(Event::EndRegion);
+        }
+        fn start_verbatim(&mut self, _at: usize) {
+            (self.0)(Event::StartCodeBlock);
+        }
+        fn end_verbatim(&mut self, _end: usize) {
+            (self.0)(Event::EndCodeBlock);
+        }
+        fn start_data(&mut self, format: &str, parameter: &str, _at: usize) {
+            (self.0)(Event::StartRawBlock {
+                format: Cow::Owned(format.into()),
+                parameter: Cow::Owned(parameter.into()),
+            });
+        }
+        fn end_data(&mut self, _end: usize) {
+            (self.0)(Event::EndRawBlock);
+        }
+        fn start_non_pod(&mut self, _at: usize) {
+            (self.0)(Event::StartNonPod);
+        }
+        fn end_non_pod(&mut self, _end: usize) {
+            (self.0)(Event::EndNonPod);
+        }
+        fn literal(&mut self, piece: Cow<'a, str>) {
+            (self.0)(Event::Literal(piece));
+        }
+        fn for_data(&mut self, format: Cow<'a, str>, content: Cow<'a, str>, _span: Span) {
+            (self.0)(Event::ForBlock { format, content });
+        }
+        fn encoding(&mut self, encoding: Cow<'a, str>, _span: Span) {
+            (self.0)(Event::Encoding { encoding });
+        }
+        fn command(&mut self, name: Cow<'a, str>, text: Cow<'a, str>, _span: Span) {
+            (self.0)(Event::Command { name, text });
+        }
+        fn text(&mut self, text: Cow<'a, str>, _span: Span) {
+            (self.0)(Event::Text(text));
+        }
+        fn entity(&mut self, name: Cow<'a, str>, _span: Span) {
+            (self.0)(Event::Entity(name));
+        }
+        fn start_format(&mut self, code: FormatCode, brackets: usize, _at: usize) {
+            (self.0)(Event::StartFormat { code, brackets });
+        }
+        fn end_format(&mut self, code: FormatCode, _end: usize) {
+            (self.0)(Event::EndFormat { code });
+        }
+        fn start_link(
+            &mut self,
+            target: Cow<'a, str>,
+            has_text: bool,
+            brackets: usize,
+            _at: usize,
+        ) {
+            (self.0)(Event::StartLink {
+                target,
+                has_text,
+                brackets,
+            });
+        }
+        fn end_link(&mut self, _end: usize) {
+            (self.0)(Event::EndLink);
         }
     }
 }
 
-impl<'a> Iterator for EventIter<'a> {
-    type Item = Event<'a>;
+#[cfg(feature = "reader-streaming")]
+pub use iter::EventIter;
 
-    fn next(&mut self) -> Option<Event<'a>> {
-        loop {
-            let frame = self.stack.last_mut()?;
-            match frame {
-                Frame::DocBlocks { blocks } => {
-                    if let Some(block) = blocks.next() {
-                        push_block_frames(&mut self.stack, block);
-                    } else {
-                        self.stack.pop();
-                    }
-                }
+#[cfg(feature = "reader-streaming")]
+mod iter {
+    use std::collections::VecDeque;
 
-                // Heading
-                Frame::HeadingOpen { level, inlines } => {
-                    let level = *level;
-                    // Drain inlines first, then schedule close
-                    let remaining: Vec<&'a Inline> = inlines.collect();
-                    // Replace with close
-                    *self.stack.last_mut().unwrap() = Frame::HeadingClose;
-                    // Push inlines in reverse
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartHeading { level });
-                }
-                Frame::HeadingClose => {
-                    self.stack.pop();
-                    return Some(Event::EndHeading);
-                }
+    use super::Event;
+    use super::EventSink;
+    use crate::parse::{Machine, Window};
 
-                // Paragraph
-                Frame::ParagraphOpen { inlines } => {
-                    let remaining: Vec<&'a Inline> = inlines.collect();
-                    *self.stack.last_mut().unwrap() = Frame::ParagraphClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartParagraph);
-                }
-                Frame::ParagraphClose => {
-                    self.stack.pop();
-                    return Some(Event::EndParagraph);
-                }
+    /// Pull parser over a complete input. Each step parses at most one
+    /// paragraph, whose events wait in a queue until taken.
+    pub struct EventIter<'a> {
+        machine: Machine,
+        window: Window<'a>,
+        queue: VecDeque<Event<'a>>,
+    }
 
-                // List
-                Frame::ListOpen { ordered, items } => {
-                    let ordered = *ordered;
-                    let remaining: Vec<&'a Vec<Block>> = items.collect();
-                    *self.stack.last_mut().unwrap() = Frame::ListClose;
-                    for item in remaining.into_iter().rev() {
-                        self.stack.push(Frame::ListItemOpen {
-                            blocks: item.iter(),
-                        });
-                    }
-                    return Some(Event::StartList { ordered });
-                }
-                Frame::ListClose => {
-                    self.stack.pop();
-                    return Some(Event::EndList);
-                }
-                Frame::ListItemOpen { blocks } => {
-                    let remaining: Vec<&'a Block> = blocks.collect();
-                    *self.stack.last_mut().unwrap() = Frame::ListItemClose;
-                    for block in remaining.into_iter().rev() {
-                        push_block_frames(&mut self.stack, block);
-                    }
-                    return Some(Event::StartListItem);
-                }
-                Frame::ListItemClose => {
-                    self.stack.pop();
-                    return Some(Event::EndListItem);
-                }
+    impl<'a> EventIter<'a> {
+        pub fn new(input: &'a [u8]) -> Self {
+            EventIter {
+                machine: Machine::new(),
+                window: Window::complete(input),
+                queue: VecDeque::new(),
+            }
+        }
+    }
 
-                // Definition list
-                Frame::DefListOpen { items } => {
-                    let remaining: Vec<&'a DefinitionItem> = items.collect();
-                    *self.stack.last_mut().unwrap() = Frame::DefListClose;
-                    for item in remaining.into_iter().rev() {
-                        self.stack.push(Frame::DefDescOpen {
-                            blocks: item.desc.iter(),
-                        });
-                        self.stack.push(Frame::DefTermOpen {
-                            inlines: item.term.iter(),
-                        });
-                    }
-                    return Some(Event::StartDefinitionList);
-                }
-                Frame::DefListClose => {
-                    self.stack.pop();
-                    return Some(Event::EndDefinitionList);
-                }
-                Frame::DefTermOpen { inlines } => {
-                    let remaining: Vec<&'a Inline> = inlines.collect();
-                    *self.stack.last_mut().unwrap() = Frame::DefTermClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartDefinitionTerm);
-                }
-                Frame::DefTermClose => {
-                    self.stack.pop();
-                    return Some(Event::EndDefinitionTerm);
-                }
-                Frame::DefDescOpen { blocks } => {
-                    let remaining: Vec<&'a Block> = blocks.collect();
-                    *self.stack.last_mut().unwrap() = Frame::DefDescClose;
-                    for block in remaining.into_iter().rev() {
-                        push_block_frames(&mut self.stack, block);
-                    }
-                    return Some(Event::StartDefinitionDesc);
-                }
-                Frame::DefDescClose => {
-                    self.stack.pop();
-                    return Some(Event::EndDefinitionDesc);
-                }
+    impl<'a> Iterator for EventIter<'a> {
+        type Item = Event<'a>;
 
-                // Inline bold
-                Frame::InlineBoldOpen { children } => {
-                    let remaining: Vec<&'a Inline> = children.collect();
-                    *self.stack.last_mut().unwrap() = Frame::InlineBoldClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartBold);
+        fn next(&mut self) -> Option<Event<'a>> {
+            loop {
+                if let Some(event) = self.queue.pop_front() {
+                    return Some(event);
                 }
-                Frame::InlineBoldClose => {
-                    self.stack.pop();
-                    return Some(Event::EndBold);
-                }
-
-                // Inline italic
-                Frame::InlineItalicOpen { children } => {
-                    let remaining: Vec<&'a Inline> = children.collect();
-                    *self.stack.last_mut().unwrap() = Frame::InlineItalicClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartItalic);
-                }
-                Frame::InlineItalicClose => {
-                    self.stack.pop();
-                    return Some(Event::EndItalic);
-                }
-
-                // Inline underline
-                Frame::InlineUnderlineOpen { children } => {
-                    let remaining: Vec<&'a Inline> = children.collect();
-                    *self.stack.last_mut().unwrap() = Frame::InlineUnderlineClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartUnderline);
-                }
-                Frame::InlineUnderlineClose => {
-                    self.stack.pop();
-                    return Some(Event::EndUnderline);
-                }
-
-                // Inline filename
-                Frame::InlineFilenameOpen { children } => {
-                    let remaining: Vec<&'a Inline> = children.collect();
-                    *self.stack.last_mut().unwrap() = Frame::InlineFilenameClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartFilename);
-                }
-                Frame::InlineFilenameClose => {
-                    self.stack.pop();
-                    return Some(Event::EndFilename);
-                }
-
-                // Inline non-breaking
-                Frame::InlineNonBreakingOpen { children } => {
-                    let remaining: Vec<&'a Inline> = children.collect();
-                    *self.stack.last_mut().unwrap() = Frame::InlineNonBreakingClose;
-                    for inline in remaining.into_iter().rev() {
-                        push_inline_frames(&mut self.stack, inline);
-                    }
-                    return Some(Event::StartNonBreaking);
-                }
-                Frame::InlineNonBreakingClose => {
-                    self.stack.pop();
-                    return Some(Event::EndNonBreaking);
-                }
-
-                // Leaf inlines
-                Frame::LeafText(s) => {
-                    let s = *s;
-                    self.stack.pop();
-                    return Some(Event::Text(Cow::Borrowed(s)));
-                }
-                Frame::LeafCode(s) => {
-                    let s = *s;
-                    self.stack.pop();
-                    return Some(Event::InlineCode(Cow::Borrowed(s)));
-                }
-                Frame::LeafLinkOpen { url, label } => {
-                    let url = url.to_string();
-                    let label = label.to_string();
-                    *self.stack.last_mut().unwrap() = Frame::LeafLinkClose;
-                    return Some(Event::StartLink { url, label });
-                }
-                Frame::LeafLinkClose => {
-                    self.stack.pop();
-                    return Some(Event::EndLink);
-                }
-                Frame::LeafIndexEntry(s) => {
-                    let s = s.to_string();
-                    self.stack.pop();
-                    return Some(Event::IndexEntry(s));
-                }
-                Frame::LeafNull => {
-                    self.stack.pop();
-                    return Some(Event::Null);
-                }
-                Frame::LeafEntity(s) => {
-                    let s = s.to_string();
-                    self.stack.pop();
-                    return Some(Event::Entity(s));
-                }
-
-                // Leaf blocks
-                Frame::LeafCodeBlock(content) => {
-                    let content = *content;
-                    self.stack.pop();
-                    return Some(Event::CodeBlock {
-                        content: Cow::Borrowed(content),
-                    });
-                }
-                Frame::LeafRawBlock { format, content } => {
-                    let format = format.to_string();
-                    let content = content.to_string();
-                    self.stack.pop();
-                    return Some(Event::RawBlock { format, content });
-                }
-                Frame::LeafForBlock { format, content } => {
-                    let format = format.to_string();
-                    let content = content.to_string();
-                    self.stack.pop();
-                    return Some(Event::ForBlock { format, content });
-                }
-                Frame::LeafEncoding(enc) => {
-                    let enc = enc.to_string();
-                    self.stack.pop();
-                    return Some(Event::Encoding { encoding: enc });
+                let queue = &mut self.queue;
+                let mut sink = EventSink(|event| queue.push_back(event));
+                if !self.machine.step(self.window, &mut sink) {
+                    return None;
                 }
             }
         }
     }
 }
 
-fn push_block_frames<'a>(stack: &mut Vec<Frame<'a>>, block: &'a Block) {
-    match block {
-        Block::Heading { level, inlines, .. } => {
-            stack.push(Frame::HeadingOpen {
-                level: *level,
-                inlines: inlines.iter(),
-            });
-        }
-        Block::Paragraph { inlines, .. } => {
-            stack.push(Frame::ParagraphOpen {
-                inlines: inlines.iter(),
-            });
-        }
-        Block::CodeBlock { content, .. } => {
-            stack.push(Frame::LeafCodeBlock(content));
-        }
-        Block::List { ordered, items, .. } => {
-            stack.push(Frame::ListOpen {
-                ordered: *ordered,
-                items: items.iter(),
-            });
-        }
-        Block::DefinitionList { items, .. } => {
-            stack.push(Frame::DefListOpen {
-                items: items.iter(),
-            });
-        }
-        Block::RawBlock {
-            format, content, ..
-        } => {
-            stack.push(Frame::LeafRawBlock { format, content });
-        }
-        Block::ForBlock {
-            format, content, ..
-        } => {
-            stack.push(Frame::LeafForBlock { format, content });
-        }
-        Block::Encoding { encoding, .. } => {
-            stack.push(Frame::LeafEncoding(encoding));
-        }
-    }
-}
-
-fn push_inline_frames<'a>(stack: &mut Vec<Frame<'a>>, inline: &'a Inline) {
-    match inline {
-        Inline::Text(s, _) => {
-            stack.push(Frame::LeafText(s));
-        }
-        Inline::Bold(children, _) => {
-            stack.push(Frame::InlineBoldOpen {
-                children: children.iter(),
-            });
-        }
-        Inline::Italic(children, _) => {
-            stack.push(Frame::InlineItalicOpen {
-                children: children.iter(),
-            });
-        }
-        Inline::Underline(children, _) => {
-            stack.push(Frame::InlineUnderlineOpen {
-                children: children.iter(),
-            });
-        }
-        Inline::Code(s, _) => {
-            stack.push(Frame::LeafCode(s));
-        }
-        Inline::Link { url, label, .. } => {
-            stack.push(Frame::LeafLinkOpen { url, label });
-        }
-        Inline::Filename(children, _) => {
-            stack.push(Frame::InlineFilenameOpen {
-                children: children.iter(),
-            });
-        }
-        Inline::NonBreaking(children, _) => {
-            stack.push(Frame::InlineNonBreakingOpen {
-                children: children.iter(),
-            });
-        }
-        Inline::IndexEntry(s, _) => {
-            stack.push(Frame::LeafIndexEntry(s));
-        }
-        Inline::Null(_) => {
-            stack.push(Frame::LeafNull);
-        }
-        Inline::Entity(s, _) => {
-            stack.push(Frame::LeafEntity(s));
-        }
-    }
-}
-
-/// Parse `input` and return a streaming iterator of events.
-pub fn events(_input: &str) -> EventIter<'_> {
-    // We need the parsed doc to live as long as the iterator.
-    // Since EventIter borrows from PodDoc, we need a different approach
-    // for the public API — see lib.rs.
-    unreachable!("use pod_fmt::events() instead");
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
+#[cfg(all(test, feature = "reader-streaming"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_events_heading() {
-        let (doc, _) = crate::parse::parse("=head1 Hello");
-        let evs: Vec<_> = EventIter::new(&doc).collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartHeading { level: 1 }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndHeading)));
+    fn events(input: &str) -> Vec<Event<'_>> {
+        EventIter::new(input.as_bytes()).collect()
     }
 
     #[test]
-    fn test_events_paragraph() {
-        let (doc, _) = crate::parse::parse("=pod\n\nHello world\n");
-        let evs: Vec<_> = EventIter::new(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartParagraph)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndParagraph)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::Text(t) if t == "Hello world"))
-        );
-    }
-
-    #[test]
-    fn test_events_list() {
-        let (doc, _) = crate::parse::parse("=over\n\n=item * One\n\n=item * Two\n\n=back\n");
-        let evs: Vec<_> = EventIter::new(&doc).collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartList { ordered: false }))
-        );
+    fn list_events() {
+        let item = |marker| Event::StartListItem {
+            marker: Cow::Borrowed(marker),
+            inline: true,
+        };
         assert_eq!(
-            evs.iter()
-                .filter(|e| matches!(e, Event::StartListItem))
-                .count(),
-            2
+            events("=over\n\n=item * One\n\n=item * Two\n\n=back\n"),
+            vec![
+                Event::StartList {
+                    ordered: false,
+                    indent: None
+                },
+                item("*"),
+                Event::StartParagraph,
+                Event::Text("One".into()),
+                Event::EndParagraph,
+                Event::EndListItem,
+                item("*"),
+                Event::StartParagraph,
+                Event::Text("Two".into()),
+                Event::EndParagraph,
+                Event::EndListItem,
+                Event::EndList,
+            ]
         );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndList)));
     }
 
     #[test]
-    fn test_events_bold() {
-        let (doc, _) = crate::parse::parse("=pod\n\nB<bold> text\n");
-        let evs: Vec<_> = EventIter::new(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndBold)));
+    fn text_is_borrowed() {
+        let evs = events("=pod\n\nHello world\n\n  code\n\n  more\n");
+        assert!(matches!(&evs[1], Event::Text(Cow::Borrowed("Hello world"))));
+        assert!(matches!(&evs[4], Event::Literal(Cow::Borrowed("  code"))));
+        assert!(matches!(
+            &evs[5],
+            Event::Literal(Cow::Borrowed("\n\n  more"))
+        ));
     }
 }

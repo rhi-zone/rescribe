@@ -1,0 +1,9 @@
+{
+  "description": "The first > closes C<, even after a minus sign",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "code", "props": { "content": "$foo-" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "bar>" } }
+  ]
+}

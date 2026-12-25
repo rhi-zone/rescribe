@@ -1,0 +1,7 @@
+{
+  "description": "Without =encoding, input whose first non-ASCII bytes are not valid UTF-8 is CP-1252: 93 and 94 are curly quotes and E9 is e with an acute accent",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u201ccaf\u00e9\u201d" } }
+  ]
+}

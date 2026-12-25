@@ -1,0 +1,15 @@
+=begin html
+
+<b>
+
+=begin rtf
+
+x
+
+=end rtf
+
+</b>
+
+=end html
+
+Text.

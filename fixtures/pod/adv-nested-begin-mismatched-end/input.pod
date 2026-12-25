@@ -1,0 +1,13 @@
+=begin html
+
+<b>
+
+=begin a
+
+x
+
+=end b
+
+=end html
+
+Text.

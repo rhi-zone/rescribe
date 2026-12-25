@@ -1,0 +1,8 @@
+{
+  "description": "=begin with a colon holds ordinary POD",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "pod:region": ":biblio" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/1", "kind": "emphasis" }
+  ]
+}

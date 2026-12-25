@@ -1,0 +1,10 @@
+{
+  "description": "Text outside POD blocks is kept as raw content, not parsed",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 4 },
+    { "path": "/0", "kind": "raw_block", "props": { "content": "package Foo;", "pod:nonpod": true } },
+    { "path": "/1", "kind": "heading" },
+    { "path": "/3", "kind": "raw_block", "props": { "content": "sub B<x> { 1 }", "pod:nonpod": true } }
+  ]
+}

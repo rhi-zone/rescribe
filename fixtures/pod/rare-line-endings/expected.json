@@ -1,0 +1,11 @@
+{
+  "description": "CR, LF and CRLF all end lines",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "Two" } },
+    { "path": "/3/0", "kind": "text", "props": { "content": "Three" } }
+  ]
+}

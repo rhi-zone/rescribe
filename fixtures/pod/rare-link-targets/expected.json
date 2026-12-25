@@ -1,0 +1,11 @@
+{
+  "description": "A link to a section goes to the id of the heading or =item with that text. An id is the text in lower case, spaces as hyphens, keeping only letters, digits, - _ and . ; -1, -2 and so on are added to one already taken",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "id": "c" } },
+    { "path": "/1", "kind": "heading", "props": { "id": "c-1" } },
+    { "path": "/2/0", "kind": "link", "props": { "url": "#c-1" } },
+    { "path": "/2/2", "kind": "link", "props": { "url": "#new" } },
+    { "path": "/3/0", "kind": "definition_term", "props": { "id": "new" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "=for with a colon holds one ordinary paragraph",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "pod:region": ":html", "pod:for": true } },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "strong" },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": " text." } }
+  ]
+}

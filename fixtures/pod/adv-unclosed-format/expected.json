@@ -1,8 +1,10 @@
 {
-  "description": "Unclosed formatting code B< with no > is treated as literal text",
+  "description": "A formatting code left open is closed at the end of its paragraph",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text" }
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "This has " } },
+    { "path": "/0/1", "kind": "strong" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "unclosed bold text." } }
   ]
 }

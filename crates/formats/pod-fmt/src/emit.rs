@@ -1,242 +1,279 @@
-pub use crate::ast::*;
+//! Tree writer: feeds the tree's events to the streaming [`Writer`].
 
-/// Build a POD string from a [`PodDoc`].
-///
-/// `pub(crate)`: the public entry point is
-/// [`Emit::emit`](rescribe_format_api::Emit::emit) on [`PodDoc`].
-pub(crate) fn build(doc: &PodDoc) -> String {
-    let mut ctx = BuildContext::new();
-    ctx.write("=pod\n\n");
-    for block in &doc.blocks {
-        build_block(block, &mut ctx);
-    }
-    ctx.write("=cut\n");
-    ctx.output
+use std::borrow::Cow;
+use std::slice::Iter;
+
+use crate::ast::{Block, DefinitionItem, Inline, ListItem, PodDoc};
+use crate::charset::Charset;
+use crate::events::Event;
+use crate::writer::Writer;
+
+pub(crate) fn build(doc: &PodDoc) -> Vec<u8> {
+    finished_writer(doc).finish()
 }
 
-/// Collect all text content from a slice of inlines as a plain string.
-pub fn collect_inline_text(inlines: &[Inline]) -> String {
-    let mut out = String::new();
-    for inline in inlines {
+/// Like [`build`], with the `=encoding` declarations that had to be left out or
+/// replaced.
+#[cfg(feature = "rescribe")]
+pub(crate) fn build_reporting(doc: &PodDoc) -> (Vec<u8>, Vec<String>) {
+    let mut writer = finished_writer(doc);
+    let changed = writer.take_changed_encodings();
+    (writer.finish(), changed)
+}
+
+/// A writer that has written the document, all but the end.
+fn finished_writer(doc: &PodDoc) -> Writer<Vec<u8>> {
+    let writer = write(doc, Writer::new(Vec::new()));
+    if writer.error().is_none() {
+        return writer;
+    }
+    // Either there is code before the declaration, or literal text that the
+    // declared encoding can't hold.
+    let charset = early_code_charset(doc);
+    let writer = write(doc, Writer::new(Vec::new()).code_charset(charset));
+    if writer.error().is_none() {
+        return writer;
+    }
+    write(doc, Writer::new(Vec::new()).force_utf8())
+}
+
+fn write(doc: &PodDoc, mut writer: Writer<Vec<u8>>) -> Writer<Vec<u8>> {
+    let mut walk = Walk::new(doc);
+    while let Some(event) = walk.next() {
+        writer.write_event(event);
+    }
+    writer
+}
+
+/// The charset for code before the first `=encoding`: the CP-1252 that a parser
+/// takes such code for, which gives back the bytes it was read from, or else
+/// UTF-8.
+fn early_code_charset(doc: &PodDoc) -> Charset {
+    let mut code = String::new();
+    let mut in_code = false;
+    let mut walk = Walk::new(doc);
+    while let Some(event) = walk.next() {
+        match event {
+            Event::StartNonPod => in_code = true,
+            Event::EndNonPod => {
+                in_code = false;
+                code.push('\n');
+            }
+            Event::Literal(s) if in_code => code.push_str(&s),
+            Event::Encoding { .. } => break,
+            _ => {}
+        }
+    }
+    let cp1252 = Charset::cp1252();
+    let (bytes, lossy) = cp1252.encode(&code);
+    if lossy || Charset::detect(&bytes).is_some_and(Charset::is_utf8) {
+        Charset::Utf8
+    } else {
+        cp1252
+    }
+}
+
+struct Walk<'a> {
+    stack: Vec<Step<'a>>,
+}
+
+enum Step<'a> {
+    Blocks(Iter<'a, Block>),
+    Inlines(Iter<'a, Inline>),
+    Items(Iter<'a, ListItem>),
+    Definitions(Iter<'a, DefinitionItem>),
+    Description(&'a [Block]),
+    Literal(&'a str),
+    End(Event<'a>),
+}
+
+fn borrow(s: &str) -> Cow<'_, str> {
+    Cow::Borrowed(s)
+}
+
+impl<'a> Walk<'a> {
+    fn new(doc: &'a PodDoc) -> Self {
+        Walk {
+            stack: vec![Step::Blocks(doc.blocks.iter())],
+        }
+    }
+
+    fn enter(&mut self, content: Step<'a>, end: Event<'a>) {
+        self.stack.push(Step::End(end));
+        self.stack.push(content);
+    }
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        loop {
+            match self.stack.last_mut()? {
+                Step::Blocks(blocks) => {
+                    if let Some(block) = blocks.next() {
+                        return Some(self.block(block));
+                    }
+                    self.stack.pop();
+                }
+                Step::Inlines(inlines) => {
+                    if let Some(inline) = inlines.next() {
+                        return Some(self.inline(inline));
+                    }
+                    self.stack.pop();
+                }
+                Step::Items(items) => {
+                    if let Some(item) = items.next() {
+                        self.enter(Step::Blocks(item.blocks.iter()), Event::EndListItem);
+                        return Some(Event::StartListItem {
+                            marker: borrow(&item.marker),
+                            inline: item.inline
+                                && matches!(item.blocks.first(), Some(Block::Paragraph { .. })),
+                        });
+                    }
+                    self.stack.pop();
+                }
+                Step::Definitions(items) => {
+                    if let Some(item) = items.next() {
+                        self.stack.push(Step::Description(&item.desc));
+                        self.enter(Step::Inlines(item.term.iter()), Event::EndDefinitionTerm);
+                        return Some(Event::StartDefinitionTerm);
+                    }
+                    self.stack.pop();
+                }
+                Step::Description(blocks) => {
+                    let blocks = blocks.iter();
+                    self.stack.pop();
+                    self.enter(Step::Blocks(blocks), Event::EndDefinitionDesc);
+                    return Some(Event::StartDefinitionDesc);
+                }
+                Step::Literal(s) => {
+                    let literal = Event::Literal(borrow(s));
+                    self.stack.pop();
+                    return Some(literal);
+                }
+                Step::End(_) => {
+                    if let Some(Step::End(event)) = self.stack.pop() {
+                        return Some(event);
+                    }
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, block: &'a Block) -> Event<'a> {
+        match block {
+            Block::Heading { level, inlines, .. } => {
+                self.enter(Step::Inlines(inlines.iter()), Event::EndHeading);
+                Event::StartHeading { level: *level }
+            }
+            Block::Paragraph { inlines, .. } => {
+                self.enter(Step::Inlines(inlines.iter()), Event::EndParagraph);
+                Event::StartParagraph
+            }
+            Block::List {
+                ordered,
+                indent,
+                items,
+                ..
+            } => {
+                self.enter(Step::Items(items.iter()), Event::EndList);
+                Event::StartList {
+                    ordered: *ordered,
+                    indent: indent.as_deref().map(borrow),
+                }
+            }
+            Block::DefinitionList { indent, items, .. } => {
+                self.enter(Step::Definitions(items.iter()), Event::EndDefinitionList);
+                Event::StartDefinitionList {
+                    indent: indent.as_deref().map(borrow),
+                }
+            }
+            Block::BlockQuote { indent, blocks, .. } => {
+                self.enter(Step::Blocks(blocks.iter()), Event::EndBlockQuote);
+                Event::StartBlockQuote {
+                    indent: indent.as_deref().map(borrow),
+                }
+            }
+            Block::Region {
+                format,
+                parameter,
+                is_for,
+                blocks,
+                ..
+            } => {
+                self.enter(Step::Blocks(blocks.iter()), Event::EndRegion);
+                Event::StartRegion {
+                    format: borrow(format),
+                    parameter: borrow(parameter),
+                    is_for: *is_for && matches!(blocks.as_slice(), [] | [Block::Paragraph { .. }]),
+                }
+            }
+            Block::CodeBlock { content, .. } => {
+                self.enter(Step::Literal(content), Event::EndCodeBlock);
+                Event::StartCodeBlock
+            }
+            Block::RawBlock {
+                format,
+                parameter,
+                content,
+                ..
+            } => {
+                self.enter(Step::Literal(content), Event::EndRawBlock);
+                Event::StartRawBlock {
+                    format: borrow(format),
+                    parameter: borrow(parameter),
+                }
+            }
+            Block::ForBlock {
+                format, content, ..
+            } => Event::ForBlock {
+                format: borrow(format),
+                content: borrow(content),
+            },
+            Block::Encoding { encoding, .. } => Event::Encoding {
+                encoding: borrow(encoding),
+            },
+            Block::Command { name, text, .. } => Event::Command {
+                name: borrow(name),
+                text: borrow(text),
+            },
+            Block::NonPod { content, .. } => {
+                self.enter(Step::Literal(content), Event::EndNonPod);
+                Event::StartNonPod
+            }
+        }
+    }
+
+    fn inline(&mut self, inline: &'a Inline) -> Event<'a> {
         match inline {
-            Inline::Text(s, _) => out.push_str(s),
-            Inline::Bold(ch, _)
-            | Inline::Italic(ch, _)
-            | Inline::Underline(ch, _)
-            | Inline::Filename(ch, _)
-            | Inline::NonBreaking(ch, _) => {
-                out.push_str(&collect_inline_text(ch));
-            }
-            Inline::Code(s, _) => out.push_str(s),
-            Inline::Link { label, url, .. } => {
-                out.push_str(if label.is_empty() { url } else { label });
-            }
-            Inline::IndexEntry(s, _) => out.push_str(s),
-            Inline::Entity(s, _) => out.push_str(s),
-            Inline::Null(_) => {}
-        }
-    }
-    out
-}
-
-struct BuildContext {
-    output: String,
-}
-
-impl BuildContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-        }
-    }
-
-    fn write(&mut self, s: &str) {
-        self.output.push_str(s);
-    }
-}
-
-fn build_block(block: &Block, ctx: &mut BuildContext) {
-    match block {
-        Block::Heading { level, inlines, .. } => {
-            ctx.write(&format!("=head{} ", level));
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
-        }
-
-        Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
-        }
-
-        Block::CodeBlock { content, .. } => {
-            // Verbatim paragraphs need 4-space indentation
-            for line in content.lines() {
-                ctx.write("    ");
-                ctx.write(line);
-                ctx.write("\n");
-            }
-            ctx.write("\n");
-        }
-
-        Block::List { ordered, items, .. } => {
-            ctx.write("=over 4\n\n");
-
-            let mut num = 1;
-            for item_blocks in items {
-                if *ordered {
-                    ctx.write(&format!("=item {}.\n\n", num));
-                    num += 1;
-                } else {
-                    ctx.write("=item *\n\n");
-                }
-
-                for item_block in item_blocks {
-                    build_block(item_block, ctx);
+            Inline::Text(s, _) => Event::Text(borrow(s)),
+            Inline::Entity(name, _) => Event::Entity(borrow(name)),
+            Inline::Format {
+                code,
+                brackets,
+                inlines,
+                ..
+            } => {
+                self.enter(
+                    Step::Inlines(inlines.iter()),
+                    Event::EndFormat { code: *code },
+                );
+                Event::StartFormat {
+                    code: *code,
+                    brackets: *brackets,
                 }
             }
-
-            ctx.write("=back\n\n");
-        }
-
-        Block::DefinitionList { items, .. } => {
-            ctx.write("=over 4\n\n");
-
-            for item in items {
-                ctx.write("=item ");
-                build_inlines(&item.term, ctx);
-                ctx.write("\n\n");
-
-                for desc_block in &item.desc {
-                    build_block(desc_block, ctx);
+            Inline::Link {
+                text,
+                target,
+                brackets,
+                ..
+            } => {
+                let children = text.as_deref().unwrap_or_default();
+                self.enter(Step::Inlines(children.iter()), Event::EndLink);
+                Event::StartLink {
+                    target: borrow(target),
+                    has_text: text.is_some(),
+                    brackets: *brackets,
                 }
             }
-
-            ctx.write("=back\n\n");
-        }
-
-        Block::RawBlock {
-            format, content, ..
-        } => {
-            ctx.write(&format!("=begin {}\n", format));
-            if !content.is_empty() {
-                ctx.write(content);
-                ctx.write("\n");
-            }
-            ctx.write(&format!("=end {}\n\n", format));
-        }
-
-        Block::ForBlock {
-            format, content, ..
-        } => {
-            ctx.write(&format!("=for {} {}\n\n", format, content));
-        }
-
-        Block::Encoding { encoding, .. } => {
-            ctx.write(&format!("=encoding {}\n\n", encoding));
-        }
-    }
-}
-
-fn build_inlines(inlines: &[Inline], ctx: &mut BuildContext) {
-    for inline in inlines {
-        build_inline(inline, ctx);
-    }
-}
-
-fn build_inline(inline: &Inline, ctx: &mut BuildContext) {
-    match inline {
-        Inline::Text(s, _) => {
-            // Escape < and > in plain text. Must be done char-by-char, not via two
-            // sequential String::replace calls: replacing '<' with "E<lt>" first
-            // introduces new '<'/'>' characters (from the literal "E<lt>" text),
-            // which a second, unconditional `.replace('>', "E<gt>")` pass would
-            // then also rewrite, corrupting the escape it just produced (e.g. a
-            // lone '<' became "E<lt>", then that '>' got replaced again into
-            // "E<ltE<gt>" instead of staying "E<lt>" — found via the streaming
-            // Writer's byte-identical-to-builder check on fixture
-            // adv-unclosed-format, since writer.rs's char-by-char escaping never
-            // had this bug).
-            let mut escaped = String::with_capacity(s.len());
-            for c in s.chars() {
-                match c {
-                    '<' => escaped.push_str("E<lt>"),
-                    '>' => escaped.push_str("E<gt>"),
-                    _ => escaped.push(c),
-                }
-            }
-            ctx.write(&escaped);
-        }
-
-        Inline::Bold(children, _) => {
-            ctx.write("B<");
-            build_inlines(children, ctx);
-            ctx.write(">");
-        }
-
-        Inline::Italic(children, _) => {
-            ctx.write("I<");
-            build_inlines(children, ctx);
-            ctx.write(">");
-        }
-
-        Inline::Underline(children, _) => {
-            ctx.write("U<");
-            build_inlines(children, ctx);
-            ctx.write(">");
-        }
-
-        Inline::Filename(children, _) => {
-            ctx.write("F<");
-            build_inlines(children, ctx);
-            ctx.write(">");
-        }
-
-        Inline::NonBreaking(children, _) => {
-            ctx.write("S<");
-            build_inlines(children, ctx);
-            ctx.write(">");
-        }
-
-        Inline::Code(content, _) => {
-            // Use double brackets if content contains > or <
-            if content.contains('>') || content.contains('<') {
-                ctx.write("C<< ");
-                ctx.write(content);
-                ctx.write(" >>");
-            } else {
-                ctx.write("C<");
-                ctx.write(content);
-                ctx.write(">");
-            }
-        }
-
-        Inline::Link { url, label, .. } => {
-            if label.is_empty() || label == url {
-                ctx.write("L<");
-                ctx.write(url);
-                ctx.write(">");
-            } else {
-                ctx.write("L<");
-                ctx.write(label);
-                ctx.write("|");
-                ctx.write(url);
-                ctx.write(">");
-            }
-        }
-
-        Inline::IndexEntry(entry, _) => {
-            ctx.write("X<");
-            ctx.write(entry);
-            ctx.write(">");
-        }
-
-        Inline::Null(_) => {
-            ctx.write("Z<>");
-        }
-
-        Inline::Entity(s, _) => {
-            // Entity already resolved to a string; emit as text
-            ctx.write(s);
         }
     }
 }

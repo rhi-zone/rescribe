@@ -1,0 +1,10 @@
+{
+  "description": "An =end naming no open region is kept and closes nothing",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_block", "props": { "content": "=end :b" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Three" } }
+  ]
+}

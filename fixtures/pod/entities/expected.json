@@ -1,0 +1,7 @@
+{
+  "description": "E<> escapes by name, decimal, octal and hexadecimal number join the surrounding text",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "<>/| café é é „" } }
+  ]
+}

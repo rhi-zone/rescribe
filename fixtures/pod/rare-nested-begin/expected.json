@@ -1,0 +1,8 @@
+{
+  "description": "A region inside a data region is part of the data",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<b>\n\n=begin rtf\n\nx\n\n=end rtf\n\n</b>\n" } }
+  ]
+}

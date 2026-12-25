@@ -1,7 +1,10 @@
 {
-  "description": "=item outside =over produces a diagnostic and is ignored",
+  "description": "=item outside =over starts a list, as in Pod::Simple; its text is kept",
   "category": "adversarial",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 0 }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0", "kind": "list_item" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Orphan" } }
   ]
 }

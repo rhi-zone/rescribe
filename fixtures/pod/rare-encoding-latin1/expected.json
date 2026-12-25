@@ -1,0 +1,8 @@
+{
+  "description": "Text is decoded as the encoding that =encoding names, even if it is also valid UTF-8. The input is Latin-1: the bytes C3 A9 are two characters",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "encoding", "props": { "encoding": "latin1" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "\u00c3\u00a9" } }
+  ]
+}

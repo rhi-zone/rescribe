@@ -1,0 +1,2 @@
+=for :html Some B<bold>
+text.

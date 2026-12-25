@@ -1,0 +1,9 @@
+{
+  "description": "A command paragraph lasts until a blank line",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "A long heading" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

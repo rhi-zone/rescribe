@@ -1,0 +1,8 @@
+{
+  "description": "An =item in an =over that starts with text is a paragraph",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 2 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "More" } }
+  ]
+}

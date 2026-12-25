@@ -3,8 +3,7 @@
 //! POD roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with POD-compatible constructs,
-//! emits them to POD text via rescribe-write-pod, parses them back via
-//! rescribe-read-pod, and asserts that text content is preserved.
+//! emits them to POD text via pod-fmt, parses them back, and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -67,7 +66,9 @@ fn sanitise(s: &str) -> Option<String> {
         })
         .collect();
 
-    let mut out = out.trim().to_string();
+    // A run of spaces in a POD paragraph is one space.
+    let words: Vec<&str> = out.split(' ').filter(|word| !word.is_empty()).collect();
+    let mut out = words.join(" ").trim().to_string();
 
     // A line starting with whitespace is a verbatim paragraph in POD; trim removes that.
     // Strip leading ordered-list-like patterns (digit+. or digit+) ) to avoid confusion.
@@ -191,7 +192,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to POD bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_pod::emit(&doc) else {
+    let Ok(emit_result) = pod_fmt::rescribe::emit(&doc) else {
         return;
     };
     let _pod_for_debug = std::str::from_utf8(&emit_result.value)
@@ -202,7 +203,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(pod_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_pod::parse(pod_str) else {
+    let Ok(parse_result) = pod_fmt::rescribe::parse(pod_str) else {
         return;
     };
 

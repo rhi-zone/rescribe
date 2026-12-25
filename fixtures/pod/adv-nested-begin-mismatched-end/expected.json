@@ -1,0 +1,8 @@
+{
+  "description": "An =end closes only the innermost region, so a nested region that is never closed keeps the outer one open to the end",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<b>\n\n=begin a\n\nx\n\n=end b\n\n=end html\n\nText.\n" } }
+  ]
+}

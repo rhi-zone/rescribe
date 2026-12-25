@@ -1,0 +1,10 @@
+{
+  "description": "An =item that doesn't fit its list is an item with all of its text, as in Pod::Simple",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "404" } },
+    { "path": "/1", "kind": "list", "props": { "ordered": true }, "children_count": 2 },
+    { "path": "/1/1/0/0", "kind": "text", "props": { "content": "* Two" } }
+  ]
+}

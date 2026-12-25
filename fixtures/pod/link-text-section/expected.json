@@ -1,8 +1,8 @@
 {
-  "description": "L<text|/\"section\"> produces a link with label and section target",
+  "description": "L<text|/\"section\"> has its own text and a target in the same document. The URL is # and the section in lower case, spaces as hyphens, keeping only letters, digits, - _ and .",
   "assertions": [
-    { "path": "/0",     "kind": "paragraph" },
-    { "path": "/0/1",   "kind": "link", "props": { "url": "/\"DESCRIPTION\"" } },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "link", "props": { "url": "#description" } },
     { "path": "/0/1/0", "kind": "text", "props": { "content": "the description" } }
   ]
 }

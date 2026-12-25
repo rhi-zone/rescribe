@@ -1,0 +1,7 @@
+{
+  "description": "Text after the format name of =begin is a parameter",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<hr>\n", "pod:parameter": "width=5" } }
+  ]
+}

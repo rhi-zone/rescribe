@@ -1,0 +1,9 @@
+{
+  "description": "A heading ends the lists left open before it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/1", "kind": "heading" }
+  ]
+}

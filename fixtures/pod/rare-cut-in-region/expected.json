@@ -1,0 +1,10 @@
+{
+  "description": "=cut suspends a data region without ending it",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<b>\n" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "code();", "pod:nonpod": true } },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "html", "content": "</b>\n" } }
+  ]
+}

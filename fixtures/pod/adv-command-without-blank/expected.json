@@ -1,0 +1,9 @@
+{
+  "description": "A command is only recognized at the start of a paragraph, except =cut",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Text =head1 same" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "code", "pod:nonpod": true } }
+  ]
+}

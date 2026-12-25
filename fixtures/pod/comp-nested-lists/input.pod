@@ -4,9 +4,13 @@
 
 =over
 
-=item 1. Inner one
+=item 1.
 
-=item 2. Inner two
+Inner one
+
+=item 2.
+
+Inner two
 
 =back
 

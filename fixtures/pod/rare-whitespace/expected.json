@@ -1,0 +1,9 @@
+{
+  "description": "Whitespace runs in a paragraph are one space; a line of only spaces is blank",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "One two three " } },
+    { "path": "/0/1", "kind": "code", "props": { "content": "a b" } }
+  ]
+}

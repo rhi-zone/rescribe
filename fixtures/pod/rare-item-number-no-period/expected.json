@@ -1,0 +1,9 @@
+{
+  "description": "=item 1 is numbered like =item 1.",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true } },
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "B" } }
+  ]
+}

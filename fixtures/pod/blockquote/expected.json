@@ -1,0 +1,8 @@
+{
+  "description": "=over whose first paragraph is not an =item is a block quotation",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Quoted text." } }
+  ]
+}

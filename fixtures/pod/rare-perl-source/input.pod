@@ -1,0 +1,9 @@
+package Foo;
+
+=head1 NAME
+
+Foo
+
+=cut
+
+sub B<x> { 1 }
