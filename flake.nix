@@ -42,15 +42,10 @@
             # Rust toolchain (pinned — see rust-toolchain.toml)
             rustToolchain
             rust-analyzer
-            # Fast linker for incremental builds
-            mold
-            clang
             # JS tooling for docs
             bun
             # Pandoc — used by the local fixture harness (tests/pandoc.rs)
             pandoc
-            # trang — RNG↔RNC schema conversion (for odf-fmt codegen)
-            jing-trang
           ];
           LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath buildInputs}:$LD_LIBRARY_PATH";
 
@@ -63,6 +58,12 @@
           # scripts/setup-worktree-target.sh / .ps1 -- see those scripts
           # and CLAUDE.md's "Development" section. Applies to nix users
           # too; there is nothing for this shell to do about it.
+        };
+
+        # Schema conversion (RNG -> RNC) for odf-fmt codegen. Kept out of the default
+        # shell because trang pulls in a full JDK.
+        devShells.schema = pkgs.mkShell {
+          buildInputs = [ pkgs.jing-trang ];
         };
 
         # Fuzzing shell with nightly Rust

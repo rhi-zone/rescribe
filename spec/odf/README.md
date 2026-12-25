@@ -20,4 +20,4 @@ curl -sL https://docs.oasis-open.org/office/OpenDocument/v1.3/os/schemas/OpenDoc
 trang /tmp/odf-1.3.rng spec/odf/odf-1.3.rnc
 ```
 
-(`trang` is available via `nix develop` in this repo.)
+(`trang` is available via `nix develop .#schema` in this repo.)
