@@ -304,8 +304,7 @@ fn haddock() {
 #[test]
 fn pod() {
     run_format_fixtures(&fixtures_root(), "pod", |input| {
-        let s = std::str::from_utf8(input).map_err(|e| e.to_string())?;
-        pod_fmt::rescribe::parse(s)
+        pod_fmt::rescribe::parse_bytes(input)
             .map(|r| r.value)
             .map_err(|e| e.to_string())
     });
@@ -433,8 +432,7 @@ fn docbook() {
 #[test]
 fn fb2() {
     run_format_fixtures(&fixtures_root(), "fb2", |input| {
-        let s = std::str::from_utf8(input).map_err(|e| e.to_string())?;
-        fb2_fmt::rescribe::parse(s)
+        fb2_fmt::rescribe::parse_bytes(input)
             .map(|r| r.value)
             .map_err(|e| e.to_string())
     });

@@ -334,7 +334,7 @@ const FORMATS: &[FormatInfo] = &[
         extensions: &["pod"],
         can_read: true,
         can_write: true,
-        binary_read: false,
+        binary_read: true,
         _binary_write: false,
     },
     FormatInfo {
@@ -424,7 +424,7 @@ const FORMATS: &[FormatInfo] = &[
         extensions: &["fb2"],
         can_read: true,
         can_write: true,
-        binary_read: false,
+        binary_read: true,
         _binary_write: false,
     },
     FormatInfo {
@@ -932,7 +932,6 @@ fn parse_text(input: &str, fmt: &str) -> Result<Document, Box<dyn std::error::Er
         "xwiki" => r!(xwiki),
         "jira" => r!(jira),
         "haddock" => r!(haddock),
-        "pod" => r!(pod),
         "bbcode" => r!(bbcode),
         "fountain" => r!(fountain),
         "man" => r!(man),
@@ -942,7 +941,6 @@ fn parse_text(input: &str, fmt: &str) -> Result<Document, Box<dyn std::error::Er
         "docbook" => r!(docbook),
         "jats" => r!(jats),
         "tei" => r!(tei),
-        "fb2" => r!(fb2),
         "opml" => r!(opml),
         "bibtex" => r!(bibtex),
         "biblatex" => r!(biblatex),
@@ -983,6 +981,8 @@ fn parse_binary(input: &[u8], fmt: &str) -> Result<Document, Box<dyn std::error:
         "epub" => rb!(epub, parse_bytes),
         "odt" => rb!(odt, parse),
         "pptx" => rb!(pptx, parse),
+        "fb2" => rb!(fb2, parse_bytes),
+        "pod" => rb!(pod, parse_bytes),
         _ => Err(format!("no binary reader for {fmt:?}").into()),
     }
 }

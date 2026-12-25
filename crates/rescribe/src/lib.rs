@@ -280,6 +280,8 @@ pub mod fb2 {
     #[cfg(feature = "read-fb2")]
     pub use fb2_fmt::rescribe::parse;
     #[cfg(feature = "read-fb2")]
+    pub use fb2_fmt::rescribe::parse_bytes;
+    #[cfg(feature = "read-fb2")]
     pub use fb2_fmt::rescribe::parse_with_options;
 }
 
@@ -568,6 +570,8 @@ pub mod pod {
     pub use pod_fmt::rescribe::emit_with_options;
     #[cfg(feature = "read-pod")]
     pub use pod_fmt::rescribe::parse;
+    #[cfg(feature = "read-pod")]
+    pub use pod_fmt::rescribe::parse_bytes;
     #[cfg(feature = "read-pod")]
     pub use pod_fmt::rescribe::parse_with_options;
 }
