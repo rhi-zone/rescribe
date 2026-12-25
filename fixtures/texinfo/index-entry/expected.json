@@ -1,0 +1,11 @@
+{
+  "description": "An index entry inside a paragraph does not interrupt it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "texinfo" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "two." } }
+  ]
+}

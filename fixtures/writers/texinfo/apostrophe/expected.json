@@ -1,0 +1,4 @@
+{
+  "description": "An ASCII apostrophe is written so that it does not become a typographic one, which has the short form",
+  "output_contains": ["it@U{0027}s", "it's"]
+}

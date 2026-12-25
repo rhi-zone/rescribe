@@ -1,0 +1,11 @@
+{
+  "description": "A footnote may have several paragraphs without ending the one it is in",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0/1", "kind": "footnote_def", "children_count": 2 },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/1", "kind": "paragraph" },
+    { "path": "/0/2", "kind": "text", "props": { "content": " after." } }
+  ]
+}

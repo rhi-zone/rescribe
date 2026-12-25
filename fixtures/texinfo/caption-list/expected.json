@@ -1,0 +1,9 @@
+{
+  "description": "A caption may contain a list",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "float", "props": { "label": "fig:a" }, "children_count": 2 },
+    { "path": "/0/1", "kind": "caption", "children_count": 2 },
+    { "path": "/0/1/1", "kind": "list", "children_count": 1 }
+  ]
+}

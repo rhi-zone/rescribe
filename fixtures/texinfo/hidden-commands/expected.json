@@ -1,0 +1,11 @@
+{
+  "description": "Commands whose text is for the processor or about the document do not become text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "texinfo", "content": "@hyphenation{man-u-script}" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "texinfo", "content": "@errormsg{no}" } },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "texinfo", "content": "@nodedescription About.\n" } },
+    { "path": "/3", "kind": "raw_block", "props": { "format": "texinfo", "content": "@documentdescription\nAll.\n@end documentdescription\n" } }
+  ]
+}

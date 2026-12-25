@@ -1,0 +1,7 @@
+@part A
+@centerchap B
+@majorheading C
+@chapheading D
+@heading E
+@subheading F
+@subsubheading G

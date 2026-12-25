@@ -1,0 +1,9 @@
+{
+  "description": "A macro definition is kept verbatim, and its use is kept unexpanded",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "texinfo" } },
+    { "path": "/1/0", "kind": "span", "props": { "texinfo:command": "greet" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "you" } }
+  ]
+}

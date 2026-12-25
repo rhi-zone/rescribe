@@ -1,7 +1,7 @@
 {
-  "description": "@node is skipped; the heading after it is parsed normally",
+  "description": "@node names the node that the heading after it starts",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "heading", "props": { "level": 1 } }
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "texinfo:node": "Introduction" } }
   ]
 }

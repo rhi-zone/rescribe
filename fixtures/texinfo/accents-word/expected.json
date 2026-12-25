@@ -1,0 +1,11 @@
+{
+  "description": "Alphabetic accent commands, with braces or a space before the letter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "c\u030c" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "a\u030a" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "\u0131" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "a\u0328" } }
+  ]
+}

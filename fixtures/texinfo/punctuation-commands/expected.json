@@ -1,0 +1,15 @@
+{
+  "description": "Commands that are one character other than a letter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 17 },
+    { "path": "/0/1", "kind": "symbol", "props": { "symbol": ":", "content": "" } },
+    { "path": "/0/3", "kind": "symbol", "props": { "symbol": ".", "content": "." } },
+    { "path": "/0/5", "kind": "symbol", "props": { "symbol": "!", "content": "!" } },
+    { "path": "/0/7", "kind": "symbol", "props": { "symbol": "?", "content": "?" } },
+    { "path": "/0/9", "kind": "symbol", "props": { "symbol": "-", "content": "" } },
+    { "path": "/0/11", "kind": "symbol", "props": { "symbol": "/", "content": "" } },
+    { "path": "/0/13", "kind": "symbol", "props": { "symbol": "&", "content": "&" } },
+    { "path": "/0/15", "kind": "symbol", "props": { "symbol": " ", "content": " " } }
+  ]
+}

@@ -1,0 +1,6 @@
+@float Figure,f
+Z
+
+@caption{Long.}
+@shortcaption{Short.}
+@end float

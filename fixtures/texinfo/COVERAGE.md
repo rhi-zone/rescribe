@@ -33,11 +33,32 @@ Reference: GNU Texinfo manual — https://www.gnu.org/software/texinfo/manual/te
 - [x] @display block — `display-block`
 - [x] @format block — `format-block`
 - [x] quotation block (@quotation) — `rare-blockquote`
-- [x] @float (figure/table with caption) — `float`
+- [x] @float (figure/table with caption) — `float`, `caption-list`
+- [x] @shortcaption — `caption-short`
 - [x] @multitable (multi-column table) — `multitable`
 - [x] @menu — `menu`
-- [x] @direntry — (skipped by parser, no fixture needed)
+- [x] @direntry, @detailmenu, menu entries with a separate entry name — `menu-entry-name`
 - [x] @noindent — `noindent`
+- [x] commands and blank lines inside @example — `example-markup`
+- [x] several paragraphs in a list item — `list-item-paragraphs`
+- [x] @itemx — `itemx`
+- [x] @multitable cells over several lines, prototype row — `multitable-lines`
+- [x] @headitemfont{} — `headitemfont`
+- [x] definition commands (@deffn; the others share its handling) — `definition-command`
+- [x] @deffnx, @defline, @defblock, definition lines continued with @ — `definition-lines`
+- [x] @deftypefn, which words of a definition line are code — `definition-typed`
+- [x] raw formatter blocks (@html; @tex, @latex, @docbook, @xml alike) — `raw-html`
+- [x] @displaymath — `math-display`
+- [x] @ignore — `ignore`
+- [x] @macro and its use — `rare-macro`
+- [x] @rmacro, @linemacro, @unmacro, @alias, @definfoenclose — `macro-commands`
+- [x] @center — `center`
+- [x] @exdent, @group, @cartouche, @flushleft, @flushright, @raggedright — `layout-blocks`, `example-exdent`
+- [x] @indentedblock, @small... variants of the display blocks — `small-blocks`
+- [x] @ftable, @vtable — `index-tables`
+- [x] @heading, @subheading, @chapheading, @majorheading, @centerchap, @part — `heading-commands`
+- [x] @sp, @page, @vskip, @need — `page-commands`
+- [x] @everyheading, @evenheading, @oddheading and the footings — `page-headings`
 
 ## Inline constructs
 
@@ -72,28 +93,48 @@ Reference: GNU Texinfo manual — https://www.gnu.org/software/texinfo/manual/te
 - [x] @image{} — `image-inline`
 - [x] @email{} — `email-inline`
 - [x] @copyright{} / @registeredsymbol{} / @minus{} — `copyright-symbol`
+- [x] @@, @{, @} — `escapes`
+- [x] accents (@', @") — `accents`
+- [x] alphabetic accents (@v{}, @ringaccent{}, ...), @dotless{}, other letters and glyphs — `accents-word`, `letters-glyphs`
+- [x] @verb{} — `verb-inline`
+- [x] @math{} — `math-inline`
+- [x] @\ and @{ in mathematics — `math-escapes`
+- [x] @comma{} in an argument — `comma-argument`
+- [x] comment at the end of a line — `comment-inline`, `comment-argument`
+- [x] ASCII quotation marks and dashes — `quotes-dashes`
+- [x] index entry inside a paragraph — `index-entry`
+- [x] @subentry, @sortas{}, @seealso{}, @seeentry{} — `index-entry-parts`
+- [x] @clicksequence{}, @click{}, @refill — `click-sequence`
+- [x] @hyphenation{}, @errormsg{}, @nodedescription, @documentdescription — `hidden-commands`
+- [x] @url{} with three arguments, @inforef{}, @link{}, @namedanchor{} — `reference-commands`
+- [x] @value{}, @U{}, @inlinefmt{} and the other inline conditionals, @inlineraw{} — `inline-conditionals`, `raw-inline`
+- [x] @:, @., @!, @?, @-, @/, @&, @ and a space — `punctuation-commands`
+- [x] @slanted{}, @sansserif{}, @titlefont{}, @indicateurl{}, @dmn{}, @asis{} — `font-commands`
 
 ## Structuring / Header commands
 
-- [x] @setfilename — (skipped by parser, no fixture needed)
+- [x] @setfilename — `title-page`
 - [x] @settitle — `settitle-header`
-- [x] @author — (skipped by parser, no fixture needed)
-- [x] @copying / @end copying — (skipped by parser, no fixture needed)
-- [x] @titlepage — (skipped by parser, no fixture needed)
+- [x] @author — `title-page`
+- [x] @copying / @end copying — `title-page`
+- [x] @titlepage — `title-page`
 - [x] @node — `node-header`
-- [x] @top — (skipped by parser, no fixture needed)
+- [x] @top — `conditional-ifnot`
 - [x] @ifinfo / @end ifinfo — `iftex-conditional` (all conditional blocks handled same)
 - [x] @ifhtml / @end ifhtml — (same as @iftex)
 - [x] @iftex / @end iftex — `iftex-conditional`
-- [x] @set / @value{} — (skipped by parser, no fixture needed)
-- [x] @include — (skipped by parser, no fixture needed)
+- [x] conditional within a paragraph — `conditional-in-paragraph`
+- [x] conditional around items — `conditional-items`
+- [x] @set / @value{} — `inline-conditionals`
+- [x] @include — `title-page`
 
 ## Properties
 
 - [x] heading level — `heading`, `heading-h2`, `heading-h3`, `heading-h4`
-- [x] ordered list start number — `list-ordered`
+- [x] ordered list start — `list-ordered-start`
 - [x] link URL vs display text — `link`
-- [x] footnote content — `footnote-def`
+- [x] footnote content — `footnote-def`, `rare-footnote-paragraphs`, `footnote-blocks`, `example-footnote`
+- [x] conditional within @example — `example-conditional`
 
 ## Composition (integration)
 
@@ -110,7 +151,7 @@ Reference: GNU Texinfo manual — https://www.gnu.org/software/texinfo/manual/te
 - [x] unclosed @{} group — `adv-unclosed-group`
 - [x] unterminated inline command (@samp{ with no }) — `adv-unterminated-inline`
 - [x] @end for unknown environment — `adv-unknown-end`
-- [x] mismatched @end — `adv-mismatched-end`
+- [x] mismatched @end — `adv-mismatched-end`, `adv-end-within-line`, `adv-raw-end-within-line`
 
 ## Pathological
 

@@ -1,28 +1,10 @@
-//! Guard against reintroducing buffer-everything behaviour in
-//! `texinfo::batch::StreamingParser`.
+//! `StreamingParser` holds a line and the open constructs, so its peak live heap must not grow
+//! with the document, nor with a block of raw content.
 //!
-//! `StreamingParser` used to push every fed byte into a `Vec<u8>` and only
-//! call `crate::parse::parse` (via `crate::events::events`) once, inside
-//! `finish()` — so peak memory grew with the whole document (see the
-//! module's old doc comment: "Memory usage is O(full input)"). The current
-//! implementation splits the input into top-level units (paragraphs,
-//! headings, `@directive ... @end directive` environments) as it is fed,
-//! flushing each unit to the handler as soon as its boundary is confirmed,
-//! so peak live heap must stay flat as the document grows.
-//!
-//! This measures the *cost shape*, not the output: a 10x longer document
-//! must not cost meaningfully more live heap at its peak. A regression to
-//! whole-input buffering would show up here as a ~10x ratio.
-//!
-//! The test binary owns the global allocator, so it deliberately contains
-//! only this one test — a process may only define one
-//! `#[global_allocator]`, and sharing it with texinfo's other (parallel,
-//! concurrently-running) unit tests would pollute the peak reading with
-//! unrelated allocations. Modeled on
-//! `tikiwiki/tests/streaming_writer_memory.rs`.
+//! The counters are per thread, so that other tests in this process do not disturb them.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use texinfo::StreamingParser;
 
@@ -30,25 +12,33 @@ use texinfo::StreamingParser;
 // Peak-live-bytes allocator
 // ---------------------------------------------------------------------------
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Does nothing while the thread's storage is gone, as when the thread ends.
+fn count(added: usize, removed: usize) {
+    let _ = LIVE.try_with(|live| {
+        let peak = live.get() + added as isize;
+        live.set(peak - removed as isize);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(peak)));
+    });
+}
 
 struct PeakAlloc;
 
 unsafe impl GlobalAlloc for PeakAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
-        PEAK.fetch_max(live, Ordering::Relaxed);
+        count(layout.size(), 0);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        count(0, layout.size());
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let live = LIVE.fetch_add(new_size, Ordering::Relaxed) + new_size;
-        PEAK.fetch_max(live, Ordering::Relaxed);
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        count(new_size, layout.size());
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -79,8 +69,8 @@ fn synthetic_doc(sections: usize) -> Vec<u8> {
 /// handling — and return the peak live heap observed above `before`, in
 /// bytes.
 fn peak_bytes_for(input: &[u8]) -> u64 {
-    let before = LIVE.load(Ordering::Relaxed);
-    PEAK.store(before, Ordering::Relaxed);
+    let before = LIVE.get();
+    PEAK.set(before);
 
     let mut count = 0usize;
     let mut parser = StreamingParser::new(|_e| count += 1);
@@ -90,7 +80,7 @@ fn peak_bytes_for(input: &[u8]) -> u64 {
     parser.finish();
     std::hint::black_box(count);
 
-    PEAK.load(Ordering::Relaxed).saturating_sub(before) as u64
+    PEAK.get().saturating_sub(before).max(0) as u64
 }
 
 #[test]
@@ -120,4 +110,16 @@ fn streaming_parser_peak_memory_is_flat_in_document_size() {
         small_doc.len(),
         large_doc.len(),
     );
+}
+
+#[test]
+fn streaming_parser_peak_memory_is_flat_in_raw_block_size() {
+    let block = |lines: usize| {
+        let content = "<p>A line of raw content.</p>\n".repeat(lines);
+        format!("@html\n{content}@end html\n").into_bytes()
+    };
+    let _ = peak_bytes_for(&block(5));
+    let small = peak_bytes_for(&block(100)).max(1);
+    let large = peak_bytes_for(&block(10_000));
+    assert!(large < 3 * small, "peak live heap {small} -> {large} bytes");
 }

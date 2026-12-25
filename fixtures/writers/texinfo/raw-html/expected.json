@@ -1,0 +1,4 @@
+{
+  "description": "In raw HTML, @ is escaped, and braces only if unpaired",
+  "output_contains": ["@html\n<a href=\"mailto:x@@y.z\">{a}</a> @}\n@end html\n"]
+}

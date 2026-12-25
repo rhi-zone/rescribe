@@ -1,0 +1,8 @@
+@ftable @code
+@item f
+A
+@end ftable
+@vtable @code
+@item v
+B
+@end vtable

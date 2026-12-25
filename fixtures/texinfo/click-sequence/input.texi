@@ -1,0 +1,1 @@
+more @clicksequence{File @click{} Open}@refill

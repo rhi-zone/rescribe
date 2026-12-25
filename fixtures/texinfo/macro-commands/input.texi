@@ -1,0 +1,9 @@
+@rmacro r{a}
+@r{\a\}
+@end rmacro
+@linemacro l a
+\a\
+@end linemacro
+@unmacro r
+@alias new = code
+@definfoenclose q,<,>

@@ -1,0 +1,7 @@
+@detailmenu
+* Name: Node.   About it
+                 and more.
+@end detailmenu
+@direntry
+* Foo: (foo).   A program.
+@end direntry

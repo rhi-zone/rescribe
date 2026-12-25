@@ -1,0 +1,11 @@
+{
+  "description": "Subentries, sort keys and references to other entries belong to the index entry",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "texinfo", "content": "@cindex a @subentry b@sortas{z}" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "texinfo", "content": "@cindex c @seealso{d} @seeentry{e}" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "more" } }
+  ]
+}

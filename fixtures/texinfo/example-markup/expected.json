@@ -1,0 +1,7 @@
+{
+  "description": "Commands are expanded in @example, and spaces and empty lines count",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "x = {1};\n\n  y" }, "children_count": 0 }
+  ]
+}

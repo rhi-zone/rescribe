@@ -1,0 +1,9 @@
+@deffn Command go n @
+  more
+@deffnx Command stop
+Text.
+@end deffn
+@defblock
+@defline Thing x
+Text.
+@end defblock

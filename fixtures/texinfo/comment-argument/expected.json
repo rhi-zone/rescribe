@@ -1,0 +1,7 @@
+{
+  "description": "A comment ends the argument of a line command",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 3 }, "children_count": 1 }
+  ]
+}

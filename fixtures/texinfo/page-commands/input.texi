@@ -1,0 +1,6 @@
+A
+@sp 2
+B
+@page
+@need 100
+@vskip 1in

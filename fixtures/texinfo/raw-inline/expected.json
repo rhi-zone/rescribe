@@ -1,0 +1,8 @@
+{
+  "description": "@inlineraw takes a format and raw text, in which @ and unpaired braces are escaped",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "html", "content": "<b title=\"}\">{x, y@z}</b>" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

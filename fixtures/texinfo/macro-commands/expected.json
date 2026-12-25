@@ -1,0 +1,12 @@
+{
+  "description": "Commands that define or remove commands are kept as raw Texinfo",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 5 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "texinfo" } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "texinfo" } },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "texinfo", "content": "@unmacro r\n" } },
+    { "path": "/3", "kind": "raw_block", "props": { "format": "texinfo", "content": "@alias new = code\n" } },
+    { "path": "/4", "kind": "raw_block", "props": { "format": "texinfo", "content": "@definfoenclose q,<,>\n" } }
+  ]
+}

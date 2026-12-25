@@ -1,0 +1,3 @@
+@deffn {Interactive Command} forward-word count
+Move.
+@end deffn

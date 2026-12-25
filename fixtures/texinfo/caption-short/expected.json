@@ -1,0 +1,11 @@
+{
+  "description": "A float may have a short caption beside its caption",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "float", "children_count": 2 },
+    { "path": "/0/1/0", "kind": "caption", "children_count": 1 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Long." } },
+    { "path": "/0/1/2", "kind": "caption", "props": { "texinfo:command": "shortcaption" } },
+    { "path": "/0/1/2/0", "kind": "text", "props": { "content": "Short." } }
+  ]
+}

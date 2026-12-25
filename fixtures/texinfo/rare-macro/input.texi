@@ -1,0 +1,4 @@
+@macro greet{who}
+Hello \who\
+@end macro
+@greet{you}

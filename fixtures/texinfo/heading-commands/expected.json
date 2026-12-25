@@ -1,0 +1,13 @@
+{
+  "description": "Headings outside the table of contents, @part and @centerchap",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "texinfo:command": "part" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 1, "texinfo:command": "centerchap" } },
+    { "path": "/2", "kind": "heading", "props": { "level": 1, "texinfo:command": "majorheading" } },
+    { "path": "/3", "kind": "heading", "props": { "level": 1, "texinfo:command": "chapheading" } },
+    { "path": "/4", "kind": "heading", "props": { "level": 2, "texinfo:command": "heading" } },
+    { "path": "/5", "kind": "heading", "props": { "level": 3, "texinfo:command": "subheading" } },
+    { "path": "/6", "kind": "heading", "props": { "level": 4, "texinfo:command": "subsubheading" } }
+  ]
+}

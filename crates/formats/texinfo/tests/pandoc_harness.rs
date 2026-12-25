@@ -12,8 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use texinfo::ast::{Block, Inline, TexinfoDoc};
-use texinfo::parse;
+use texinfo::{Event, TexinfoDoc, parse};
 
 // ── Path discovery ────────────────────────────────────────────────────────────
 
@@ -65,79 +64,18 @@ fn words_from_str(s: &str, out: &mut Vec<String>) {
     }
 }
 
-fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
-    for inline in inlines {
-        match inline {
-            Inline::Text(s, _) => words_from_str(s, out),
-            Inline::Strong(children, _)
-            | Inline::Emphasis(children, _)
-            | Inline::Var(children, _)
-            | Inline::Dfn(children, _)
-            | Inline::DirectItalic(children, _)
-            | Inline::DirectBold(children, _) => words_from_inlines(children, out),
-            Inline::Link { children, .. } => words_from_inlines(children, out),
-            Inline::Code(s, _)
-            | Inline::Samp(s, _)
-            | Inline::Kbd(s, _)
-            | Inline::Key(s, _)
-            | Inline::File(s, _)
-            | Inline::Command(s, _)
-            | Inline::Option(s, _)
-            | Inline::Env(s, _)
-            | Inline::Cite(s, _)
-            | Inline::Roman(s, _)
-            | Inline::SmallCaps(s, _)
-            | Inline::DirectTypewriter(s, _)
-            | Inline::NoBreak(s, _) => words_from_str(s, out),
-            Inline::Acronym { abbrev, .. } | Inline::Abbr { abbrev, .. } => {
-                words_from_str(abbrev, out);
-            }
-            Inline::FootnoteDef { content, .. } => words_from_inlines(content, out),
-            Inline::Superscript(children, _) | Inline::Subscript(children, _) => {
-                words_from_inlines(children, out);
-            }
-            Inline::CrossRef { node, .. } => words_from_str(node, out),
-            _ => {}
-        }
-    }
-}
-
-fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
-    for block in blocks {
-        match block {
-            Block::Heading { inlines, .. } | Block::Paragraph { inlines, .. } => {
-                words_from_inlines(inlines, out);
-            }
-            Block::CodeBlock { content, .. } => words_from_str(content, out),
-            Block::Blockquote { children, .. } => words_from_blocks(children, out),
-            Block::List { items, .. } => {
-                for item in items {
-                    words_from_inlines(item, out);
-                }
-            }
-            Block::DefinitionList { items, .. } => {
-                for (term, desc) in items {
-                    words_from_inlines(term, out);
-                    words_from_blocks(desc, out);
-                }
-            }
-            Block::Table { rows, .. } => {
-                for row in rows {
-                    for cell in &row.cells {
-                        words_from_inlines(cell, out);
-                    }
-                }
-            }
-            Block::Float { children, .. } => words_from_blocks(children, out),
-            Block::RawBlock { content, .. } => words_from_str(content, out),
-            _ => {}
-        }
-    }
-}
-
 fn extract_words(doc: &TexinfoDoc) -> Vec<String> {
     let mut out = Vec::new();
-    words_from_blocks(&doc.blocks, &mut out);
+    let source = texinfo::emit(doc);
+    for event in texinfo::events(&source) {
+        match event {
+            Event::Text(s)
+            | Event::Verb { content: s, .. }
+            | Event::Raw { content: s, .. }
+            | Event::RawText(s) => words_from_str(&s, &mut out),
+            _ => {}
+        }
+    }
     out
 }
 

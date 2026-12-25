@@ -1,0 +1,12 @@
+{
+  "description": "Blocks that only affect layout contain ordinary blocks",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "texinfo:command": "cartouche" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "div", "props": { "texinfo:command": "flushleft" } },
+    { "path": "/2", "kind": "div", "props": { "texinfo:command": "flushright" } },
+    { "path": "/3", "kind": "div", "props": { "texinfo:command": "raggedright" } },
+    { "path": "/4", "kind": "div", "props": { "texinfo:command": "group" } }
+  ]
+}

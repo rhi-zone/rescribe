@@ -1,0 +1,8 @@
+{
+  "description": "What is for all outputs but one is ordinary content",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "texinfo:command": "ifnottex" }, "children_count": 1 },
+    { "path": "/0/0", "kind": "heading", "props": { "level": 1, "texinfo:command": "top" } }
+  ]
+}

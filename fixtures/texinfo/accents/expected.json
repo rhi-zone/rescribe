@@ -1,0 +1,9 @@
+{
+  "description": "Accent commands take the next character, or braces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "caf" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "e\u0301" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "u\u0308" } }
+  ]
+}

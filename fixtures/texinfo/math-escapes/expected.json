@@ -1,0 +1,7 @@
+{
+  "description": "In mathematics @\\ is a backslash and @{ a brace, not TeX syntax",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "x \\backslash{} \\left\\{ y" } }
+  ]
+}

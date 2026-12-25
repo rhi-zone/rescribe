@@ -1,0 +1,4 @@
+{
+  "description": "A footnote with a code block is written as blocks",
+  "output_contains": ["A@footnote{One", "@example\ncode\n@end example\n"]
+}

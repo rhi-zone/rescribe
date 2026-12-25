@@ -1,0 +1,3 @@
+@displaymath
+\sum_{i} x^2
+@end displaymath

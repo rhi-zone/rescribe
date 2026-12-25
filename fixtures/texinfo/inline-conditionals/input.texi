@@ -1,0 +1,3 @@
+@set v 1
+
+@value{v}@U{00E9}@inlinefmt{html, a}@inlinefmtifelse{tex, a, b}@inlineifset{v, a}@inlineifclear{v, a}

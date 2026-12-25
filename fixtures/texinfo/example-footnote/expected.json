@@ -1,0 +1,7 @@
+{
+  "description": "Text in @example does not include its footnotes",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a b" } }
+  ]
+}

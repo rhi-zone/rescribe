@@ -1,0 +1,5 @@
+@example
+@var{x} = @{1@};
+
+  y
+@end example

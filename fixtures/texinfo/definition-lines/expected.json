@@ -1,0 +1,12 @@
+{
+  "description": "@deffnx adds a definition line, and @ at the end of one continues it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 3 },
+    { "path": "/0/1", "kind": "definition_term", "props": { "texinfo:command": "deffnx" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Command stop" } },
+    { "path": "/0/2", "kind": "definition_desc", "children_count": 1 },
+    { "path": "/1", "kind": "definition_list", "props": { "texinfo:command": "defblock" }, "children_count": 2 },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Thing x" } }
+  ]
+}

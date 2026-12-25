@@ -1,0 +1,9 @@
+@float Figure,fig:a
+X
+
+@caption{One
+@itemize @bullet
+@item a
+@end itemize
+}
+@end float

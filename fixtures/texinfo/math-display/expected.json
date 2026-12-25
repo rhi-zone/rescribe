@@ -1,0 +1,7 @@
+{
+  "description": "@displaymath holds TeX mathematics",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "math_display", "props": { "math:source": "\\sum_{i} x^2" } }
+  ]
+}

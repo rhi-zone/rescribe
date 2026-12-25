@@ -1,0 +1,18 @@
+@indentedblock
+A
+@end indentedblock
+@smallquotation
+B
+@end smallquotation
+@smallindentedblock
+C
+@end smallindentedblock
+@smalldisplay
+D
+@end smalldisplay
+@smallformat
+E
+@end smallformat
+@smalllisp
+(f)
+@end smalllisp

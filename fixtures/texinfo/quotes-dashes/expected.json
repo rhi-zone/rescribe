@@ -1,0 +1,8 @@
+{
+  "description": "ASCII quotation marks and dashes stand for typographic ones, except in code",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u201cq\u201d a\u2013b\u2014c " } },
+    { "path": "/0/1", "kind": "code", "props": { "content": "``d--e\u0027\u0027" } }
+  ]
+}

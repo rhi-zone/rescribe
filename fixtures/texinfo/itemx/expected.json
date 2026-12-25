@@ -1,0 +1,10 @@
+{
+  "description": "@itemx adds a term to the same table entry",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 3 },
+    { "path": "/0/0", "kind": "definition_term" },
+    { "path": "/0/1", "kind": "definition_term" },
+    { "path": "/0/2", "kind": "definition_desc", "children_count": 1 }
+  ]
+}

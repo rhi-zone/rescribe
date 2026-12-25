@@ -1,0 +1,3 @@
+@multitable {a} {b}
+@item @headitemfont{a} @tab b
+@end multitable

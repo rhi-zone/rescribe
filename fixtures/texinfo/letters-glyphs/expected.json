@@ -1,0 +1,11 @@
+{
+  "description": "Commands for letters and glyphs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "symbol", "props": { "symbol": "ss", "content": "\u00df" } },
+    { "path": "/0/1", "kind": "symbol", "props": { "symbol": "AE", "content": "\u00c6" } },
+    { "path": "/0/2", "kind": "symbol", "props": { "symbol": "euro", "content": "\u20ac" } },
+    { "path": "/0/3", "kind": "symbol", "props": { "symbol": "result", "content": "\u21d2" } },
+    { "path": "/0/4", "kind": "symbol", "props": { "symbol": "TeX", "content": "TeX" } }
+  ]
+}

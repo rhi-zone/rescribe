@@ -1,0 +1,14 @@
+{
+  "description": "Title page, copying permissions, @setfilename and @include",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 4 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "texinfo", "content": "@setfilename a.info\n" } },
+    { "path": "/1", "kind": "div", "props": { "texinfo:command": "copying" }, "children_count": 1 },
+    { "path": "/2", "kind": "div", "props": { "texinfo:command": "titlepage" }, "children_count": 2 },
+    { "path": "/2/0", "kind": "paragraph", "props": { "texinfo:command": "title" } },
+    { "path": "/2/1", "kind": "paragraph", "props": { "texinfo:command": "author" }, "children_count": 2 },
+    { "path": "/2/1/0", "kind": "text", "props": { "content": "A " } },
+    { "path": "/3", "kind": "raw_block", "props": { "content": "@include b.texi\n" } }
+  ]
+}

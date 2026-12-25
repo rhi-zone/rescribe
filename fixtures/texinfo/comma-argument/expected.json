@@ -1,0 +1,10 @@
+{
+  "description": "@comma{} puts a comma in an argument without splitting it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com" }, "children_count": 3 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1/1", "kind": "symbol", "props": { "symbol": "comma", "content": "," } },
+    { "path": "/0/1/2", "kind": "text", "props": { "content": " two" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Conditionals are not evaluated, so @example has the text of all of them",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "A\nB" } }
+  ]
+}

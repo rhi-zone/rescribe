@@ -1,0 +1,7 @@
+a@hyphenation{man-u-script}b@errormsg{no}c
+
+@node N
+@nodedescription About.
+@documentdescription
+All.
+@end documentdescription

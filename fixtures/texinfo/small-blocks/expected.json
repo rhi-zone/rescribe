@@ -1,0 +1,12 @@
+{
+  "description": "@small... variants and @indentedblock",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "texinfo:command": "indentedblock" } },
+    { "path": "/1", "kind": "blockquote", "props": { "texinfo:command": "smallquotation" } },
+    { "path": "/2", "kind": "blockquote", "props": { "texinfo:command": "smallindentedblock" } },
+    { "path": "/3", "kind": "code_block", "props": { "texinfo:command": "smalldisplay", "content": "D" } },
+    { "path": "/4", "kind": "code_block", "props": { "texinfo:command": "smallformat", "content": "E" } },
+    { "path": "/5", "kind": "code_block", "props": { "texinfo:command": "smalllisp", "language": "lisp", "content": "(f)" } }
+  ]
+}

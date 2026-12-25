@@ -1,39 +1,56 @@
-//! Streaming event iterator over a parsed Texinfo document.
+//! Pull-based event iterator: the parser is the iterator.
 
 use std::borrow::Cow;
 
 use crate::ast::*;
+#[cfg(feature = "reader-streaming")]
+pub use iter::{EventIter, events};
 
-/// A streaming event from a Texinfo document.
-#[derive(Debug, PartialEq)]
+/// A streaming event. Each `Start*` has a matching `End*`; see the AST node of the same name for
+/// what the fields mean.
+///
+/// Consecutive `Text` events may belong to one text node: preformatted text arrives line by line.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
-    StartParagraph,
-    EndParagraph,
     StartHeading {
         level: u8,
         kind: HeadingKind,
     },
     EndHeading,
-    StartBlockquote,
-    EndBlockquote,
+    StartParagraph,
+    EndParagraph,
+    StartPreformatted,
+    EndPreformatted,
+    StartEnvironment {
+        command: Environment,
+    },
+    /// Comes right after `StartEnvironment`, if the command line has an argument.
+    StartArgument,
+    EndArgument,
+    EndEnvironment,
+    /// Blocks before the first `StartListItem` precede the first `@item`.
     StartList {
         ordered: bool,
+        marker: Option<Cow<'a, str>>,
     },
     EndList,
     StartListItem,
     EndListItem,
-    CodeBlock {
-        variant: CodeBlockVariant,
-        content: Cow<'a, str>,
+    StartDefinitionList {
+        command: TableCommand,
+        format: Cow<'a, str>,
     },
-    StartDefinitionList,
     EndDefinitionList,
-    StartDefinitionTerm,
+    /// Contains the terms, with what stands between them, then the blocks that describe them.
+    StartDefinitionItem,
+    EndDefinitionItem,
+    StartDefinitionTerm {
+        itemx: bool,
+    },
     EndDefinitionTerm,
-    StartDefinitionDesc,
-    EndDefinitionDesc,
-    StartTable,
+    StartTable {
+        columns: Cow<'a, str>,
+    },
     EndTable,
     StartTableRow {
         is_header: bool,
@@ -41,639 +58,277 @@ pub enum Event<'a> {
     EndTableRow,
     StartTableCell,
     EndTableCell,
-    StartMenu,
-    EndMenu,
-    MenuEntry {
-        node: String,
-        description: Option<String>,
+    StartMenuEntry {
+        name: Option<Cow<'a, str>>,
+        node: Cow<'a, str>,
+        separator: Cow<'a, str>,
     },
-    HorizontalRule,
-    RawBlock {
-        environment: String,
-        content: String,
+    EndMenuEntry,
+    StartRawBlock {
+        command: RawCommand,
+        argument: Cow<'a, str>,
     },
-    StartFloat {
-        float_type: Option<String>,
-        label: Option<String>,
+    /// A line of a raw block, or several, each with its `\n`.
+    RawText(Cow<'a, str>),
+    EndRawBlock,
+    /// A block, or part of the text when inside a paragraph.
+    Conditional {
+        command: Conditional,
+        argument: Option<Cow<'a, str>>,
     },
-    EndFloat,
-    NoIndent,
+    /// A block, or part of the text when inside a paragraph.
+    Directive {
+        name: Cow<'a, str>,
+        argument: Cow<'a, str>,
+    },
+    /// A block, or part of the text when inside a paragraph.
+    StartTextLine {
+        command: Cow<'a, str>,
+    },
+    EndTextLine,
 
-    // ── Inline events ─────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
     SoftBreak,
     LineBreak,
-    StartStrong,
-    EndStrong,
-    StartEmphasis,
-    EndEmphasis,
-    InlineCode(Cow<'a, str>),
-    StartVar,
-    EndVar,
-    File(Cow<'a, str>),
-    Command(Cow<'a, str>),
-    Option(Cow<'a, str>),
-    Env(Cow<'a, str>),
-    Samp(Cow<'a, str>),
-    Kbd(Cow<'a, str>),
-    Key(Cow<'a, str>),
-    StartDfn,
-    EndDfn,
-    Cite(Cow<'a, str>),
-    Acronym {
-        abbrev: String,
-        expansion: Option<String>,
+    StartStyled {
+        style: Style,
     },
-    Abbr {
-        abbrev: String,
-        expansion: Option<String>,
+    EndStyled,
+    StartCommand {
+        command: ArgCommand,
     },
-    Roman(Cow<'a, str>),
-    SmallCaps(Cow<'a, str>),
-    StartDirectItalic,
-    EndDirectItalic,
-    StartDirectBold,
-    EndDirectBold,
-    DirectTypewriter(Cow<'a, str>),
-    StartLink {
-        url: String,
+    /// Separates the arguments of a command.
+    NextArgument,
+    EndCommand,
+    /// Contains blocks.
+    StartNote {
+        command: NoteCommand,
     },
-    EndLink,
-    Image {
-        file: String,
-        width: Option<String>,
-        height: Option<String>,
-        alt: Option<String>,
-        extension: Option<String>,
+    EndNote,
+    StartAccent {
+        accent: Accent,
+        braced: bool,
     },
-    StartSuperscript,
-    EndSuperscript,
-    StartSubscript,
-    EndSubscript,
-    StartFootnoteDef,
-    EndFootnoteDef,
-    CrossRef {
-        kind: CrossRefKind,
-        node: String,
-        text: Option<String>,
+    EndAccent,
+    StartGroup,
+    EndGroup,
+    /// `EndUnknown` follows only if `braced`.
+    StartUnknown {
+        name: Cow<'a, str>,
+        braced: bool,
     },
-    Anchor {
-        name: String,
-    },
-    NoBreak(Cow<'a, str>),
-    Email {
-        address: String,
-        text: Option<String>,
-    },
+    EndUnknown,
     Symbol(SymbolKind),
-
-    // ── Document metadata ────────────────────────────────────────────────────
-    /// The document's `@settitle` title. Emitted at most once, before any
-    /// block events, only when [`TexinfoDoc::title`] is `Some`.
-    Title(String),
+    Verb {
+        delimiter: char,
+        content: Cow<'a, str>,
+    },
+    Raw {
+        command: RawInlineCommand,
+        content: Cow<'a, str>,
+    },
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that borrows nothing.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
+impl Event<'_> {
     /// Convert to an owned event.
     pub fn into_owned(self) -> OwnedEvent {
+        fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+            Cow::Owned(s.into_owned())
+        }
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
-            Event::CodeBlock { variant, content } => Event::CodeBlock {
-                variant,
-                content: Cow::Owned(content.into_owned()),
+            Event::StartHeading { level, kind } => Event::StartHeading { level, kind },
+            Event::EndHeading => Event::EndHeading,
+            Event::StartParagraph => Event::StartParagraph,
+            Event::EndParagraph => Event::EndParagraph,
+            Event::StartPreformatted => Event::StartPreformatted,
+            Event::EndPreformatted => Event::EndPreformatted,
+            Event::StartEnvironment { command } => Event::StartEnvironment { command },
+            Event::StartArgument => Event::StartArgument,
+            Event::EndArgument => Event::EndArgument,
+            Event::EndEnvironment => Event::EndEnvironment,
+            Event::StartList { ordered, marker } => Event::StartList {
+                ordered,
+                marker: marker.map(own),
             },
-            Event::File(cow) => Event::File(Cow::Owned(cow.into_owned())),
-            Event::Command(cow) => Event::Command(Cow::Owned(cow.into_owned())),
-            Event::Option(cow) => Event::Option(Cow::Owned(cow.into_owned())),
-            Event::Env(cow) => Event::Env(Cow::Owned(cow.into_owned())),
-            Event::Samp(cow) => Event::Samp(Cow::Owned(cow.into_owned())),
-            Event::Kbd(cow) => Event::Kbd(Cow::Owned(cow.into_owned())),
-            Event::Key(cow) => Event::Key(Cow::Owned(cow.into_owned())),
-            Event::Cite(cow) => Event::Cite(Cow::Owned(cow.into_owned())),
-            Event::Roman(cow) => Event::Roman(Cow::Owned(cow.into_owned())),
-            Event::SmallCaps(cow) => Event::SmallCaps(Cow::Owned(cow.into_owned())),
-            Event::DirectTypewriter(cow) => Event::DirectTypewriter(Cow::Owned(cow.into_owned())),
-            Event::NoBreak(cow) => Event::NoBreak(Cow::Owned(cow.into_owned())),
-            // All remaining variants contain only owned types or no data.
-            // Safety: transmute is safe because the only lifetime-bearing fields
-            // have been handled above.
-            other => unsafe { std::mem::transmute::<Event<'_>, OwnedEvent>(other) },
+            Event::EndList => Event::EndList,
+            Event::StartListItem => Event::StartListItem,
+            Event::EndListItem => Event::EndListItem,
+            Event::StartDefinitionList { command, format } => Event::StartDefinitionList {
+                command,
+                format: own(format),
+            },
+            Event::EndDefinitionList => Event::EndDefinitionList,
+            Event::StartDefinitionItem => Event::StartDefinitionItem,
+            Event::EndDefinitionItem => Event::EndDefinitionItem,
+            Event::StartDefinitionTerm { itemx } => Event::StartDefinitionTerm { itemx },
+            Event::EndDefinitionTerm => Event::EndDefinitionTerm,
+            Event::StartTable { columns } => Event::StartTable {
+                columns: own(columns),
+            },
+            Event::EndTable => Event::EndTable,
+            Event::StartTableRow { is_header } => Event::StartTableRow { is_header },
+            Event::EndTableRow => Event::EndTableRow,
+            Event::StartTableCell => Event::StartTableCell,
+            Event::EndTableCell => Event::EndTableCell,
+            Event::StartMenuEntry {
+                name,
+                node,
+                separator,
+            } => Event::StartMenuEntry {
+                name: name.map(own),
+                node: own(node),
+                separator: own(separator),
+            },
+            Event::EndMenuEntry => Event::EndMenuEntry,
+            Event::StartRawBlock { command, argument } => Event::StartRawBlock {
+                command,
+                argument: own(argument),
+            },
+            Event::RawText(s) => Event::RawText(own(s)),
+            Event::EndRawBlock => Event::EndRawBlock,
+            Event::Conditional { command, argument } => Event::Conditional {
+                command,
+                argument: argument.map(own),
+            },
+            Event::Directive { name, argument } => Event::Directive {
+                name: own(name),
+                argument: own(argument),
+            },
+            Event::StartTextLine { command } => Event::StartTextLine {
+                command: own(command),
+            },
+            Event::EndTextLine => Event::EndTextLine,
+            Event::Text(s) => Event::Text(own(s)),
+            Event::SoftBreak => Event::SoftBreak,
+            Event::LineBreak => Event::LineBreak,
+            Event::StartStyled { style } => Event::StartStyled { style },
+            Event::EndStyled => Event::EndStyled,
+            Event::StartCommand { command } => Event::StartCommand { command },
+            Event::NextArgument => Event::NextArgument,
+            Event::EndCommand => Event::EndCommand,
+            Event::StartNote { command } => Event::StartNote { command },
+            Event::EndNote => Event::EndNote,
+            Event::StartAccent { accent, braced } => Event::StartAccent { accent, braced },
+            Event::EndAccent => Event::EndAccent,
+            Event::StartGroup => Event::StartGroup,
+            Event::EndGroup => Event::EndGroup,
+            Event::StartUnknown { name, braced } => Event::StartUnknown {
+                name: own(name),
+                braced,
+            },
+            Event::EndUnknown => Event::EndUnknown,
+            Event::Symbol(kind) => Event::Symbol(kind),
+            Event::Verb { delimiter, content } => Event::Verb {
+                delimiter,
+                content: own(content),
+            },
+            Event::Raw { command, content } => Event::Raw {
+                command,
+                content: own(content),
+            },
         }
     }
+
+    /// Whether the event ends a block, so that a writer may pass on its output.
+    #[cfg(feature = "writer-streaming")]
+    pub(crate) fn ends_block(&self) -> bool {
+        matches!(
+            self,
+            Event::EndHeading
+                | Event::EndParagraph
+                | Event::EndPreformatted
+                | Event::EndEnvironment
+                | Event::EndList
+                | Event::EndDefinitionList
+                | Event::EndTable
+                | Event::EndRawBlock
+                | Event::Conditional { .. }
+                | Event::Directive { .. }
+                | Event::EndTextLine
+        )
+    }
 }
 
-// ── Event generation from AST ────────────────────────────────────────────────
+#[cfg(feature = "reader-streaming")]
+mod iter {
+    use std::collections::VecDeque;
 
-/// Parse `input` and return a streaming iterator of events.
-pub fn events(input: &str) -> EventIter<'_> {
-    EventIter::new(input)
-}
+    use super::Event;
+    use crate::parse::{Machine, next_line};
+    use crate::sink::EventSink;
 
-/// Pull-based event iterator. Parses the full input eagerly (Texinfo requires
-/// full input), then yields events lazily from the AST.
-pub struct EventIter<'a> {
-    /// Pre-computed event list.
-    events: Vec<OwnedEvent>,
-    /// Current position in the event list.
-    pos: usize,
-    /// Keep the input alive for the lifetime parameter.
-    _input: &'a str,
-}
+    /// Iterate over the events of `input`.
+    pub fn events(input: &str) -> EventIter<'_> {
+        EventIter::new(input)
+    }
 
-impl<'a> EventIter<'a> {
-    pub fn new(input: &'a str) -> Self {
-        let (doc, _diags) = crate::parse::parse(input);
-        let mut events = Vec::new();
-        emit_doc_events(&doc, &mut events);
-        EventIter {
-            events,
-            pos: 0,
-            _input: input,
+    /// Pull parser over input that is in memory. Reads one line at a time, so it holds only the
+    /// events of the current line and the parser's open constructs.
+    pub struct EventIter<'a> {
+        input: &'a [u8],
+        pos: usize,
+        machine: Machine,
+        queue: VecDeque<Event<'a>>,
+        finished: bool,
+    }
+
+    impl<'a> EventIter<'a> {
+        pub fn new(input: &'a str) -> Self {
+            Self::from_bytes(input.as_bytes())
         }
-    }
-}
 
-impl<'a> Iterator for EventIter<'a> {
-    type Item = OwnedEvent;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.pos < self.events.len() {
-            let idx = self.pos;
-            self.pos += 1;
-            // Clone is needed because we yield from a pre-built vec.
-            // Events are small; this is acceptable for correctness.
-            Some(clone_event(&self.events[idx]))
-        } else {
-            None
-        }
-    }
-}
-
-fn clone_event(e: &OwnedEvent) -> OwnedEvent {
-    match e {
-        Event::StartParagraph => Event::StartParagraph,
-        Event::EndParagraph => Event::EndParagraph,
-        Event::StartHeading { level, kind } => Event::StartHeading {
-            level: *level,
-            kind: kind.clone(),
-        },
-        Event::EndHeading => Event::EndHeading,
-        Event::StartBlockquote => Event::StartBlockquote,
-        Event::EndBlockquote => Event::EndBlockquote,
-        Event::StartList { ordered } => Event::StartList { ordered: *ordered },
-        Event::EndList => Event::EndList,
-        Event::StartListItem => Event::StartListItem,
-        Event::EndListItem => Event::EndListItem,
-        Event::CodeBlock { variant, content } => Event::CodeBlock {
-            variant: variant.clone(),
-            content: Cow::Owned(content.clone().into_owned()),
-        },
-        Event::StartDefinitionList => Event::StartDefinitionList,
-        Event::EndDefinitionList => Event::EndDefinitionList,
-        Event::StartDefinitionTerm => Event::StartDefinitionTerm,
-        Event::EndDefinitionTerm => Event::EndDefinitionTerm,
-        Event::StartDefinitionDesc => Event::StartDefinitionDesc,
-        Event::EndDefinitionDesc => Event::EndDefinitionDesc,
-        Event::StartTable => Event::StartTable,
-        Event::EndTable => Event::EndTable,
-        Event::StartTableRow { is_header } => Event::StartTableRow {
-            is_header: *is_header,
-        },
-        Event::EndTableRow => Event::EndTableRow,
-        Event::StartTableCell => Event::StartTableCell,
-        Event::EndTableCell => Event::EndTableCell,
-        Event::StartMenu => Event::StartMenu,
-        Event::EndMenu => Event::EndMenu,
-        Event::MenuEntry { node, description } => Event::MenuEntry {
-            node: node.clone(),
-            description: description.clone(),
-        },
-        Event::HorizontalRule => Event::HorizontalRule,
-        Event::RawBlock {
-            environment,
-            content,
-        } => Event::RawBlock {
-            environment: environment.clone(),
-            content: content.clone(),
-        },
-        Event::StartFloat { float_type, label } => Event::StartFloat {
-            float_type: float_type.clone(),
-            label: label.clone(),
-        },
-        Event::EndFloat => Event::EndFloat,
-        Event::NoIndent => Event::NoIndent,
-        Event::Text(s) => Event::Text(Cow::Owned(s.clone().into_owned())),
-        Event::SoftBreak => Event::SoftBreak,
-        Event::LineBreak => Event::LineBreak,
-        Event::StartStrong => Event::StartStrong,
-        Event::EndStrong => Event::EndStrong,
-        Event::StartEmphasis => Event::StartEmphasis,
-        Event::EndEmphasis => Event::EndEmphasis,
-        Event::InlineCode(s) => Event::InlineCode(Cow::Owned(s.clone().into_owned())),
-        Event::StartVar => Event::StartVar,
-        Event::EndVar => Event::EndVar,
-        Event::File(s) => Event::File(Cow::Owned(s.clone().into_owned())),
-        Event::Command(s) => Event::Command(Cow::Owned(s.clone().into_owned())),
-        Event::Option(s) => Event::Option(Cow::Owned(s.clone().into_owned())),
-        Event::Env(s) => Event::Env(Cow::Owned(s.clone().into_owned())),
-        Event::Samp(s) => Event::Samp(Cow::Owned(s.clone().into_owned())),
-        Event::Kbd(s) => Event::Kbd(Cow::Owned(s.clone().into_owned())),
-        Event::Key(s) => Event::Key(Cow::Owned(s.clone().into_owned())),
-        Event::StartDfn => Event::StartDfn,
-        Event::EndDfn => Event::EndDfn,
-        Event::Cite(s) => Event::Cite(Cow::Owned(s.clone().into_owned())),
-        Event::Acronym { abbrev, expansion } => Event::Acronym {
-            abbrev: abbrev.clone(),
-            expansion: expansion.clone(),
-        },
-        Event::Abbr { abbrev, expansion } => Event::Abbr {
-            abbrev: abbrev.clone(),
-            expansion: expansion.clone(),
-        },
-        Event::Roman(s) => Event::Roman(Cow::Owned(s.clone().into_owned())),
-        Event::SmallCaps(s) => Event::SmallCaps(Cow::Owned(s.clone().into_owned())),
-        Event::StartDirectItalic => Event::StartDirectItalic,
-        Event::EndDirectItalic => Event::EndDirectItalic,
-        Event::StartDirectBold => Event::StartDirectBold,
-        Event::EndDirectBold => Event::EndDirectBold,
-        Event::DirectTypewriter(s) => Event::DirectTypewriter(Cow::Owned(s.clone().into_owned())),
-        Event::StartLink { url } => Event::StartLink { url: url.clone() },
-        Event::EndLink => Event::EndLink,
-        Event::Image {
-            file,
-            width,
-            height,
-            alt,
-            extension,
-        } => Event::Image {
-            file: file.clone(),
-            width: width.clone(),
-            height: height.clone(),
-            alt: alt.clone(),
-            extension: extension.clone(),
-        },
-        Event::StartSuperscript => Event::StartSuperscript,
-        Event::EndSuperscript => Event::EndSuperscript,
-        Event::StartSubscript => Event::StartSubscript,
-        Event::EndSubscript => Event::EndSubscript,
-        Event::StartFootnoteDef => Event::StartFootnoteDef,
-        Event::EndFootnoteDef => Event::EndFootnoteDef,
-        Event::CrossRef { kind, node, text } => Event::CrossRef {
-            kind: kind.clone(),
-            node: node.clone(),
-            text: text.clone(),
-        },
-        Event::Anchor { name } => Event::Anchor { name: name.clone() },
-        Event::NoBreak(s) => Event::NoBreak(Cow::Owned(s.clone().into_owned())),
-        Event::Email { address, text } => Event::Email {
-            address: address.clone(),
-            text: text.clone(),
-        },
-        Event::Symbol(kind) => Event::Symbol(kind.clone()),
-        Event::Title(title) => Event::Title(title.clone()),
-    }
-}
-
-// ── AST → Events ─────────────────────────────────────────────────────────────
-
-fn emit_doc_events(doc: &TexinfoDoc, out: &mut Vec<OwnedEvent>) {
-    if let Some(title) = &doc.title {
-        out.push(Event::Title(title.clone()));
-    }
-    for block in &doc.blocks {
-        emit_block_events(block, out);
-    }
-}
-
-fn emit_block_events(block: &Block, out: &mut Vec<OwnedEvent>) {
-    match block {
-        Block::Heading {
-            level,
-            kind,
-            inlines,
-            ..
-        } => {
-            out.push(Event::StartHeading {
-                level: *level,
-                kind: kind.clone(),
-            });
-            for inline in inlines {
-                emit_inline_events(inline, out);
+        /// Bytes that are not UTF-8 become U+FFFD.
+        pub fn from_bytes(input: &'a [u8]) -> Self {
+            EventIter {
+                input,
+                pos: 0,
+                machine: Machine::default(),
+                queue: VecDeque::new(),
+                finished: false,
             }
-            out.push(Event::EndHeading);
         }
-        Block::Paragraph { inlines, .. } => {
-            out.push(Event::StartParagraph);
-            for inline in inlines {
-                emit_inline_events(inline, out);
-            }
-            out.push(Event::EndParagraph);
-        }
-        Block::CodeBlock {
-            variant, content, ..
-        } => {
-            out.push(Event::CodeBlock {
-                variant: variant.clone(),
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Blockquote { children, .. } => {
-            out.push(Event::StartBlockquote);
-            for child in children {
-                emit_block_events(child, out);
-            }
-            out.push(Event::EndBlockquote);
-        }
-        Block::List { ordered, items, .. } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                out.push(Event::StartListItem);
-                for inline in item {
-                    emit_inline_events(inline, out);
+    }
+
+    impl<'a> Iterator for EventIter<'a> {
+        type Item = Event<'a>;
+
+        fn next(&mut self) -> Option<Event<'a>> {
+            loop {
+                if let Some(event) = self.queue.pop_front() {
+                    return Some(event);
                 }
-                out.push(Event::EndListItem);
-            }
-            out.push(Event::EndList);
-        }
-        Block::DefinitionList { items, .. } => {
-            out.push(Event::StartDefinitionList);
-            for (term, desc_blocks) in items {
-                out.push(Event::StartDefinitionTerm);
-                for inline in term {
-                    emit_inline_events(inline, out);
+                if self.finished {
+                    return None;
                 }
-                out.push(Event::EndDefinitionTerm);
-                out.push(Event::StartDefinitionDesc);
-                for desc_block in desc_blocks {
-                    emit_block_events(desc_block, out);
-                }
-                out.push(Event::EndDefinitionDesc);
-            }
-            out.push(Event::EndDefinitionList);
-        }
-        Block::Table { rows, .. } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow {
-                    is_header: row.is_header,
-                });
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell);
-                    for inline in cell {
-                        emit_inline_events(inline, out);
+                let queue = &mut self.queue;
+                match next_line(self.input, self.pos) {
+                    Some(line) => {
+                        let start = self.pos;
+                        self.pos += line.len();
+                        match std::str::from_utf8(line) {
+                            Ok(line) => {
+                                let sink = &mut EventSink(|event| queue.push_back(event));
+                                self.machine.line(line, start, sink);
+                            }
+                            Err(_) => {
+                                let line = String::from_utf8_lossy(line);
+                                let sink = &mut EventSink(|event: Event<'_>| {
+                                    queue.push_back(event.into_owned());
+                                });
+                                self.machine.line(&line, start, sink);
+                            }
+                        }
                     }
-                    out.push(Event::EndTableCell);
+                    None => {
+                        self.finished = true;
+                        let sink = &mut EventSink(|event| queue.push_back(event));
+                        self.machine.finish(sink);
+                    }
                 }
-                out.push(Event::EndTableRow);
             }
-            out.push(Event::EndTable);
         }
-        Block::Menu { entries, .. } => {
-            out.push(Event::StartMenu);
-            for entry in entries {
-                out.push(Event::MenuEntry {
-                    node: entry.node.clone(),
-                    description: entry.description.clone(),
-                });
-            }
-            out.push(Event::EndMenu);
-        }
-        Block::HorizontalRule { .. } => {
-            out.push(Event::HorizontalRule);
-        }
-        Block::RawBlock {
-            environment,
-            content,
-            ..
-        } => {
-            out.push(Event::RawBlock {
-                environment: environment.clone(),
-                content: content.clone(),
-            });
-        }
-        Block::Float {
-            float_type,
-            label,
-            children,
-            ..
-        } => {
-            out.push(Event::StartFloat {
-                float_type: float_type.clone(),
-                label: label.clone(),
-            });
-            for child in children {
-                emit_block_events(child, out);
-            }
-            out.push(Event::EndFloat);
-        }
-        Block::NoIndent { .. } => {
-            out.push(Event::NoIndent);
-        }
-    }
-}
-
-fn emit_inline_events(inline: &Inline, out: &mut Vec<OwnedEvent>) {
-    match inline {
-        Inline::Text(s, _) => out.push(Event::Text(Cow::Owned(s.clone()))),
-        Inline::Strong(children, _) => {
-            out.push(Event::StartStrong);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndStrong);
-        }
-        Inline::Emphasis(children, _) => {
-            out.push(Event::StartEmphasis);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndEmphasis);
-        }
-        Inline::Code(s, _) => out.push(Event::InlineCode(Cow::Owned(s.clone()))),
-        Inline::Var(children, _) => {
-            out.push(Event::StartVar);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndVar);
-        }
-        Inline::File(s, _) => out.push(Event::File(Cow::Owned(s.clone()))),
-        Inline::Command(s, _) => out.push(Event::Command(Cow::Owned(s.clone()))),
-        Inline::Option(s, _) => out.push(Event::Option(Cow::Owned(s.clone()))),
-        Inline::Env(s, _) => out.push(Event::Env(Cow::Owned(s.clone()))),
-        Inline::Samp(s, _) => out.push(Event::Samp(Cow::Owned(s.clone()))),
-        Inline::Kbd(s, _) => out.push(Event::Kbd(Cow::Owned(s.clone()))),
-        Inline::Key(s, _) => out.push(Event::Key(Cow::Owned(s.clone()))),
-        Inline::Dfn(children, _) => {
-            out.push(Event::StartDfn);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndDfn);
-        }
-        Inline::Cite(s, _) => out.push(Event::Cite(Cow::Owned(s.clone()))),
-        Inline::Acronym {
-            abbrev, expansion, ..
-        } => {
-            out.push(Event::Acronym {
-                abbrev: abbrev.clone(),
-                expansion: expansion.clone(),
-            });
-        }
-        Inline::Abbr {
-            abbrev, expansion, ..
-        } => {
-            out.push(Event::Abbr {
-                abbrev: abbrev.clone(),
-                expansion: expansion.clone(),
-            });
-        }
-        Inline::Roman(s, _) => out.push(Event::Roman(Cow::Owned(s.clone()))),
-        Inline::SmallCaps(s, _) => out.push(Event::SmallCaps(Cow::Owned(s.clone()))),
-        Inline::DirectItalic(children, _) => {
-            out.push(Event::StartDirectItalic);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndDirectItalic);
-        }
-        Inline::DirectBold(children, _) => {
-            out.push(Event::StartDirectBold);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndDirectBold);
-        }
-        Inline::DirectTypewriter(s, _) => {
-            out.push(Event::DirectTypewriter(Cow::Owned(s.clone())));
-        }
-        Inline::Link { url, children, .. } => {
-            out.push(Event::StartLink { url: url.clone() });
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndLink);
-        }
-        Inline::Image {
-            file,
-            width,
-            height,
-            alt,
-            extension,
-            ..
-        } => {
-            out.push(Event::Image {
-                file: file.clone(),
-                width: width.clone(),
-                height: height.clone(),
-                alt: alt.clone(),
-                extension: extension.clone(),
-            });
-        }
-        Inline::Superscript(children, _) => {
-            out.push(Event::StartSuperscript);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndSuperscript);
-        }
-        Inline::Subscript(children, _) => {
-            out.push(Event::StartSubscript);
-            for child in children {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndSubscript);
-        }
-        Inline::LineBreak { .. } => out.push(Event::LineBreak),
-        Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
-        Inline::FootnoteDef { content, .. } => {
-            out.push(Event::StartFootnoteDef);
-            for child in content {
-                emit_inline_events(child, out);
-            }
-            out.push(Event::EndFootnoteDef);
-        }
-        Inline::CrossRef {
-            kind, node, text, ..
-        } => {
-            out.push(Event::CrossRef {
-                kind: kind.clone(),
-                node: node.clone(),
-                text: text.clone(),
-            });
-        }
-        Inline::Anchor { name, .. } => {
-            out.push(Event::Anchor { name: name.clone() });
-        }
-        Inline::NoBreak(s, _) => out.push(Event::NoBreak(Cow::Owned(s.clone()))),
-        Inline::Email { address, text, .. } => {
-            out.push(Event::Email {
-                address: address.clone(),
-                text: text.clone(),
-            });
-        }
-        Inline::Symbol(kind, _) => out.push(Event::Symbol(kind.clone())),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_events_heading() {
-        let evs: Vec<_> = events("@chapter Hello").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartHeading { level: 1, .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndHeading)));
-    }
-
-    #[test]
-    fn test_events_paragraph() {
-        let evs: Vec<_> = events("Hello world").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartParagraph)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndParagraph)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::Text(t) if t == "Hello world"))
-        );
-    }
-
-    #[test]
-    fn test_events_code_block() {
-        let evs: Vec<_> = events("@example\nfn main() {}\n@end example").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::CodeBlock { .. }))
-        );
-    }
-
-    #[test]
-    fn test_events_list() {
-        let evs: Vec<_> = events("@itemize\n@item one\n@item two\n@end itemize").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartList { ordered: false }))
-        );
-        assert_eq!(
-            evs.iter()
-                .filter(|e| matches!(e, OwnedEvent::StartListItem))
-                .count(),
-            2
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndList)));
-    }
-
-    #[test]
-    fn test_events_strong() {
-        let evs: Vec<_> = events("@strong{bold}").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartStrong)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndStrong)));
     }
 }

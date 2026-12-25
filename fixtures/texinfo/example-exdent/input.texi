@@ -1,0 +1,6 @@
+@example
+@group
+a
+@end group
+@exdent out
+@end example

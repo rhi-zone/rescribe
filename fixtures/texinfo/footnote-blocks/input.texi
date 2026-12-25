@@ -1,0 +1,6 @@
+A@footnote{Note:
+
+@example
+code
+@end example
+end.} after.

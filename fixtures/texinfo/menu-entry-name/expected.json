@@ -1,0 +1,10 @@
+{
+  "description": "A menu entry may have a name apart from its node",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "menu", "props": { "texinfo:command": "detailmenu" }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Node" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "About it and more." } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "(foo)" } }
+  ]
+}

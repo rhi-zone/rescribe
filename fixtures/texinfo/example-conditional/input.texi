@@ -1,0 +1,8 @@
+@example
+@iftex
+A
+@end iftex
+@ifnottex
+B
+@end ifnottex
+@end example

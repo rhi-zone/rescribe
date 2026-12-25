@@ -1,0 +1,13 @@
+{
+  "description": "Page headings and footings are kept as raw Texinfo",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 6 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "texinfo", "content": "@everyheading A @| B\n" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "@everyfooting C\n" } },
+    { "path": "/2", "kind": "raw_block", "props": { "content": "@evenheading A\n" } },
+    { "path": "/3", "kind": "raw_block", "props": { "content": "@evenfooting B\n" } },
+    { "path": "/4", "kind": "raw_block", "props": { "content": "@oddheading C\n" } },
+    { "path": "/5", "kind": "raw_block", "props": { "content": "@oddfooting D\n" } }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "Font and plain text commands without a node kind of their own",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "texinfo:command": "slanted" } },
+    { "path": "/0/1", "kind": "span", "props": { "texinfo:command": "sansserif" } },
+    { "path": "/0/2", "kind": "span", "props": { "texinfo:command": "titlefont" } },
+    { "path": "/0/3", "kind": "span", "props": { "texinfo:command": "indicateurl" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "d--e" } },
+    { "path": "/0/4", "kind": "span", "props": { "texinfo:command": "dmn" } },
+    { "path": "/0/5", "kind": "span", "props": { "texinfo:command": "asis" } }
+  ]
+}

@@ -1,300 +1,284 @@
-//! Streaming-API cross-checks for texinfo. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for texinfo.
 
-#[allow(unused_imports)]
 use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use std::borrow::Cow;
+use texinfo::{Block, Event, Inline, OwnedEvent};
 
-// ---------------------------------------------------------------------------
-// texinfo: events() vs parse(), real and passing (including Event::Title for
-// @settitle — see crates/formats/texinfo/src/events.rs). StreamingParser and
-// the streaming Writer are both buffer-until-finish wrappers (see their own
-// module docs in crates/formats/texinfo/src/batch.rs and writer.rs, which
-// self-report "Memory usage is O(full input)" / "buffers all events,
-// reconstructs the AST, then emits") rather than genuine incremental
-// implementations; tracked as KnownFailure entries. (The @settitle-dropping
-// bug that used to additionally afflict the streaming writer is fixed:
-// Event::Title now carries the title through events()/StreamingParser/
-// Writer; only the buffer-until-finish incrementality gap remains open.)
-// ---------------------------------------------------------------------------
-
-fn texinfo_ast_to_events(doc: &texinfo::TexinfoDoc) -> Vec<texinfo::events::Event<'static>> {
+/// The events that `doc` stands for, derived without the crate's own writer or walker.
+fn ast_to_events(doc: &texinfo::TexinfoDoc) -> Vec<OwnedEvent> {
     let mut out = Vec::new();
-    if let Some(title) = &doc.title {
-        out.push(texinfo::events::Event::Title(title.clone()));
-    }
-    for b in &doc.blocks {
-        texinfo_block_events(b, &mut out);
-    }
+    block_events(&doc.blocks, &mut out);
     out
 }
 
-fn texinfo_block_events(b: &texinfo::Block, out: &mut Vec<texinfo::events::Event<'static>>) {
-    use std::borrow::Cow;
-    use texinfo::Block;
-    use texinfo::events::Event;
-    match b {
-        Block::Heading {
-            level,
-            kind,
-            inlines,
-            ..
-        } => {
-            out.push(Event::StartHeading {
-                level: *level,
-                kind: kind.clone(),
-            });
-            for i in inlines {
-                texinfo_inline_events(i, out);
+fn own(s: &str) -> Cow<'static, str> {
+    Cow::Owned(s.to_string())
+}
+
+fn block_events(blocks: &[Block], out: &mut Vec<OwnedEvent>) {
+    for block in blocks {
+        match block {
+            Block::Heading {
+                level,
+                kind,
+                inlines,
+                ..
+            } => {
+                let (level, kind) = (*level, *kind);
+                out.push(Event::StartHeading { level, kind });
+                inline_events(inlines, out);
+                out.push(Event::EndHeading);
             }
-            out.push(Event::EndHeading);
-        }
-        Block::Paragraph { inlines, .. } => {
-            out.push(Event::StartParagraph);
-            for i in inlines {
-                texinfo_inline_events(i, out);
+            Block::Paragraph { inlines, .. } => {
+                out.push(Event::StartParagraph);
+                inline_events(inlines, out);
+                out.push(Event::EndParagraph);
             }
-            out.push(Event::EndParagraph);
-        }
-        Block::CodeBlock {
-            variant, content, ..
-        } => {
-            out.push(Event::CodeBlock {
-                variant: variant.clone(),
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Blockquote { children, .. } => {
-            out.push(Event::StartBlockquote);
-            for c in children {
-                texinfo_block_events(c, out);
+            Block::Preformatted { inlines, .. } => {
+                out.push(Event::StartPreformatted);
+                inline_events(inlines, out);
+                out.push(Event::EndPreformatted);
             }
-            out.push(Event::EndBlockquote);
-        }
-        Block::List { ordered, items, .. } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                out.push(Event::StartListItem);
-                for i in item {
-                    texinfo_inline_events(i, out);
+            Block::Environment {
+                command,
+                argument,
+                children,
+                ..
+            } => {
+                out.push(Event::StartEnvironment { command: *command });
+                if !argument.is_empty() {
+                    out.push(Event::StartArgument);
+                    inline_events(argument, out);
+                    out.push(Event::EndArgument);
                 }
-                out.push(Event::EndListItem);
+                block_events(children, out);
+                out.push(Event::EndEnvironment);
             }
-            out.push(Event::EndList);
-        }
-        Block::DefinitionList { items, .. } => {
-            out.push(Event::StartDefinitionList);
-            for (term, desc) in items {
-                out.push(Event::StartDefinitionTerm);
-                for i in term {
-                    texinfo_inline_events(i, out);
-                }
-                out.push(Event::EndDefinitionTerm);
-                out.push(Event::StartDefinitionDesc);
-                for db in desc {
-                    texinfo_block_events(db, out);
-                }
-                out.push(Event::EndDefinitionDesc);
-            }
-            out.push(Event::EndDefinitionList);
-        }
-        Block::Table { rows, .. } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow {
-                    is_header: row.is_header,
+            Block::List {
+                ordered,
+                marker,
+                lead,
+                items,
+                ..
+            } => {
+                out.push(Event::StartList {
+                    ordered: *ordered,
+                    marker: marker.as_deref().map(own),
                 });
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell);
-                    for i in cell {
-                        texinfo_inline_events(i, out);
+                block_events(lead, out);
+                for item in items {
+                    out.push(Event::StartListItem);
+                    block_events(&item.children, out);
+                    out.push(Event::EndListItem);
+                }
+                out.push(Event::EndList);
+            }
+            Block::DefinitionList {
+                command,
+                format,
+                lead,
+                items,
+                ..
+            } => {
+                out.push(Event::StartDefinitionList {
+                    command: *command,
+                    format: own(format),
+                });
+                block_events(lead, out);
+                for item in items {
+                    out.push(Event::StartDefinitionItem);
+                    for term in &item.terms {
+                        block_events(&term.before, out);
+                        out.push(Event::StartDefinitionTerm { itemx: term.itemx });
+                        inline_events(&term.inlines, out);
+                        out.push(Event::EndDefinitionTerm);
                     }
-                    out.push(Event::EndTableCell);
+                    block_events(&item.children, out);
+                    out.push(Event::EndDefinitionItem);
                 }
-                out.push(Event::EndTableRow);
+                out.push(Event::EndDefinitionList);
             }
-            out.push(Event::EndTable);
-        }
-        Block::Menu { entries, .. } => {
-            out.push(Event::StartMenu);
-            for e in entries {
-                out.push(Event::MenuEntry {
-                    node: e.node.clone(),
-                    description: e.description.clone(),
+            Block::Table {
+                columns,
+                lead,
+                rows,
+                ..
+            } => {
+                out.push(Event::StartTable {
+                    columns: own(columns),
                 });
+                block_events(lead, out);
+                for row in rows {
+                    let is_header = row.is_header;
+                    out.push(Event::StartTableRow { is_header });
+                    for cell in &row.cells {
+                        out.push(Event::StartTableCell);
+                        block_events(&cell.children, out);
+                        out.push(Event::EndTableCell);
+                    }
+                    out.push(Event::EndTableRow);
+                }
+                out.push(Event::EndTable);
             }
-            out.push(Event::EndMenu);
-        }
-        Block::HorizontalRule { .. } => out.push(Event::HorizontalRule),
-        Block::RawBlock {
-            environment,
-            content,
-            ..
-        } => out.push(Event::RawBlock {
-            environment: environment.clone(),
-            content: content.clone(),
-        }),
-        Block::Float {
-            float_type,
-            label,
-            children,
-            ..
-        } => {
-            out.push(Event::StartFloat {
-                float_type: float_type.clone(),
-                label: label.clone(),
-            });
-            for c in children {
-                texinfo_block_events(c, out);
+            Block::MenuEntry {
+                name,
+                node,
+                separator,
+                description,
+                ..
+            } => {
+                out.push(Event::StartMenuEntry {
+                    name: name.as_deref().map(own),
+                    node: own(node),
+                    separator: own(separator),
+                });
+                inline_events(description, out);
+                out.push(Event::EndMenuEntry);
             }
-            out.push(Event::EndFloat);
+            Block::RawBlock {
+                command,
+                argument,
+                content,
+                ..
+            } => {
+                out.push(Event::StartRawBlock {
+                    command: *command,
+                    argument: own(argument),
+                });
+                if !content.is_empty() {
+                    out.push(Event::RawText(own(content)));
+                }
+                out.push(Event::EndRawBlock);
+            }
+            Block::Directive { name, argument, .. } => out.push(Event::Directive {
+                name: own(name),
+                argument: own(argument),
+            }),
+            Block::Conditional {
+                command, argument, ..
+            } => out.push(Event::Conditional {
+                command: *command,
+                argument: argument.as_deref().map(own),
+            }),
+            Block::TextLine {
+                command, inlines, ..
+            } => {
+                out.push(Event::StartTextLine {
+                    command: own(command),
+                });
+                inline_events(inlines, out);
+                out.push(Event::EndTextLine);
+            }
         }
-        Block::NoIndent { .. } => out.push(Event::NoIndent),
     }
 }
 
-fn texinfo_inline_events(i: &texinfo::Inline, out: &mut Vec<texinfo::events::Event<'static>>) {
-    use std::borrow::Cow;
-    use texinfo::Inline;
-    use texinfo::events::Event;
-    match i {
-        Inline::Text(s, _) => out.push(Event::Text(Cow::Owned(s.clone()))),
-        Inline::Strong(c, _) => {
-            out.push(Event::StartStrong);
-            for x in c {
-                texinfo_inline_events(x, out);
+fn inline_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
+    for inline in inlines {
+        match inline {
+            Inline::Text(s, _) => out.push(Event::Text(own(s))),
+            Inline::Styled {
+                style, children, ..
+            } => {
+                out.push(Event::StartStyled { style: *style });
+                inline_events(children, out);
+                out.push(Event::EndStyled);
             }
-            out.push(Event::EndStrong);
-        }
-        Inline::Emphasis(c, _) => {
-            out.push(Event::StartEmphasis);
-            for x in c {
-                texinfo_inline_events(x, out);
+            Inline::Command { command, args, .. } => {
+                out.push(Event::StartCommand { command: *command });
+                for (n, arg) in args.iter().enumerate() {
+                    if n > 0 {
+                        out.push(Event::NextArgument);
+                    }
+                    inline_events(arg, out);
+                }
+                out.push(Event::EndCommand);
             }
-            out.push(Event::EndEmphasis);
-        }
-        Inline::Code(s, _) => out.push(Event::InlineCode(Cow::Owned(s.clone()))),
-        Inline::Var(c, _) => {
-            out.push(Event::StartVar);
-            for x in c {
-                texinfo_inline_events(x, out);
+            Inline::Note {
+                command, children, ..
+            } => {
+                out.push(Event::StartNote { command: *command });
+                block_events(children, out);
+                out.push(Event::EndNote);
             }
-            out.push(Event::EndVar);
-        }
-        Inline::File(s, _) => out.push(Event::File(Cow::Owned(s.clone()))),
-        Inline::Command(s, _) => out.push(Event::Command(Cow::Owned(s.clone()))),
-        Inline::Option(s, _) => out.push(Event::Option(Cow::Owned(s.clone()))),
-        Inline::Env(s, _) => out.push(Event::Env(Cow::Owned(s.clone()))),
-        Inline::Samp(s, _) => out.push(Event::Samp(Cow::Owned(s.clone()))),
-        Inline::Kbd(s, _) => out.push(Event::Kbd(Cow::Owned(s.clone()))),
-        Inline::Key(s, _) => out.push(Event::Key(Cow::Owned(s.clone()))),
-        Inline::Dfn(c, _) => {
-            out.push(Event::StartDfn);
-            for x in c {
-                texinfo_inline_events(x, out);
+            Inline::Accent {
+                accent,
+                braced,
+                children,
+                ..
+            } => {
+                let (accent, braced) = (*accent, *braced);
+                out.push(Event::StartAccent { accent, braced });
+                inline_events(children, out);
+                out.push(Event::EndAccent);
             }
-            out.push(Event::EndDfn);
-        }
-        Inline::Cite(s, _) => out.push(Event::Cite(Cow::Owned(s.clone()))),
-        Inline::Acronym {
-            abbrev, expansion, ..
-        } => out.push(Event::Acronym {
-            abbrev: abbrev.clone(),
-            expansion: expansion.clone(),
-        }),
-        Inline::Abbr {
-            abbrev, expansion, ..
-        } => out.push(Event::Abbr {
-            abbrev: abbrev.clone(),
-            expansion: expansion.clone(),
-        }),
-        Inline::Roman(s, _) => out.push(Event::Roman(Cow::Owned(s.clone()))),
-        Inline::SmallCaps(s, _) => out.push(Event::SmallCaps(Cow::Owned(s.clone()))),
-        Inline::DirectItalic(c, _) => {
-            out.push(Event::StartDirectItalic);
-            for x in c {
-                texinfo_inline_events(x, out);
+            Inline::Symbol(kind, _) => out.push(Event::Symbol(*kind)),
+            Inline::Verb {
+                delimiter, content, ..
+            } => out.push(Event::Verb {
+                delimiter: *delimiter,
+                content: own(content),
+            }),
+            Inline::Raw {
+                command, content, ..
+            } => out.push(Event::Raw {
+                command: *command,
+                content: own(content),
+            }),
+            Inline::Group { children, .. } => {
+                out.push(Event::StartGroup);
+                inline_events(children, out);
+                out.push(Event::EndGroup);
             }
-            out.push(Event::EndDirectItalic);
-        }
-        Inline::DirectBold(c, _) => {
-            out.push(Event::StartDirectBold);
-            for x in c {
-                texinfo_inline_events(x, out);
+            Inline::Unknown { name, children, .. } => {
+                out.push(Event::StartUnknown {
+                    name: own(name),
+                    braced: children.is_some(),
+                });
+                if let Some(children) = children {
+                    inline_events(children, out);
+                    out.push(Event::EndUnknown);
+                }
             }
-            out.push(Event::EndDirectBold);
-        }
-        Inline::DirectTypewriter(s, _) => {
-            out.push(Event::DirectTypewriter(Cow::Owned(s.clone())));
-        }
-        Inline::Link { url, children, .. } => {
-            out.push(Event::StartLink { url: url.clone() });
-            for x in children {
-                texinfo_inline_events(x, out);
+            Inline::Directive { name, argument, .. } => out.push(Event::Directive {
+                name: own(name),
+                argument: own(argument),
+            }),
+            Inline::Conditional {
+                command, argument, ..
+            } => out.push(Event::Conditional {
+                command: *command,
+                argument: argument.as_deref().map(own),
+            }),
+            Inline::TextLine {
+                command, children, ..
+            } => {
+                out.push(Event::StartTextLine {
+                    command: own(command),
+                });
+                inline_events(children, out);
+                out.push(Event::EndTextLine);
             }
-            out.push(Event::EndLink);
+            Inline::LineBreak { .. } => out.push(Event::LineBreak),
+            Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
         }
-        Inline::Image {
-            file,
-            width,
-            height,
-            alt,
-            extension,
-            ..
-        } => out.push(Event::Image {
-            file: file.clone(),
-            width: width.clone(),
-            height: height.clone(),
-            alt: alt.clone(),
-            extension: extension.clone(),
-        }),
-        Inline::Superscript(c, _) => {
-            out.push(Event::StartSuperscript);
-            for x in c {
-                texinfo_inline_events(x, out);
-            }
-            out.push(Event::EndSuperscript);
-        }
-        Inline::Subscript(c, _) => {
-            out.push(Event::StartSubscript);
-            for x in c {
-                texinfo_inline_events(x, out);
-            }
-            out.push(Event::EndSubscript);
-        }
-        Inline::LineBreak { .. } => out.push(Event::LineBreak),
-        Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
-        Inline::FootnoteDef { content, .. } => {
-            out.push(Event::StartFootnoteDef);
-            for x in content {
-                texinfo_inline_events(x, out);
-            }
-            out.push(Event::EndFootnoteDef);
-        }
-        Inline::CrossRef {
-            kind, node, text, ..
-        } => out.push(Event::CrossRef {
-            kind: kind.clone(),
-            node: node.clone(),
-            text: text.clone(),
-        }),
-        Inline::Anchor { name, .. } => out.push(Event::Anchor { name: name.clone() }),
-        Inline::NoBreak(s, _) => out.push(Event::NoBreak(Cow::Owned(s.clone()))),
-        Inline::Email { address, text, .. } => out.push(Event::Email {
-            address: address.clone(),
-            text: text.clone(),
-        }),
-        Inline::Symbol(kind, _) => out.push(Event::Symbol(kind.clone())),
     }
+}
+
+/// Join the events of one text: `events()` gives preformatted and raw text line by line.
+fn coalesce(events: impl Iterator<Item = OwnedEvent>) -> Vec<OwnedEvent> {
+    let mut out: Vec<OwnedEvent> = Vec::new();
+    for event in events {
+        match (out.last_mut(), event) {
+            (Some(Event::Text(last)), Event::Text(more))
+            | (Some(Event::RawText(last)), Event::RawText(more)) => last.to_mut().push_str(&more),
+            (_, event) => out.push(event),
+        }
+    }
+    out
 }
 
 #[test]
@@ -311,8 +295,8 @@ fn texinfo_events_equals_ast_projection_over_all_fixtures() {
         };
         let input = std::fs::read_to_string(&input_path).expect("read fixture input");
         let (doc, _diags) = texinfo::parse(&input);
-        let expected = texinfo_ast_to_events(&doc);
-        let actual: Vec<_> = texinfo::events::events(&input).collect();
+        let expected = ast_to_events(&doc);
+        let actual = coalesce(texinfo::events(&input).map(Event::into_owned));
         assert_eq!(
             expected,
             actual,
@@ -327,26 +311,7 @@ fn texinfo_events_equals_ast_projection_over_all_fixtures() {
     );
 }
 
-/// `StreamingParser` now processes input in logical top-level units (a
-/// paragraph, heading, or `@directive ... @end directive` environment —
-/// see `crates/formats/texinfo/src/batch.rs`'s module docs), flushing each
-/// unit to the handler as soon as its boundary is confirmed, rather than
-/// buffering the whole document until `finish()`. This check verifies the
-/// final event sequence still matches `events()` under adversarial chunking
-/// over the whole fixture suite.
-///
-/// The separate "does `feed()` alone deliver anything before `finish()`"
-/// incrementality probe that used to live in this function was removed: it
-/// asserted non-empty delivery after feeding half of *every* fixture's
-/// bytes, which is not actually a valid general property — a fixture that
-/// is a single short paragraph (no blank line, no directive) legitimately
-/// delivers nothing until its one unit completes, same as `rst-fmt` and
-/// `org-fmt`'s equivalent per-block streaming parsers. That probe is
-/// replaced by `texinfo_streaming_parser_delivers_events_incrementally`
-/// below, a deterministic synthetic-input check (not fixture-dependent, same
-/// pattern as the crate's own `test_streaming_parser_delivers_before_finish`
-/// unit test) that feeds a *complete* leading unit and checks it is
-/// delivered before `finish()`.
+/// `StreamingParser` gives the events of `events()`, however the input is divided.
 #[test]
 fn texinfo_streaming_parser_matches_events_under_adversarial_chunking() {
     let root = fixtures_root().join("texinfo");
@@ -365,7 +330,8 @@ fn texinfo_streaming_parser_matches_events_under_adversarial_chunking() {
         let Ok(input_str) = std::str::from_utf8(&input) else {
             continue;
         };
-        let bulk: Vec<texinfo::OwnedEvent> = texinfo::events::events(input_str).collect();
+        let bulk: Vec<texinfo::OwnedEvent> =
+            texinfo::events(input_str).map(Event::into_owned).collect();
         checked += 1;
 
         for (chunking_name, chunks) in adversarial_chunkings(&input) {
@@ -391,14 +357,7 @@ fn texinfo_streaming_parser_matches_events_under_adversarial_chunking() {
     assert_or_known_failure("texinfo", "streaming_parser", result);
 }
 
-/// Deterministic incrementality probe: feeding a complete leading unit (a
-/// heading followed by its terminating blank line) must deliver its events
-/// to the handler before `finish()` is ever called, and before the second,
-/// much larger paragraph that follows is fed at all. This proves `feed()`
-/// advances real per-unit parser state rather than buffering the whole
-/// input — the defect the pre-fix `texinfo::batch::StreamingParser` had
-/// (buffering into a `Vec<u8>` and only calling `events()` inside
-/// `finish()`).
+/// A complete heading reaches the handler before `finish()`, and before what follows it is fed.
 #[test]
 fn texinfo_streaming_parser_delivers_events_incrementally() {
     use std::cell::RefCell;
@@ -421,9 +380,6 @@ fn texinfo_streaming_parser_delivers_events_incrementally() {
             .any(|e| matches!(e, texinfo::OwnedEvent::StartHeading { .. }))
     );
 
-    // A second, much larger unit fed afterward — but not yet completed by a
-    // terminating blank line — must not retroactively change what was
-    // already delivered for the first.
     let before = delivered.borrow().len();
     parser.feed(&"word ".repeat(10_000).into_bytes());
     assert_eq!(
@@ -437,13 +393,7 @@ fn texinfo_streaming_parser_delivers_events_incrementally() {
     assert!(delivered.borrow().len() > before);
 }
 
-/// `Writer` writes straight through to a single shared output buffer per
-/// event (mirroring `rst-fmt`'s `Writer` design — see
-/// `crates/formats/texinfo/src/writer.rs`'s module doc), not a
-/// buffer-then-reconstruct-the-AST fake streaming writer. This checks
-/// content is byte-identical to `emit()` over all fixtures, including
-/// `@settitle` (carried via `Event::Title`), and that bytes reach the sink
-/// before `finish()` is called.
+/// The streaming `Writer` gives the bytes of `emit()`, and passes on some before `finish()`.
 #[test]
 fn texinfo_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
     let root = fixtures_root().join("texinfo");
@@ -463,7 +413,7 @@ fn texinfo_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         let built = texinfo::emit(&doc);
 
         let mut w = texinfo::Writer::new(Vec::<u8>::new());
-        for e in texinfo::events::events(&input) {
+        for e in texinfo::events(&input) {
             w.write_event(e);
         }
         let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
@@ -481,10 +431,6 @@ fn texinfo_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         "expected to check a substantial number of texinfo fixtures, got {checked}"
     );
 
-    // Incrementality probe: a byte-identical final result (checked above)
-    // only proves the *content* is right, not that the writer is genuinely
-    // streaming. Feed several complete events (well short of finish()) and
-    // check whether any bytes have already reached the sink.
     if result.is_ok() {
         let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
         let mut w = texinfo::Writer::new(ObservableSink(observed.clone()));
@@ -500,15 +446,7 @@ fn texinfo_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
-            result = Err(
-                "Writer wrote zero bytes to the sink after 6 complete write_event() calls (a \
-                 full heading + paragraph) and before finish() — texinfo::writer::Writer \
-                 buffers all events into a Vec<OwnedEvent> and only reconstructs the AST + \
-                 calls emit() inside finish() (crates/formats/texinfo/src/writer.rs), so it is \
-                 not a genuine incremental streaming writer despite content round-tripping \
-                 correctly"
-                    .to_string(),
-            );
+            result = Err("Writer wrote nothing to the sink before finish()".to_string());
         }
     }
     assert_or_known_failure("texinfo", "streaming_writer", result);

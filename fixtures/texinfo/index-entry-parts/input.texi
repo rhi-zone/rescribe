@@ -1,0 +1,4 @@
+Text
+@cindex a @subentry b@sortas{z}
+@cindex c @seealso{d} @seeentry{e}
+more

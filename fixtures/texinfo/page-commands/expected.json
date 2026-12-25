@@ -1,0 +1,12 @@
+{
+  "description": "Commands for space and pages end the paragraph and are kept as raw Texinfo",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 6 },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "texinfo", "content": "@sp 2\n" } },
+    { "path": "/2", "kind": "paragraph" },
+    { "path": "/3", "kind": "raw_block", "props": { "content": "@page\n" } },
+    { "path": "/4", "kind": "raw_block", "props": { "content": "@need 100\n" } },
+    { "path": "/5", "kind": "raw_block", "props": { "content": "@vskip 1in\n" } }
+  ]
+}

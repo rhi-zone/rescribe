@@ -1,0 +1,8 @@
+{
+  "description": "@ftable and @vtable are tables that index their terms",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "props": { "texinfo:command": "ftable" }, "children_count": 2 },
+    { "path": "/1", "kind": "definition_list", "props": { "texinfo:command": "vtable" }, "children_count": 2 }
+  ]
+}

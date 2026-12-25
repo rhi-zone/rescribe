@@ -1,0 +1,15 @@
+@cartouche
+A
+@end cartouche
+@flushleft
+B
+@end flushleft
+@flushright
+C
+@end flushright
+@raggedright
+D
+@end raggedright
+@group
+E
+@end group

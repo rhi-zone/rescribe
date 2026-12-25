@@ -1,0 +1,5 @@
+one
+@ifset A
+two
+@end ifset
+three

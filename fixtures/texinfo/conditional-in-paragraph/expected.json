@@ -1,0 +1,11 @@
+{
+  "description": "A conditional does not divide the paragraph it is in",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/2", "kind": "span", "props": { "texinfo:command": "ifset", "texinfo:argument": "A" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "two" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "three" } }
+  ]
+}

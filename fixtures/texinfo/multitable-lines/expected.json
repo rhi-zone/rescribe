@@ -1,0 +1,10 @@
+{
+  "description": "Line breaks are not special in a @multitable, and @tab may start a line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 1 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_cell", "children_count": 3 },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "two" } }
+  ]
+}

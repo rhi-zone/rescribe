@@ -1,0 +1,10 @@
+{
+  "description": "In a definition line the category is text, in which -- is a dash; types, the name and typed arguments are code",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "props": { "texinfo:command": "deftypefn" }, "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "A\u2013b C" } },
+    { "path": "/0/0/1", "kind": "text", "props": { "content": " t--t n--n a--a" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "A\u2013b n--n a\u2013a" } }
+  ]
+}

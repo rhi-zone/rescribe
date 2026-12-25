@@ -1,0 +1,7 @@
+{
+  "description": "In a raw formatter block, @@ stands for @; the rest is as it stands",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<a href=\"mailto:x@y.z\">&amp; {b}</a>" } }
+  ]
+}

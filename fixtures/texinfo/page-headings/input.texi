@@ -1,0 +1,6 @@
+@everyheading A @| B
+@everyfooting C
+@evenheading A
+@evenfooting B
+@oddheading C
+@oddfooting D

@@ -1,0 +1,8 @@
+{
+  "description": "Braces nest inside @math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "a^{b_{c}} < 1" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

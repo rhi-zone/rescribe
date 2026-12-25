@@ -1,0 +1,7 @@
+{
+  "description": "The argument of @enumerate is the first number or letter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 3, "list_style": "lower-alpha" } }
+  ]
+}

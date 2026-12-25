@@ -1,0 +1,8 @@
+{
+  "description": "Nothing is special inside @verb but its delimiter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "code", "props": { "content": "@{}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " here." } }
+  ]
+}

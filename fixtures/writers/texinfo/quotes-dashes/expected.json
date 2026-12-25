@@ -1,0 +1,4 @@
+{
+  "description": "Dashes in text are written so that they stay as they are; typographic characters use the ASCII conventions",
+  "output_contains": ["``q''", "a-@U{002D}b---c", "@code{d--e}"]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "A definition command gives a term and its description; braces group words",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "props": { "texinfo:command": "deffn" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "definition_term" },
+    { "path": "/0/0/0", "kind": "span" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Interactive Command" } },
+    { "path": "/0/0/1", "kind": "text", "props": { "content": " forward-word count" } },
+    { "path": "/0/1", "kind": "definition_desc", "children_count": 1 }
+  ]
+}

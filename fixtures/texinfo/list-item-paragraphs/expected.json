@@ -1,0 +1,10 @@
+{
+  "description": "A list item may have several paragraphs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/1", "kind": "paragraph" }
+  ]
+}

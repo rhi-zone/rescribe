@@ -1,0 +1,3 @@
+One
+@cindex entry @code{e}
+two.

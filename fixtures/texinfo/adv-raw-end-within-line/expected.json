@@ -1,0 +1,9 @@
+{
+  "description": "@end html closes its block even if it does not start its line",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<b>x</b>" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 1 } }
+  ]
+}

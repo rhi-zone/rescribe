@@ -1,0 +1,12 @@
+\input texinfo
+@setfilename a.info
+@copying
+Free.
+@end copying
+@titlepage
+@title T
+@author A @c who
+@end titlepage
+@include b.texi
+@bye
+Not read.

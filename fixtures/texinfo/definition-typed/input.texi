@@ -1,0 +1,5 @@
+@deftypefn {A--b C} t--t n--n a--a
+Do.
+@end deftypefn
+@deffn A--b n--n a--a
+@end deffn
