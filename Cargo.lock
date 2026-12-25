@@ -1022,10 +1022,11 @@ name = "fb2-fmt"
 version = "0.1.0"
 dependencies = [
  "base64",
- "quick-xml 0.39.4",
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
+ "xml-entities",
 ]
 
 [[package]]
@@ -4398,6 +4399,7 @@ name = "tsv-fmt"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-format-api",
  "rescribe-std",
 ]
 

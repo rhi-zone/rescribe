@@ -1,0 +1,5 @@
+{
+  "description": "The history of the file becomes the text of fb2:document-info:history, with a space between paragraphs",
+  "metadata": { "fb2:document-info:history": "1.0 scanned 1.1 fixed" },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "<code> has mixed content in the schema; with markup inside it becomes a span with fb2:type code, since a code node holds only a string",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "span", "props": { "fb2:type": "code" } },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "let " } },
+    { "path": "/0/0/0/0/1", "kind": "strong" }
+  ]
+}

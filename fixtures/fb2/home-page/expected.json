@@ -1,0 +1,8 @@
+{
+  "description": "The home page and email of an author are not part of the name; they are kept in the fb2:head metadata",
+  "metadata": {
+    "author": "N",
+    "fb2:head": "<FictionBook><description><title-info><author><nickname>N</nickname><home-page>https://example.org</home-page><email>n@example.org</email></author></title-info></description></FictionBook>"
+  },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

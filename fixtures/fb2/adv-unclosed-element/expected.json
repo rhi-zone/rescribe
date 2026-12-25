@@ -1,0 +1,10 @@
+{
+  "description": "an end tag closes the elements left open inside the one it names",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/0/0/1", "kind": "strong" },
+    { "path": "/0/0/0/1/0", "kind": "text", "props": { "content": "two" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "three" } }
+  ]
+}

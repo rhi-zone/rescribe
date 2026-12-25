@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <body>
+    <section>
+      <table>
+        <tr><th colspan="2">Wide</th></tr>
+        <tr><td rowspan="2" valign="top">Tall</td><td>Cell</td></tr>
+      </table>
+    </section>
+  </body>
+</FictionBook>

@@ -1,10 +1,10 @@
 {
-  "description": "a section-level <annotation> (Section.annotation, distinct from title-info's) becomes a blockquote with fb2:type annotation, placed before the section's own content",
+  "description": "a section-level <annotation> (Section.annotation, distinct from title-info's) becomes a div with fb2:type annotation, placed before the section's own content",
   "category": "happy",
   "assertions": [
     { "path": "/0",         "kind": "div" },
     { "path": "/0/0",       "kind": "div" },
-    { "path": "/0/0/0",     "kind": "blockquote", "props": { "fb2:type": "annotation" } },
+    { "path": "/0/0/0",     "kind": "div", "props": { "fb2:type": "annotation" } },
     { "path": "/0/0/0/0",   "kind": "paragraph" },
     { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "A short summary of this section." } },
     { "path": "/0/0/1",     "kind": "paragraph" },

@@ -1,6 +1,6 @@
 {
-  "description": "custom-info element with info-type attribute is present in source; document parses without error",
-  "metadata": { "title": "Custom Info Test" },
+  "description": "custom-info becomes fb2:custom-info:<info-type>",
+  "metadata": { "title": "Custom Info Test", "fb2:custom-info:production-notes": "Converted from Word document." },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

@@ -1,80 +1,121 @@
-//! FictionBook 2 (FB2) tokenizer, AST, and builder.
+//! FictionBook 2 (FB2): readers, document tree and writers.
 //!
-//! A standalone crate with **no rescribe dependency by default**. The
-//! optional `rescribe` feature (default off) adds `crate::rescribe::{parse,
-//! emit}`, a thin adapter that translates `fb2_fmt::FictionBook` to and
-//! from rescribe's `Document` IR.
+//! ```
+//! use fb2_fmt::{Emit, Events, FictionBook, Parse, StreamingParse, StreamingWrite};
 //!
-//! # API layers
+//! let input = b"<FictionBook><body><section><p>Hello</p></section></body></FictionBook>";
 //!
-//! `FictionBook` implements all five shared `rescribe-format-api` traits —
-//! its native reader/writer functions already took `&[u8]`/returned
-//! `Vec<u8>`, so the trait impls are thin, direct wrappers with no
-//! signature-mismatch work:
+//! // The whole tree.
+//! let (book, diagnostics) = FictionBook::parse(input);
+//! assert!(diagnostics.is_empty());
+//! assert_eq!(book.bodies().next().unwrap().text(), "Hello");
+//! let bytes = book.emit();
 //!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, Parse, StreamingParse, StreamingWrite};
+//! // Events pulled from memory, written as they come.
+//! let mut writer = FictionBook::writer(Vec::new());
+//! for event in FictionBook::events(input) {
+//!     writer.write_event(event)?;
+//! }
+//! assert_eq!(writer.finish()?, bytes);
 //!
-//! // AST reader
-//! let (fb, diags): (FictionBook, Vec<Diagnostic>) = FictionBook::parse(input);
-//!
-//! // Streaming reader — true incremental XML parsing
-//! let it: EventIter = FictionBook::events(input);
-//!
-//! // Batch reader — chunk-driven
-//! let mut p = FictionBook::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
-//!
-//! // Builder writer
-//! let bytes: Vec<u8> = fb.emit();
-//!
-//! // Streaming writer
-//! let mut w = FictionBook::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish();
+//! // Events pushed to a handler from input that arrives in chunks.
+//! let mut events = Vec::new();
+//! let mut parser = FictionBook::streaming_parser(|event| events.push(event));
+//! for chunk in input.chunks(7) {
+//!     parser.feed(chunk);
+//! }
+//! parser.finish();
+//! assert!(events.into_iter().eq(FictionBook::events(input)));
+//! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! `parse_str` (takes `&str`, skips the UTF-8 check `Parse::parse` implies)
-//! remains a separate, documented entry point alongside the trait methods,
-//! matching `commonmark-fmt`'s precedent for a materially different
-//! contract.
+//! # Limits
+//!
+//! - Input is read in the encoding its XML declaration names, if WHATWG's Encoding Standard has it;
+//!   others are diagnosed.
+//! - References to entities that the doctype declares as plain text are expanded, up to 16 MiB in
+//!   total. Others stay in the text.
+//! - Only [`Parse::parse`] diagnoses invalid base64 data in a `<binary>`.
+//! - Text and elements outside the root element stay outside it, so the output has them there too.
+//! - Comparing, cloning and debug-printing a tree recurse once per nesting level. Reading,
+//!   writing and dropping one don't.
+//!
+//! The `rescribe` feature adds `rescribe::{parse, parse_bytes, emit}`, which translate to and from
+//! rescribe's `Document`.
 
 pub mod ast;
+#[cfg(feature = "reader-batch")]
+mod batch;
+#[cfg(feature = "writer-builder")]
 mod emit;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod encoding;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod entities;
 mod events;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod machine;
+mod metadata;
+#[cfg(feature = "reader-ast")]
 mod parse;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
+#[cfg(any(feature = "writer-streaming", feature = "writer-builder"))]
 pub mod writer;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch",
+    feature = "writer-streaming",
+    feature = "writer-builder"
+))]
+mod xml;
 
 pub use ast::*;
-pub use events::{Event, EventIter, StreamingParser};
+#[cfg(feature = "reader-batch")]
+pub use batch::StreamingParser;
+#[cfg(feature = "writer-builder")]
+pub use emit::fragment_to_xml;
+#[cfg(feature = "reader-streaming")]
+pub use events::EventIter;
+pub use events::{Event, OwnedEvent, TreeEvents};
+pub use metadata::{Author, Date, PublishInfo, Series};
+#[cfg(feature = "reader-ast")]
 pub use parse::parse_str;
 pub use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
+#[cfg(any(feature = "writer-streaming", feature = "writer-builder"))]
 pub use writer::Writer;
 
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `FictionBook` implements the shared API-mode traits directly — no
-// parallel free functions (`fb2_fmt::parse(..)`, `fb2_fmt::emit(..)`, ...)
-// exist alongside them. `parse_str` stays public (materially different
-// contract: str input).
-
+#[cfg(feature = "reader-ast")]
 impl Parse for FictionBook {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
         parse::parse(input)
     }
 }
 
+/// Writes any tree: what XML can't represent, and [`Writer`] rejects, is replaced.
+#[cfg(feature = "writer-builder")]
 impl Emit for FictionBook {
     fn emit(&self) -> Vec<u8> {
         emit::emit(self)
     }
 }
 
+#[cfg(feature = "reader-streaming")]
 impl Events for FictionBook {
-    type Event<'a> = Event;
+    type Event<'a> = Event<'a>;
     type EventIter<'a> = EventIter<'a>;
 
     fn events(input: &[u8]) -> EventIter<'_> {
@@ -82,15 +123,17 @@ impl Events for FictionBook {
     }
 }
 
+#[cfg(feature = "reader-batch")]
 impl StreamingParse for FictionBook {
-    type Event = Event;
-    type Parser<H: Handler<Event>> = StreamingParser<H>;
+    type Event = OwnedEvent;
+    type Parser<H: Handler<OwnedEvent>> = StreamingParser<H>;
 
-    fn streaming_parser<H: Handler<Event>>(handler: H) -> StreamingParser<H> {
+    fn streaming_parser<H: Handler<OwnedEvent>>(handler: H) -> StreamingParser<H> {
         StreamingParser::new(handler)
     }
 }
 
+#[cfg(feature = "writer-streaming")]
 impl StreamingWrite for FictionBook {
     type Writer<W: std::io::Write> = Writer<W>;
 
@@ -99,39 +142,11 @@ impl StreamingWrite for FictionBook {
     }
 }
 
-#[cfg(test)]
-mod whitespace_tests {
-    use crate::ast::*;
-    use crate::{Emit as _, Parse as _};
-
-    fn roundtrip_inline(el: InlineElement) -> InlineElement {
-        let mut fb = FictionBook::default();
-        let section = Section {
-            content: vec![SectionContent::Para(vec![el])],
-            ..Default::default()
-        };
-        fb.bodies.push(Body {
-            section: vec![section],
-            ..Default::default()
-        });
-        let bytes = fb.emit();
-        let (fb2, _) = FictionBook::parse(&bytes);
-        match &fb2.bodies[0].section[0].content[0] {
-            SectionContent::Para(inlines) => inlines[0].clone(),
-            _ => panic!("not para"),
-        }
-    }
-
-    #[test]
-    fn code_preserves_leading_space() {
-        // Regression: <code> content was trimmed during parse, dropping leading spaces.
-        let result = roundtrip_inline(InlineElement::Code(" hello".to_string()));
-        assert_eq!(result, InlineElement::Code(" hello".to_string()));
-    }
-
-    #[test]
-    fn code_preserves_trailing_space() {
-        let result = roundtrip_inline(InlineElement::Code("hello ".to_string()));
-        assert_eq!(result, InlineElement::Code("hello ".to_string()));
-    }
-}
+#[cfg(all(
+    test,
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch",
+    feature = "writer-builder"
+))]
+mod tests;

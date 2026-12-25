@@ -1,6 +1,6 @@
 {
-  "description": "coverpage with image in title-info is present in source; document parses without error",
-  "metadata": { "title": "Illustrated Book" },
+  "description": "the coverpage becomes fb2:title-info:coverpage, the id of its image",
+  "metadata": { "title": "Illustrated Book", "fb2:title-info:coverpage": "cover" },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

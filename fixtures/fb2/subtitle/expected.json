@@ -1,8 +1,8 @@
 {
-  "description": "FB2 subtitle element becomes a heading with level 4; section title becomes heading level 1",
+  "description": "FB2 subtitle element becomes a heading of the level of its section; a section title directly in the body is level 2, since level 1 is the title of the body",
   "assertions": [
-    { "path": "/0/0/0", "kind": "heading", "props": { "level": 1 } },
-    { "path": "/0/0/1", "kind": "heading", "props": { "level": 4 } },
+    { "path": "/0/0/0", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/0/0/1", "kind": "heading", "props": { "level": 2 } },
     { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Chapter Subtitle" } },
     { "path": "/0/0/2", "kind": "paragraph" }
   ]

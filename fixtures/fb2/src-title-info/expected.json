@@ -1,0 +1,5 @@
+{
+  "description": "src-title-info describes the original of a translation: it becomes fb2:src-title-info:<element> and does not affect the other metadata",
+  "metadata": { "title": "Translated", "lang": "en", "author": "N", "fb2:src-title-info:book-title": "Original", "fb2:src-title-info:lang": "ru" },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

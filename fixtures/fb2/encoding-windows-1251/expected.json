@@ -1,0 +1,7 @@
+{
+  "description": "Input is decoded from the encoding that its XML declaration names",
+  "metadata": { "title": "Книга" },
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Привет, «мир» №1" } }
+  ]
+}

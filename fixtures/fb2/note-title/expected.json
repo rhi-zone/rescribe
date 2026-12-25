@@ -1,0 +1,8 @@
+{
+  "description": "the title of a note, its number, is kept as XML in fb2:title and is not part of the content of the footnote_def; ref and def share a label",
+  "assertions": [
+    { "path": "/0/0/0/1", "kind": "footnote_ref", "props": { "url": "#n1", "label": "n1" } },
+    { "path": "/1", "kind": "footnote_def", "props": { "id": "n1", "label": "n1", "fb2:title": "<title><p>1</p></title>" }, "children_count": 1 },
+    { "path": "/1/0", "kind": "paragraph" }
+  ]
+}

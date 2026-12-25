@@ -1,6 +1,6 @@
 {
-  "description": "document-info block with author, date, id, and version is present in source; document parses without error",
-  "metadata": { "title": "Document Info Test" },
+  "description": "document-info becomes fb2:document-info:<element>, with the name of the author",
+  "metadata": { "title": "Document Info Test", "fb2:document-info:author": "converter", "fb2:document-info:date": "2024-01-15", "fb2:document-info:id": "abc-123", "fb2:document-info:version": "1.0" },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

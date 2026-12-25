@@ -1,0 +1,8 @@
+{
+  "description": "a subtitle inside a cite becomes a heading inside the blockquote, which keeps the id",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "blockquote", "props": { "id": "c" } },
+    { "path": "/0/0/0/0", "kind": "heading", "props": { "fb2:type": "subtitle" } },
+    { "path": "/0/0/0/1", "kind": "paragraph" }
+  ]
+}

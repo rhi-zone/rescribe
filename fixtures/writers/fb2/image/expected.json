@@ -1,4 +1,4 @@
 {
-  "description": "Image emits as <image l:href=\"...\"> with alt attribute; non-fragment hrefs are prefixed with '#' since FB2 image references target embedded binaries",
-  "output_contains": ["<image l:href=\"#photo.png\" alt=\"alt text\""]
+  "description": "Image emits as <image l:href=\"...\"> with alt attribute; the target is only an id (#...) if the document has a resource by that name, which this one doesn't",
+  "output_contains": ["<image l:href=\"photo.png\" alt=\"alt text\""]
 }

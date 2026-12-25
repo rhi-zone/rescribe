@@ -1,0 +1,12 @@
+{
+  "description": "the title of a body is a heading of level 1, its paragraphs separated by line_break; the epigraph follows; section titles start at level 2",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "fb2:type": "body" } },
+    { "path": "/0/0", "kind": "heading", "props": { "level": 1 }, "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Book" } },
+    { "path": "/0/0/1", "kind": "line_break" },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": "Volume One" } },
+    { "path": "/0/1", "kind": "blockquote", "props": { "fb2:type": "epigraph" } },
+    { "path": "/0/2/0", "kind": "heading", "props": { "level": 2 } }
+  ]
+}

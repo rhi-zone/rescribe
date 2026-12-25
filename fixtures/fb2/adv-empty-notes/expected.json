@@ -1,0 +1,7 @@
+{
+  "description": "A notes body without notes is kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/1", "kind": "div", "props": { "fb2:type": "body", "fb2:attr:name": "notes" } }
+  ]
+}

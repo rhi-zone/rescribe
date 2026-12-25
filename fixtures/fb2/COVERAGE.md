@@ -28,9 +28,12 @@ FictionBook 2 schema reference: http://www.fictionbook.org/index.php/Eng:Fiction
 - [x] empty line — `empty-line` (`<empty-line/>`)
 - [x] subtitle — `subtitle` (`<subtitle>`)
 - [x] code block — no dedicated FB2 preformatted block; `<code>` is inline only (covered by `code-inline`)
-- [x] annotation — `annotation` (`<annotation>` inside `<description>` / `<title-info>`; mapped to `meta:annotation`)
-- [x] section-level annotation — `section-annotation` (`<section><annotation>`, distinct from title-info's; modeled as a `blockquote` with `fb2:type = "annotation"` placed before the section's own content, mirroring how `epigraph` models `Section.epigraph` — `rescribe-write-fb2` maps it back to `<annotation>` on emit)
+- [x] annotation — `annotation` (`<annotation>` inside `<description>` / `<title-info>`; its text becomes `meta:annotation`, its XML is kept in `fb2:head`)
+- [x] section-level annotation — `section-annotation` (`<section><annotation>`, distinct from title-info's; a `div` with `fb2:type = "annotation"` before the section's own content)
 - [x] text-author (standalone) — covered in `epigraph` fixture
+- [x] body title and epigraph — `body-title`
+- [x] subtitle in a cite — `cite-subtitle`
+- [x] poem title, stanza title and subtitle, text-author, date — `poem-full`
 
 ## Inline constructs
 
@@ -40,11 +43,16 @@ FictionBook 2 schema reference: http://www.fictionbook.org/index.php/Eng:Fiction
 - [x] subscript — `subscript` (`<sub>`)
 - [x] superscript — `superscript` (`<sup>`)
 - [x] code (inline) — `code-inline` (`<code>`)
+- [x] markup inside code — `code-nested`
+- [x] named style — `named-style` (`<style name="…">`)
+- [x] comment and CDATA section — `cdata-comment`
+- [x] entity declared in the doctype — `declared-entity`
 - [x] link — `link` (`<a l:href="…">` external)
 - [x] internal link (anchor) — `internal-link` (`<a l:href="#…">` with section `id`)
 - [x] image (inline / block) — `image` (`<image l:href="#…">`)
 - [x] footnote reference — `footnote-ref` (`<a l:href="#fn1" type="note">`)
 - [x] footnote body (note section) — `footnote-body` (`<body name="notes"><section id="fn1">`)
+- [x] note title — `note-title`
 
 ## Metadata
 
@@ -61,6 +69,12 @@ FictionBook 2 schema reference: http://www.fictionbook.org/index.php/Eng:Fiction
 - [x] keywords — `keywords` (`<keywords>` in `<title-info>`)
 - [x] translator — `translator` (`<translator>` in `<title-info>`)
 - [x] src-lang — `src-lang` (`<src-lang>` in `<title-info>`)
+- [x] description of the original — `src-title-info` (`<src-title-info>`)
+- [x] sharing instructions — `output` (`<output>`)
+- [x] history of the file — `history` (`<history>` in `<document-info>`)
+- [x] home page and email of a person — `home-page`
+- [x] stylesheet — `stylesheet`
+- [x] repeated authors and genres — `multiple-authors`
 
 ## Binary resources
 
@@ -73,7 +87,13 @@ FictionBook 2 schema reference: http://www.fictionbook.org/index.php/Eng:Fiction
 - [x] image alt text — `image-alt-text` (`alt` attribute on `<image>`; parsed by fb2-fmt, url prop set on image node)
 - [x] link title — `link-title` (`type` attribute on `<a>` preserved as `fb2:link-type` prop)
 - [x] table alignment (align attribute) — `table-alignment` (`align` on `<td>`/`<th>` maps to `style:align` prop)
+- [x] table spans, valign — `table-spans`
 - [x] xml:lang on body — `xml-lang-body` (`xml:lang` on `<body>`; body parsed as div node)
+
+## Encodings
+
+- [x] encoding named by the XML declaration — `encoding-windows-1251`
+- [x] UTF-16 — `encoding-utf-16`
 
 ## Composition (integration)
 
@@ -91,14 +111,19 @@ FictionBook 2 schema reference: http://www.fictionbook.org/index.php/Eng:Fiction
 - [x] entity references (&amp;, &lt;, etc.) — `adv-entity-refs`
 - [x] empty section (no title, no content) — `adv-empty-section`
 - [x] missing xmlns declaration — `adv-missing-xmlns` (should parse fine since reader uses local names)
-- [x] binary with invalid base64 — `adv-invalid-base64` (invalid base64 in `<binary>`; parser does not panic)
+- [x] binary with invalid base64 — `adv-invalid-base64` (invalid base64 in `<binary>`; kept in `fb2:head`)
 - [x] broken internal image ref — `adv-broken-image-ref` (`<image l:href="#nonexistent">`)
 - [x] broken internal footnote ref — `adv-broken-footnote-ref` (`<a type="note">` with no matching notes body; `footnote_ref` node still produced)
 - [x] numeric character references — `adv-numeric-charref` (decimal `&#65;` and hex `&#x41;` references)
+- [x] paragraph inside a paragraph — `adv-nested-paragraph`
+- [x] unclosed element — `adv-unclosed-element`
+- [x] notes body before another body — `adv-notes-not-last`
+- [x] empty notes body — `adv-empty-notes`
+- [x] title with only an empty line — `adv-title-empty-line`
 
 ## Pathological
 
-- [x] deeply nested sections — `deeply-nested-sections` (6 levels of `<section>`; heading levels clamped to 6)
+- [x] deeply nested sections — `deeply-nested-sections` (6 levels of `<section>`; heading levels start at 2 and are clamped to 6)
 - [x] large binary image — `pathological-large-binary` (~2KB base64 binary; parses without panic)
 - [x] many paragraphs — `many-paragraphs` (50 paragraphs in a single section)
 - [x] table with many cells — `table-many-cells` (6 rows × 5 columns)

@@ -1,681 +1,218 @@
-//! Streaming FB2 writer — serializes FB2 semantic events to XML bytes.
+//! The streaming writer.
 //!
-//! [`Writer`] accepts [`Event`] items (the high-level FB2 event stream) and
-//! writes the corresponding XML bytes to the underlying `Write` sink.
+//! ```
+//! use fb2_fmt::{Event, Tag, Writer};
 //!
-//! This is the streaming inverse of the [`events`](crate::events) iterator:
-//! collecting the output of `events(input)` through a `Writer` should
-//! reproduce a semantically equivalent FB2 document.
-//!
-//! # Example
-//! ```no_run
-//! use fb2_fmt::writer::Writer;
-//! use fb2_fmt::Event;
-//!
-//! let mut w = Writer::new(Vec::<u8>::new());
-//! w.write_event(Event::StartFictionBook).unwrap();
-//! w.write_event(Event::EndFictionBook).unwrap();
-//! let bytes = w.finish().unwrap();
+//! let mut w = Writer::new(Vec::new());
+//! w.write_event(Event::StartElement { tag: Tag::FictionBook, attributes: vec![] })?;
+//! w.write_event(Event::EndElement { tag: Tag::FictionBook })?;
+//! let bytes = w.finish()?;
+//! # assert!(bytes.ends_with(b"/>"));
+//! # Ok::<(), std::io::Error>(())
 //! ```
 
-use std::io::Write;
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::io::{self, Write};
 
-use base64::Engine;
-use quick_xml::{
-    Writer as XmlWriter,
-    events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event as XmlEvent},
-};
-
-use crate::ast::*;
+use crate::ast::{Attribute, FB2_NAMESPACE, Tag, XLINK_NAMESPACE};
 use crate::events::Event;
+use crate::xml;
 
-/// Streaming FB2 writer.
+/// Writes events to `sink` as they come, as UTF-8.
 ///
-/// Feed semantic events with [`write_event`](Writer::write_event), then call
-/// [`finish`](Writer::finish) to recover the sink.
+/// An element without content is written as an empty-element tag, so the `>` of a start tag waits
+/// for the next event. Nothing else is held back.
+///
+/// What would make the output malformed is an error of kind [`io::ErrorKind::InvalidData`]: names
+/// that aren't XML names, repeated attributes, characters XML doesn't allow, and comments,
+/// processing instructions and doctypes that would end early or stand where they can't. The readers give no such events. That
+/// elements are closed in order, inside a single root, is up to the caller.
 pub struct Writer<W: Write> {
-    inner: XmlWriter<W>,
+    sink: W,
+    declaration_written: bool,
+    root_written: bool,
+    /// A doctype can only come before the root, once.
+    doctype_allowed: bool,
+    /// The last start tag still lacks its `>`.
+    tag_open: bool,
+    /// Replace what would make the output malformed, instead of failing.
+    lenient: bool,
 }
 
 impl<W: Write> Writer<W> {
-    /// Create a new writer wrapping the given sink.
     pub fn new(sink: W) -> Self {
         Writer {
-            inner: XmlWriter::new(sink),
+            sink,
+            declaration_written: false,
+            root_written: false,
+            doctype_allowed: true,
+            tag_open: false,
+            lenient: false,
         }
     }
 
-    /// Write one FB2 semantic event to the sink.
-    pub fn write_event(&mut self, event: Event) -> std::io::Result<()> {
+    /// A writer that fails only if `sink` does.
+    #[cfg(feature = "writer-builder")]
+    pub(crate) fn lenient(sink: W) -> Self {
+        Writer {
+            lenient: true,
+            ..Writer::new(sink)
+        }
+    }
+
+    /// A writer for part of a document: no XML declaration, no namespace declarations.
+    #[cfg(feature = "writer-builder")]
+    pub(crate) fn fragment(sink: W) -> Self {
+        Writer {
+            declaration_written: true,
+            root_written: true,
+            ..Writer::lenient(sink)
+        }
+    }
+
+    pub fn write_event(&mut self, event: Event<'_>) -> io::Result<()> {
+        if !self.declaration_written {
+            self.sink
+                .write_all(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>")?;
+            self.declaration_written = true;
+        }
+        if let Event::EndElement { tag } = &event {
+            return if std::mem::take(&mut self.tag_open) {
+                self.sink.write_all(b"/>")
+            } else {
+                let name = self.legal(tag.name(), xml::legal_name)?;
+                write!(self.sink, "</{name}>")
+            };
+        }
+        self.close_tag()?;
         match event {
-            Event::StartFictionBook => {
-                self.inner.write_event(XmlEvent::Decl(BytesDecl::new(
-                    "1.0",
-                    Some("UTF-8"),
-                    None,
-                )))?;
-                let mut root = BytesStart::new("FictionBook");
-                root.push_attribute(("xmlns", "http://www.gribuser.ru/xml/fictionbook/2.0"));
-                root.push_attribute(("xmlns:l", "http://www.w3.org/1999/xlink"));
-                self.inner.write_event(XmlEvent::Start(root))?;
+            Event::StartElement { tag, attributes } => self.start(&tag, &attributes),
+            Event::EndElement { .. } => Ok(()),
+            Event::Text(text) => self.escaped(&text, false),
+            Event::Comment(text) => {
+                let text = self.legal(&text, |t| xml::legal_comment(xml::legal_text(t)))?;
+                write!(self.sink, "<!--{text}-->")
             }
-            Event::EndFictionBook => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("FictionBook")))?;
+            Event::ProcessingInstruction(text) => {
+                let text = self.legal(&text, |t| {
+                    let text = xml::legal_text(t);
+                    if xml::is_instruction(&text) {
+                        return text;
+                    }
+                    let text = text.replace("?>", "? >");
+                    if xml::is_instruction(&text) {
+                        text.into()
+                    } else {
+                        format!("_ {text}").into()
+                    }
+                })?;
+                write!(self.sink, "<?{text}?>")
             }
-            Event::Metadata(desc) => {
-                write_description(&mut self.inner, &desc)?;
-            }
-            Event::StartBody { name, lang } => {
-                let mut e = BytesStart::new("body");
-                if let Some(n) = &name {
-                    e.push_attribute(("name", n.as_str()));
+            Event::Doctype(text) => {
+                if !std::mem::take(&mut self.doctype_allowed) {
+                    return self.reject(|| "misplaced doctype".to_string());
                 }
-                if let Some(l) = &lang {
-                    e.push_attribute(("xml:lang", l.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(e))?;
+                let text = self.legal(&text, |t| {
+                    let text = xml::legal_text(t);
+                    if xml::is_doctype(&text) {
+                        text
+                    } else {
+                        " FictionBook".to_string().into()
+                    }
+                })?;
+                write!(self.sink, "<!DOCTYPE{text}>")
             }
-            Event::EndBody => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("body")))?;
-            }
-            Event::StartSection { id, lang } => {
-                let mut e = BytesStart::new("section");
-                if let Some(id) = &id {
-                    e.push_attribute(("id", id.as_str()));
-                }
-                if let Some(l) = &lang {
-                    e.push_attribute(("xml:lang", l.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(e))?;
-            }
-            Event::EndSection => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("section")))?;
-            }
-            Event::StartTitle => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("title")))?;
-            }
-            Event::EndTitle => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("title")))?;
-            }
-            Event::TitleParagraph(inlines) => {
-                write_para(&mut self.inner, &inlines)?;
-            }
-            Event::StartParagraph => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("p")))?;
-            }
-            Event::EndParagraph => {
-                self.inner.write_event(XmlEvent::End(BytesEnd::new("p")))?;
-            }
-            Event::Inline(inlines) => {
-                write_inlines(&mut self.inner, &inlines)?;
-            }
-            Event::EmptyLine => {
-                self.inner
-                    .write_event(XmlEvent::Empty(BytesStart::new("empty-line")))?;
-            }
-            Event::Subtitle(inlines) => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("subtitle")))?;
-                write_inlines(&mut self.inner, &inlines)?;
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("subtitle")))?;
-            }
-            Event::StartPoem => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("poem")))?;
-            }
-            Event::EndPoem => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("poem")))?;
-            }
-            Event::StartStanza => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("stanza")))?;
-            }
-            Event::EndStanza => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("stanza")))?;
-            }
-            Event::VerseLine(inlines) => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("v")))?;
-                write_inlines(&mut self.inner, &inlines)?;
-                self.inner.write_event(XmlEvent::End(BytesEnd::new("v")))?;
-            }
-            Event::StartCite { id } => {
-                let mut e = BytesStart::new("cite");
-                if let Some(id) = &id {
-                    e.push_attribute(("id", id.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(e))?;
-            }
-            Event::EndCite => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("cite")))?;
-            }
-            Event::StartEpigraph { id } => {
-                let mut e = BytesStart::new("epigraph");
-                if let Some(id) = &id {
-                    e.push_attribute(("id", id.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(e))?;
-            }
-            Event::EndEpigraph => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("epigraph")))?;
-            }
-            Event::StartAnnotation { id } => {
-                let mut e = BytesStart::new("annotation");
-                if let Some(id) = &id {
-                    e.push_attribute(("id", id.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(e))?;
-            }
-            Event::EndAnnotation => {
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("annotation")))?;
-            }
-            Event::TextAuthor(inlines) => {
-                self.inner
-                    .write_event(XmlEvent::Start(BytesStart::new("text-author")))?;
-                write_inlines(&mut self.inner, &inlines)?;
-                self.inner
-                    .write_event(XmlEvent::End(BytesEnd::new("text-author")))?;
-            }
-            Event::Table(table) => {
-                write_table(&mut self.inner, &table)?;
-            }
-            Event::Image(img) => {
-                write_image_elem(&mut self.inner, &img)?;
-            }
-            Event::Binary(binary) => {
-                write_binary(&mut self.inner, &binary)?;
-            }
+        }
+    }
+
+    /// `text` as `repair` leaves it, borrowed if there is nothing to repair; an error if there is
+    /// and this writer isn't lenient.
+    fn legal<'t>(
+        &self,
+        text: &'t str,
+        repair: impl Fn(Cow<'t, str>) -> Cow<'t, str>,
+    ) -> io::Result<Cow<'t, str>> {
+        let repaired = repair(Cow::Borrowed(text));
+        if self.lenient || matches!(repaired, Cow::Borrowed(_)) {
+            return Ok(repaired);
+        }
+        Err(invalid(format!("can't be written as XML: {text:?}")))
+    }
+
+    /// Leave something out if this writer is lenient, or else fail.
+    fn reject(&self, message: impl FnOnce() -> String) -> io::Result<()> {
+        if self.lenient {
+            Ok(())
+        } else {
+            Err(invalid(message()))
+        }
+    }
+
+    /// Flush and return the sink.
+    pub fn finish(mut self) -> io::Result<W> {
+        self.close_tag()?;
+        self.sink.flush()?;
+        Ok(self.sink)
+    }
+
+    fn close_tag(&mut self) -> io::Result<()> {
+        if std::mem::take(&mut self.tag_open) {
+            self.sink.write_all(b">")?;
         }
         Ok(())
     }
 
-    /// Flush and return the underlying sink.
-    pub fn finish(self) -> std::io::Result<W> {
-        let mut sink = self.inner.into_inner();
-        sink.flush()?;
-        Ok(sink)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers (generic over any Write, mirroring emit.rs but returning Result)
-// ---------------------------------------------------------------------------
-
-fn xw_start(w: &mut XmlWriter<impl Write>, tag: &str) -> std::io::Result<()> {
-    w.write_event(XmlEvent::Start(BytesStart::new(tag)))
-}
-
-fn xw_end(w: &mut XmlWriter<impl Write>, tag: &str) -> std::io::Result<()> {
-    w.write_event(XmlEvent::End(BytesEnd::new(tag)))
-}
-
-fn xw_text_elem(w: &mut XmlWriter<impl Write>, tag: &str, content: &str) -> std::io::Result<()> {
-    xw_start(w, tag)?;
-    w.write_event(XmlEvent::Text(BytesText::new(content)))?;
-    xw_end(w, tag)
-}
-
-fn xw_text_elem_opt(
-    w: &mut XmlWriter<impl Write>,
-    tag: &str,
-    content: Option<&str>,
-) -> std::io::Result<()> {
-    if let Some(s) = content {
-        xw_text_elem(w, tag, s)?;
-    }
-    Ok(())
-}
-
-fn write_description(w: &mut XmlWriter<impl Write>, desc: &Description) -> std::io::Result<()> {
-    xw_start(w, "description")?;
-    write_title_info(w, &desc.title_info)?;
-    if let Some(di) = &desc.document_info {
-        write_document_info(w, di)?;
-    }
-    if let Some(pi) = &desc.publish_info {
-        write_publish_info(w, pi)?;
-    }
-    for ci in &desc.custom_info {
-        let mut e = BytesStart::new("custom-info");
-        e.push_attribute(("info-type", ci.info_type.as_str()));
-        w.write_event(XmlEvent::Start(e))?;
-        w.write_event(XmlEvent::Text(BytesText::new(&ci.content)))?;
-        xw_end(w, "custom-info")?;
-    }
-    xw_end(w, "description")
-}
-
-fn write_title_info(w: &mut XmlWriter<impl Write>, ti: &TitleInfo) -> std::io::Result<()> {
-    xw_start(w, "title-info")?;
-    for genre in &ti.genre {
-        xw_text_elem(w, "genre", genre)?;
-    }
-    for author in &ti.author {
-        write_author(w, author, "author")?;
-    }
-    xw_text_elem(w, "book-title", &ti.book_title)?;
-    if let Some(ann) = &ti.annotation {
-        write_annotation(w, ann)?;
-    }
-    xw_text_elem_opt(w, "keywords", ti.keywords.as_deref())?;
-    xw_text_elem_opt(w, "date", ti.date.as_deref())?;
-    if !ti.lang.is_empty() {
-        xw_text_elem(w, "lang", &ti.lang)?;
-    }
-    xw_text_elem_opt(w, "src-lang", ti.src_lang.as_deref())?;
-    for tr in &ti.translator {
-        write_author(w, tr, "translator")?;
-    }
-    for seq in &ti.sequence {
-        write_sequence(w, seq)?;
-    }
-    xw_end(w, "title-info")
-}
-
-fn write_author(w: &mut XmlWriter<impl Write>, a: &Author, tag: &str) -> std::io::Result<()> {
-    xw_start(w, tag)?;
-    xw_text_elem_opt(w, "first-name", a.first_name.as_deref())?;
-    xw_text_elem_opt(w, "middle-name", a.middle_name.as_deref())?;
-    xw_text_elem_opt(w, "last-name", a.last_name.as_deref())?;
-    xw_text_elem_opt(w, "nickname", a.nickname.as_deref())?;
-    for email in &a.email {
-        xw_text_elem(w, "email", email)?;
-    }
-    xw_text_elem_opt(w, "id", a.id.as_deref())?;
-    xw_end(w, tag)
-}
-
-fn write_sequence(w: &mut XmlWriter<impl Write>, seq: &Sequence) -> std::io::Result<()> {
-    let mut e = BytesStart::new("sequence");
-    e.push_attribute(("name", seq.name.as_str()));
-    if let Some(n) = seq.number {
-        e.push_attribute(("number", n.to_string().as_str()));
-    }
-    w.write_event(XmlEvent::Empty(e))
-}
-
-fn write_document_info(w: &mut XmlWriter<impl Write>, di: &DocumentInfo) -> std::io::Result<()> {
-    xw_start(w, "document-info")?;
-    for author in &di.author {
-        write_author(w, author, "author")?;
-    }
-    xw_text_elem_opt(w, "program-used", di.program_used.as_deref())?;
-    xw_text_elem_opt(w, "date", di.date.as_deref())?;
-    for url in &di.src_url {
-        xw_text_elem(w, "src-url", url)?;
-    }
-    xw_text_elem_opt(w, "src-ocr", di.src_ocr.as_deref())?;
-    xw_text_elem_opt(w, "id", di.id.as_deref())?;
-    xw_text_elem_opt(w, "version", di.version.as_deref())?;
-    xw_end(w, "document-info")
-}
-
-fn write_publish_info(w: &mut XmlWriter<impl Write>, pi: &PublishInfo) -> std::io::Result<()> {
-    xw_start(w, "publish-info")?;
-    xw_text_elem_opt(w, "book-name", pi.book_name.as_deref())?;
-    xw_text_elem_opt(w, "publisher", pi.publisher.as_deref())?;
-    xw_text_elem_opt(w, "city", pi.city.as_deref())?;
-    xw_text_elem_opt(w, "year", pi.year.as_deref())?;
-    xw_text_elem_opt(w, "isbn", pi.isbn.as_deref())?;
-    for seq in &pi.sequence {
-        write_sequence(w, seq)?;
-    }
-    xw_end(w, "publish-info")
-}
-
-fn write_annotation(w: &mut XmlWriter<impl Write>, ann: &Annotation) -> std::io::Result<()> {
-    let mut e = BytesStart::new("annotation");
-    if let Some(id) = &ann.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    if let Some(lang) = &ann.lang {
-        e.push_attribute(("xml:lang", lang.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    for content in &ann.content {
-        match content {
-            AnnotationContent::Para(il) => write_para(w, il)?,
-            AnnotationContent::Poem(p) => write_poem(w, p)?,
-            AnnotationContent::Cite(c) => write_cite(w, c)?,
-            AnnotationContent::Subtitle(il) => {
-                xw_start(w, "subtitle")?;
-                write_inlines(w, il)?;
-                xw_end(w, "subtitle")?;
-            }
-            AnnotationContent::EmptyLine => {
-                w.write_event(XmlEvent::Empty(BytesStart::new("empty-line")))?;
-            }
-            AnnotationContent::Table(t) => write_table(w, t)?,
-        }
-    }
-    xw_end(w, "annotation")
-}
-
-fn write_para(w: &mut XmlWriter<impl Write>, inlines: &[InlineElement]) -> std::io::Result<()> {
-    xw_start(w, "p")?;
-    write_inlines(w, inlines)?;
-    xw_end(w, "p")
-}
-
-fn write_poem(w: &mut XmlWriter<impl Write>, poem: &Poem) -> std::io::Result<()> {
-    let mut e = BytesStart::new("poem");
-    if let Some(id) = &poem.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    if let Some(title) = &poem.title {
-        write_title(w, title)?;
-    }
-    for epigraph in &poem.epigraph {
-        write_epigraph(w, epigraph)?;
-    }
-    for stanza in &poem.stanza {
-        write_stanza(w, stanza)?;
-    }
-    for ta in &poem.text_author {
-        xw_start(w, "text-author")?;
-        write_inlines(w, ta)?;
-        xw_end(w, "text-author")?;
-    }
-    if let Some(date) = &poem.date {
-        xw_text_elem(w, "date", date)?;
-    }
-    xw_end(w, "poem")
-}
-
-fn write_stanza(w: &mut XmlWriter<impl Write>, stanza: &Stanza) -> std::io::Result<()> {
-    xw_start(w, "stanza")?;
-    if let Some(title) = &stanza.title {
-        write_title(w, title)?;
-    }
-    if let Some(sub) = &stanza.subtitle {
-        xw_start(w, "subtitle")?;
-        write_inlines(w, sub)?;
-        xw_end(w, "subtitle")?;
-    }
-    for v in &stanza.v {
-        xw_start(w, "v")?;
-        write_inlines(w, v)?;
-        xw_end(w, "v")?;
-    }
-    xw_end(w, "stanza")
-}
-
-fn write_title(w: &mut XmlWriter<impl Write>, title: &Title) -> std::io::Result<()> {
-    let mut e = BytesStart::new("title");
-    if let Some(lang) = &title.lang {
-        e.push_attribute(("xml:lang", lang.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    for para in &title.para {
-        match para {
-            TitlePara::Para(inlines) => write_para(w, inlines)?,
-            TitlePara::EmptyLine => {
-                w.write_event(XmlEvent::Empty(BytesStart::new("empty-line")))?;
+    fn start(&mut self, tag: &Tag, attributes: &[Attribute<'_>]) -> io::Result<()> {
+        let name = self.legal(tag.name(), xml::legal_name)?;
+        write!(self.sink, "<{name}")?;
+        self.doctype_allowed = false;
+        if !std::mem::replace(&mut self.root_written, true) {
+            for (name, value) in [("xmlns", FB2_NAMESPACE), ("xmlns:l", XLINK_NAMESPACE)] {
+                if attributes.iter().all(|a| a.name != name) {
+                    write!(self.sink, " {name}=\"{value}\"")?;
+                }
             }
         }
+        let mut names = HashSet::new();
+        for attribute in attributes {
+            let name = self.legal(&attribute.name, xml::legal_name)?;
+            if attributes.len() > 1 && !names.insert(name.clone()) {
+                self.reject(|| format!("repeated attribute {name:?}"))?;
+                continue;
+            }
+            write!(self.sink, " {name}=\"")?;
+            self.escaped(&attribute.value, true)?;
+            self.sink.write_all(b"\"")?;
+        }
+        self.tag_open = true;
+        Ok(())
     }
-    xw_end(w, "title")
+
+    fn escaped(&mut self, text: &str, in_attribute: bool) -> io::Result<()> {
+        let text = self.legal(text, xml::legal_text)?;
+        let bytes = text.as_bytes();
+        let mut written = 0;
+        for (i, b) in bytes.iter().enumerate() {
+            let escape: &[u8] = match b {
+                b'&' => b"&amp;",
+                b'<' => b"&lt;",
+                b'>' => b"&gt;",
+                // A reader turns these into other whitespace unless they are references.
+                b'\r' => b"&#13;",
+                b'\n' if in_attribute => b"&#10;",
+                b'\t' if in_attribute => b"&#9;",
+                b'"' if in_attribute => b"&quot;",
+                _ => continue,
+            };
+            self.sink.write_all(&bytes[written..i])?;
+            self.sink.write_all(escape)?;
+            written = i + 1;
+        }
+        self.sink.write_all(&bytes[written..])
+    }
 }
 
-fn write_epigraph(w: &mut XmlWriter<impl Write>, epigraph: &Epigraph) -> std::io::Result<()> {
-    let mut e = BytesStart::new("epigraph");
-    if let Some(id) = &epigraph.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    for content in &epigraph.content {
-        match content {
-            EpigraphContent::Para(il) => write_para(w, il)?,
-            EpigraphContent::Poem(p) => write_poem(w, p)?,
-            EpigraphContent::Cite(c) => write_cite(w, c)?,
-            EpigraphContent::EmptyLine => {
-                w.write_event(XmlEvent::Empty(BytesStart::new("empty-line")))?;
-            }
-        }
-    }
-    for ta in &epigraph.text_author {
-        xw_start(w, "text-author")?;
-        write_inlines(w, ta)?;
-        xw_end(w, "text-author")?;
-    }
-    xw_end(w, "epigraph")
-}
-
-fn write_cite(w: &mut XmlWriter<impl Write>, cite: &Cite) -> std::io::Result<()> {
-    let mut e = BytesStart::new("cite");
-    if let Some(id) = &cite.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    for content in &cite.content {
-        match content {
-            CiteContent::Para(il) => write_para(w, il)?,
-            CiteContent::Poem(p) => write_poem(w, p)?,
-            CiteContent::EmptyLine => {
-                w.write_event(XmlEvent::Empty(BytesStart::new("empty-line")))?;
-            }
-            CiteContent::Table(t) => write_table(w, t)?,
-        }
-    }
-    for ta in &cite.text_author {
-        xw_start(w, "text-author")?;
-        write_inlines(w, ta)?;
-        xw_end(w, "text-author")?;
-    }
-    xw_end(w, "cite")
-}
-
-fn write_table(w: &mut XmlWriter<impl Write>, table: &Table) -> std::io::Result<()> {
-    let mut e = BytesStart::new("table");
-    if let Some(id) = &table.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    if let Some(style) = &table.style {
-        e.push_attribute(("style", style.as_str()));
-    }
-    w.write_event(XmlEvent::Start(e))?;
-    for row in &table.row {
-        let mut re = BytesStart::new("tr");
-        if let Some(align) = &row.align {
-            re.push_attribute(("align", align.as_str()));
-        }
-        w.write_event(XmlEvent::Start(re))?;
-        for cell in &row.cell {
-            let cell_tag = if cell.is_header { "th" } else { "td" };
-            let mut ce = BytesStart::new(cell_tag);
-            if let Some(id) = &cell.id {
-                ce.push_attribute(("id", id.as_str()));
-            }
-            if let Some(style) = &cell.style {
-                ce.push_attribute(("style", style.as_str()));
-            }
-            if let Some(colspan) = cell.colspan {
-                ce.push_attribute(("colspan", colspan.to_string().as_str()));
-            }
-            if let Some(rowspan) = cell.rowspan {
-                ce.push_attribute(("rowspan", rowspan.to_string().as_str()));
-            }
-            if let Some(align) = &cell.align {
-                ce.push_attribute(("align", align.as_str()));
-            }
-            if let Some(valign) = &cell.valign {
-                ce.push_attribute(("valign", valign.as_str()));
-            }
-            w.write_event(XmlEvent::Start(ce))?;
-            write_inlines(w, &cell.content)?;
-            xw_end(w, cell_tag)?;
-        }
-        xw_end(w, "tr")?;
-    }
-    xw_end(w, "table")
-}
-
-fn write_image_elem(w: &mut XmlWriter<impl Write>, img: &Image) -> std::io::Result<()> {
-    let mut e = BytesStart::new("image");
-    e.push_attribute(("l:href", img.href.as_str()));
-    if let Some(alt) = &img.alt {
-        e.push_attribute(("alt", alt.as_str()));
-    }
-    if let Some(title) = &img.title {
-        e.push_attribute(("title", title.as_str()));
-    }
-    if let Some(id) = &img.id {
-        e.push_attribute(("id", id.as_str()));
-    }
-    w.write_event(XmlEvent::Empty(e))
-}
-
-fn write_inlines(w: &mut XmlWriter<impl Write>, inlines: &[InlineElement]) -> std::io::Result<()> {
-    for el in inlines {
-        write_inline(w, el)?;
-    }
-    Ok(())
-}
-
-fn write_inline(w: &mut XmlWriter<impl Write>, el: &InlineElement) -> std::io::Result<()> {
-    match el {
-        InlineElement::Text(s) => {
-            w.write_event(XmlEvent::Text(BytesText::new(s)))?;
-        }
-        InlineElement::Strong(ch) => {
-            xw_start(w, "strong")?;
-            write_inlines(w, ch)?;
-            xw_end(w, "strong")?;
-        }
-        InlineElement::Emphasis(ch) => {
-            xw_start(w, "emphasis")?;
-            write_inlines(w, ch)?;
-            xw_end(w, "emphasis")?;
-        }
-        InlineElement::Strikethrough(ch) => {
-            xw_start(w, "strikethrough")?;
-            write_inlines(w, ch)?;
-            xw_end(w, "strikethrough")?;
-        }
-        InlineElement::Sub(ch) => {
-            xw_start(w, "sub")?;
-            write_inlines(w, ch)?;
-            xw_end(w, "sub")?;
-        }
-        InlineElement::Sup(ch) => {
-            xw_start(w, "sup")?;
-            write_inlines(w, ch)?;
-            xw_end(w, "sup")?;
-        }
-        InlineElement::Code(s) => {
-            xw_start(w, "code")?;
-            w.write_event(XmlEvent::Text(BytesText::new(s)))?;
-            xw_end(w, "code")?;
-        }
-        InlineElement::Image(img) => {
-            write_image_elem(w, img)?;
-        }
-        InlineElement::Link { href, children, .. } => {
-            let mut e = BytesStart::new("a");
-            e.push_attribute(("l:href", href.as_str()));
-            w.write_event(XmlEvent::Start(e))?;
-            write_inlines(w, children)?;
-            xw_end(w, "a")?;
-        }
-        InlineElement::FootnoteRef { href, children } => {
-            let mut e = BytesStart::new("a");
-            e.push_attribute(("l:href", href.as_str()));
-            e.push_attribute(("type", "note"));
-            w.write_event(XmlEvent::Start(e))?;
-            write_inlines(w, children)?;
-            xw_end(w, "a")?;
-        }
-    }
-    Ok(())
-}
-
-fn write_binary(w: &mut XmlWriter<impl Write>, binary: &Binary) -> std::io::Result<()> {
-    let mut e = BytesStart::new("binary");
-    e.push_attribute(("id", binary.id.as_str()));
-    e.push_attribute(("content-type", binary.content_type.as_str()));
-    w.write_event(XmlEvent::Start(e))?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&binary.data);
-    w.write_event(XmlEvent::Text(BytesText::new(&encoded)))?;
-    xw_end(w, "binary")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::events::events;
-
-    #[test]
-    fn test_writer_empty_fictionbook() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartFictionBook).unwrap();
-        w.write_event(Event::EndFictionBook).unwrap();
-        let bytes = w.finish().unwrap();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("FictionBook"));
-        assert!(s.contains("xmlns"));
-    }
-
-    #[test]
-    fn test_writer_roundtrip() {
-        // Collect events from input, write them, re-parse, re-collect, compare.
-        let input = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" \
-xmlns:l=\"http://www.w3.org/1999/xlink\">\
-<description><title-info><genre>prose</genre>\
-<book-title>Test Book</book-title><lang>en</lang></title-info></description>\
-<body><section><title><p>Chapter 1</p></title>\
-<p>Hello, <emphasis>world</emphasis>!</p>\
-<empty-line/></section></body></FictionBook>";
-
-        let evs: Vec<Event> = events(input).collect();
-
-        let mut w = Writer::new(Vec::<u8>::new());
-        for ev in evs.clone() {
-            w.write_event(ev).unwrap();
-        }
-        let output = w.finish().unwrap();
-
-        let evs2: Vec<Event> = events(&output).collect();
-
-        assert_eq!(evs, evs2, "event roundtrip mismatch");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_with_binary() {
-        let data = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-        let input = [
-            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>".as_ref(),
-            b"<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" xmlns:l=\"http://www.w3.org/1999/xlink\">".as_ref(),
-            b"<description><title-info><genre>prose</genre><book-title>Binary Test</book-title><lang>en</lang></title-info></description>".as_ref(),
-            b"<body><section><p>See <image l:href=\"#cover\"/>.</p></section></body>".as_ref(),
-            b"<binary id=\"cover\" content-type=\"image/png\">".as_ref(),
-            data,
-            b"</binary></FictionBook>".as_ref(),
-        ].concat();
-
-        let evs: Vec<Event> = events(&input).collect();
-
-        let mut w = Writer::new(Vec::<u8>::new());
-        for ev in evs.clone() {
-            w.write_event(ev).unwrap();
-        }
-        let output = w.finish().unwrap();
-
-        let evs2: Vec<Event> = events(&output).collect();
-
-        assert_eq!(evs, evs2, "binary roundtrip mismatch");
-    }
+fn invalid(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }

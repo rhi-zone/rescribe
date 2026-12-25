@@ -1,0 +1,9 @@
+{
+  "description": "An empty line that is all there is in a title is kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "heading" },
+    { "path": "/0/0/0/0", "kind": "span", "props": { "fb2:type": "empty-line" } },
+    { "path": "/0/0/1", "kind": "paragraph" }
+  ]
+}

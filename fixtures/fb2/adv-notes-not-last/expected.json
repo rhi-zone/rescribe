@@ -1,0 +1,10 @@
+{
+  "description": "A notes body before another body keeps its place: the notes stay inside a div",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "fb2:type": "body" } },
+    { "path": "/1", "kind": "div", "props": { "fb2:type": "body", "fb2:attr:name": "notes" } },
+    { "path": "/1/0", "kind": "footnote_def", "props": { "id": "n" } },
+    { "path": "/2", "kind": "div", "props": { "fb2:type": "body", "fb2:attr:name": "comments" } }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "description": "A reference to an entity that the doctype declares is replaced with its text",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a\u00a0b" } }
+  ]
+}

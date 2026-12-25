@@ -1,0 +1,5 @@
+{
+  "description": "A stylesheet is not content; it is kept as XML in the fb2:head metadata",
+  "metadata": { "fb2:head": "<FictionBook><stylesheet type=\"text/css\">p {}</stylesheet></FictionBook>" },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

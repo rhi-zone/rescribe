@@ -1,0 +1,7 @@
+{
+  "description": "<style name=…> becomes a span with fb2:type style that keeps the style name",
+  "assertions": [
+    { "path": "/0/0/0/1", "kind": "span", "props": { "fb2:type": "style", "fb2:attr:name": "foreign" } },
+    { "path": "/0/0/0/1/0", "kind": "text", "props": { "content": "styled" } }
+  ]
+}

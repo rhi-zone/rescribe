@@ -1,7 +1,10 @@
 {
-  "description": "binary element with invalid base64 content does not panic; document root is still produced",
+  "description": "a binary with invalid base64 data can't be a resource; it is kept as XML in the fb2:head metadata",
   "category": "adversarial",
+  "metadata": {
+    "fb2:head": "<FictionBook><description><title-info><book-title>Bad Binary</book-title><lang>en</lang></title-info></description><binary id=\"bad.png\" content-type=\"image/png\">NOT_VALID_BASE64!!!</binary></FictionBook>"
+  },
   "assertions": [
-    { "path": "/", "kind": "document" }
+    { "path": "/0/0/0", "kind": "paragraph" }
   ]
 }

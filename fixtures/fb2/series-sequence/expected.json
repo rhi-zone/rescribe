@@ -1,6 +1,6 @@
 {
-  "description": "sequence element with name and number attributes is present in source; document parses without error",
-  "metadata": { "title": "Book Three" },
+  "description": "a sequence becomes fb2:title-info:sequence, its name followed by its number",
+  "metadata": { "title": "Book Three", "fb2:title-info:sequence": "The Great Series 3" },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

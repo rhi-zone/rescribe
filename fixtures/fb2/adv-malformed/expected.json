@@ -1,5 +1,10 @@
 {
-  "description": "FB2 with an undefined XML entity reference causes a parse error",
-  "expect_error": true,
-  "assertions": []
+  "description": "A root start tag without its `>` ends where the next tag starts, and nothing is lost",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "fb2:type": "body" } },
+    { "path": "/0/0", "kind": "div", "props": { "fb2:type": "section" } },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Paragraph with broken opening tag above." } }
+  ]
 }

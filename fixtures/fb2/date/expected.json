@@ -1,6 +1,6 @@
 {
-  "description": "date element in title-info is present in source; document parses without error",
-  "metadata": { "title": "Dated Book" },
+  "description": "the date in title-info becomes the date metadata",
+  "metadata": { "title": "Dated Book", "date": "2024" },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

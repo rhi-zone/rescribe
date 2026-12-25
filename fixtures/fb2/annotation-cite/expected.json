@@ -1,7 +1,7 @@
 {
   "description": "a <cite> with a text-author nested inside title-info's <annotation> must not leak out as top-level content, nor be dropped",
   "category": "happy",
-  "metadata": { "meta:annotation": "Praise for this book:" },
+  "metadata": { "meta:annotation": "Praise for this book: A stunning debut. A Critic" },
   "assertions": [
     { "path": "/0", "kind": "div" }
   ]

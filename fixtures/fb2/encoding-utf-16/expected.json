@@ -1,0 +1,7 @@
+{
+  "description": "UTF-16 input, little-endian with a byte order mark, is decoded, surrogate pairs included",
+  "metadata": { "title": "Книга" },
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Привет 😀" } }
+  ]
+}

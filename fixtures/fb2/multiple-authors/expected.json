@@ -1,0 +1,5 @@
+{
+  "description": "Repeated authors and genres are joined in order",
+  "metadata": { "author": "A B, N", "genre": "prose, humor" },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

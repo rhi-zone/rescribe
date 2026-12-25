@@ -3,8 +3,8 @@
 //! FB2 roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with FB2-supported constructs,
-//! emits them to FB2 XML bytes via rescribe-write-fb2, parses them back
-//! via rescribe-read-fb2, and asserts that text content is preserved.
+//! emits them to FB2 XML bytes via fb2-fmt, parses them back
+//! with the same crate, and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -48,7 +48,7 @@ fn sanitise(s: &str) -> Option<String> {
     let out: String = s
         .chars()
         .filter(|c| {
-            !matches!(*c, '\0' | '\r' | '\x01'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f')
+            !matches!(*c, '\0' | '\r' | '\x01'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}')
         })
         .collect();
     if out.trim().is_empty() { None } else { Some(out) }
@@ -96,7 +96,7 @@ fuzz_target!(|inlines_batches: Vec<Vec<FuzzInline>>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to FB2 bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_fb2::emit(&doc) else {
+    let Ok(emit_result) = fb2_fmt::rescribe::emit(&doc) else {
         return;
     };
 
@@ -104,7 +104,7 @@ fuzz_target!(|inlines_batches: Vec<Vec<FuzzInline>>| {
     let Ok(xml_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_fb2::parse(xml_str) else {
+    let Ok(parse_result) = fb2_fmt::rescribe::parse(xml_str) else {
         return;
     };
 

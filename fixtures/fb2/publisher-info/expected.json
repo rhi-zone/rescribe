@@ -1,6 +1,6 @@
 {
-  "description": "publish-info block with publisher, city, year, and isbn is present in source; document parses without error",
-  "metadata": { "title": "Published Book" },
+  "description": "the publisher becomes the publisher metadata, and the rest of publish-info fb2:publish-info:<element>",
+  "metadata": { "title": "Published Book", "publisher": "Example Press", "fb2:publish-info:city": "New York", "fb2:publish-info:year": "2023", "fb2:publish-info:isbn": "978-0-000-00000-0" },
   "assertions": [
     { "path": "/0/0/0", "kind": "paragraph" }
   ]

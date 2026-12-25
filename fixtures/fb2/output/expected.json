@@ -1,0 +1,5 @@
+{
+  "description": "Sharing instructions have no text; they are kept as XML in the fb2:head metadata",
+  "metadata": { "fb2:head": "<FictionBook><description><output mode=\"paid\" include-all=\"deny\" price=\"1.5\" currency=\"USD\"><part l:href=\"#a\" include=\"allow\"/></output></description></FictionBook>" },
+  "assertions": [{ "path": "/0/0/0", "kind": "paragraph" }]
+}

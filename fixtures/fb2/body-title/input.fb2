@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <body>
+    <title><p>Book</p><p>Volume One</p></title>
+    <epigraph><p>Motto.</p></epigraph>
+    <section><title><p>Chapter</p></title><p>Text.</p></section>
+  </body>
+</FictionBook>
