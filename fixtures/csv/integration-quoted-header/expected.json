@@ -1,0 +1,11 @@
+{
+  "description": "Quoted fields in the header and in the data",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header", "props": { "csv:quoted": true } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a,b" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "c" } },
+    { "path": "/0/1/1", "kind": "table_cell", "props": { "csv:quoted": true } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "x,y" } }
+  ]
+}

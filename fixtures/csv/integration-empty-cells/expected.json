@@ -1,0 +1,11 @@
+{
+  "description": "Empty cells at the start, in the middle and at the end of rows",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 3 },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "" } },
+    { "path": "/0/1/2/0", "kind": "text", "props": { "content": "x" } },
+    { "path": "/0/2/2/0", "kind": "text", "props": { "content": "" } }
+  ]
+}

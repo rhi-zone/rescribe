@@ -1,0 +1,9 @@
+{
+  "description": "A line break in a quoted field belongs to the field (RFC 4180 rule 6)",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "x\ny" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "z" } }
+  ]
+}

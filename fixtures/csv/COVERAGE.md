@@ -21,66 +21,69 @@ CSV (Comma-Separated Values) is defined by RFC 4180. The rescribe reader maps CS
 - [x] basic table (header + data rows) — `basic`
 - [x] single-column table — `single-column`
 - [x] three-column table — `three-columns`
-- [ ] table with a single data row — (missing)
-- [ ] table with many columns — (missing)
+- [x] table with a single data row — `single-row`
+- [x] table with many columns — `many-columns`
 
 ## Header handling
 
 - [x] first row as header (table_header cells) — `basic`
 - [x] header-only (no data rows) — `adv-header-only`
-- [ ] no header (all rows as data) — (missing; format-reader option or convention)
+- [ ] no header (all rows as data) — (the format does not mark headers; the first row is always the header)
 
 ## Field/cell types
 
 - [x] plain unquoted text — `basic`
 - [x] quoted field (field containing comma) — `quoted-field`
-- [x] quoted field containing embedded quotes (`""`) — (missing)
+- [x] quoted field containing embedded quotes (`""`) — `escaped-quotes`
 - [x] empty field — `rare-empty-field`
-- [ ] field containing newline — (missing)
-- [ ] field containing only whitespace — (missing)
-- [ ] numeric field (stored as text) — `basic` (age column is numeric string)
-- [ ] field with leading/trailing whitespace — (missing)
+- [x] field containing newline — `quoted-newline`
+- [x] field containing only whitespace — `rare-whitespace-cells`
+- [x] numeric field (stored as text) — `basic`
+- [x] field with leading/trailing whitespace — `rare-spaces`
 
 ## Delimiter / encoding
 
-- [ ] CRLF line endings — (missing)
-- [ ] LF-only line endings — `basic`
-- [ ] file with BOM — (missing)
-- [ ] UTF-8 encoded field values — (missing)
+- [x] CRLF line endings — `rare-crlf`
+- [x] LF-only line endings — `basic`
+- [x] file with BOM — `rare-bom`
+- [x] UTF-8 encoded field values — `utf8`
 
 ## Quoted field variants
 
 - [x] field with comma inside quotes — `quoted-field`
 - [x] rare: comma in field (alias for quoted-field) — `rare-comma-in-field`
-- [ ] field with newline inside quotes — (missing)
-- [ ] field with double-quote escaped as `""` — (missing)
-- [ ] field with double-quote at start — (missing)
+- [x] field with newline inside quotes — `quoted-newline`
+- [x] field with double-quote escaped as `""` — `escaped-quotes`
+- [x] field with double-quote at start — `rare-leading-quote`
 
 ## Edge cases
 
 - [x] empty file — `adv-empty`
 - [x] empty field value — `rare-empty-field`
-- [ ] trailing comma (empty last field) — (missing)
-- [ ] rows with different column counts — (missing)
-- [ ] file with only a newline — (missing)
+- [x] trailing comma (empty last field) — `rare-trailing-comma`
+- [x] rows with different column counts — `rare-uneven-rows`
+- [x] file with only a newline — `adv-only-newline`
+- [x] blank line between rows — `rare-blank-line`
 
 ## Composition (integration)
 
-- [ ] table with quoted fields in header and data — (missing)
-- [ ] table with empty cells interspersed — (missing)
+- [x] table with quoted fields in header and data — `integration-quoted-header`
+- [x] table with empty cells interspersed — `integration-empty-cells`
 
 ## Adversarial
 
 - [x] empty file — `adv-empty`
 - [x] header row with no data rows — `adv-header-only`
-- [ ] unclosed quote in field — (missing)
-- [ ] row with more fields than header — (missing)
-- [ ] row with fewer fields than header — (missing)
-- [ ] non-UTF-8 bytes in field — (missing)
+- [x] unclosed quote in field — `adv-unclosed-quote`
+- [x] row with more fields than header — `rare-uneven-rows`
+- [x] row with fewer fields than header — `rare-uneven-rows`
+- [x] text after a closing quote — `adv-text-after-quote`
+- [x] quote inside an unquoted field — `adv-stray-quote`
+- [ ] non-UTF-8 bytes in field — (the fixture runner only passes on UTF-8 input; tested in the crate)
 
 ## Pathological
 
-- [ ] table with 10,000 rows — (missing)
-- [ ] table with 1,000 columns — (missing)
-- [ ] single field containing 1 MB of text — (missing)
-- [ ] deeply quoted nested commas — (missing)
+- [x] table with 10,000 rows — `path-many-rows`
+- [x] table with 1,000 columns — `path-many-columns`
+- [x] single field containing 1 MB of text — `path-long-field`
+- [x] deeply quoted nested commas — `path-nested-quotes`

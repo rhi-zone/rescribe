@@ -1,0 +1,8 @@
+{
+  "description": "A lone line ending is one blank row",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 1 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 0 }
+  ]
+}

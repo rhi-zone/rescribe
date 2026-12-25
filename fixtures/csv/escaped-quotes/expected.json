@@ -1,0 +1,7 @@
+{
+  "description": "Doubled quotes in a quoted field are one quote (RFC 4180 rule 7)",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "say \"hi\"" } }
+  ]
+}

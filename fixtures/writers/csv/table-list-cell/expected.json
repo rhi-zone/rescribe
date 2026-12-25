@@ -1,0 +1,4 @@
+{
+  "description": "The blocks of a cell are separated by line breaks, which need quotes",
+  "output_contains": ["\"one\ntwo\""]
+}

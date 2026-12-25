@@ -1,0 +1,9 @@
+{
+  "description": "Cells of only spaces, in the header and in the data",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": " " } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "  " } }
+  ]
+}

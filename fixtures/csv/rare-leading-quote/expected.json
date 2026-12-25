@@ -1,0 +1,8 @@
+{
+  "description": "Fields whose value starts with a quote or is only a quote",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "\"start" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "\"" } }
+  ]
+}

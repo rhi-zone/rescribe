@@ -1,0 +1,9 @@
+{
+  "description": "CSV records quoted within a field, two levels deep",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "\"a,\"\"b,c\"\",d\",e" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "f" } }
+  ]
+}
