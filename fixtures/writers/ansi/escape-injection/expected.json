@@ -1,0 +1,4 @@
+{
+  "description": "Control characters in text, C1 controls included, cannot act as escape sequences",
+  "output_contains": ["\u241b[2J", "\ufffd2K"]
+}

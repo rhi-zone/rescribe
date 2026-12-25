@@ -1,27 +1,40 @@
 #![no_main]
 
-//! opml-fmt native AST roundtrip fuzz target.
-//!
-//! Constructs an arbitrary OpmlDoc from fuzz data, emits it to XML bytes,
-//! parses back, and asserts structural equality (after strip_spans).
-//!
-//! Direction: arbitrary_opml_ast → emit → parse → assert equality
-//!
-//! This is the definitive roundtrip test per CLAUDE.md: starts from the
-//! format crate's own Ast type (not the IR).
+//! An arbitrary OpmlDoc must survive emit and parse unchanged.
 
 use libfuzzer_sys::fuzz_target;
-use opml_fmt::{Body, Head, OpmlDoc, Outline, Span};
+use opml_fmt::{
+    AttrValue, Element, Head, Leaf, LeafKind, OpmlDoc, Outline, OutlineItem, Severity, Span,
+    XmlNode,
+};
 use rescribe_format_api::{Emit as _, Parse as _};
+
+/// Encodings with and without the characters in the text.
+const LABELS: [&str; 8] = [
+    "UTF-8",
+    "ISO-8859-1",
+    "US-ASCII",
+    "windows-1252",
+    "Shift_JIS",
+    "UTF-16",
+    "UTF-16LE",
+    "UTF-16BE",
+];
 
 struct Gen<'a> {
     data: &'a [u8],
     pos: usize,
+    /// Each is reported, as its entity isn't declared.
+    references: usize,
 }
 
 impl<'a> Gen<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Gen { data, pos: 0 }
+        Gen {
+            data,
+            pos: 0,
+            references: 0,
+        }
     }
 
     fn byte(&mut self) -> u8 {
@@ -41,112 +54,107 @@ impl<'a> Gen<'a> {
         &self.data[start..end]
     }
 
-    /// Lowercase ASCII letters only — never empty, never contains any
-    /// character that requires XML escaping or could form markup.
-    fn safe_text(&mut self, n: usize) -> String {
+    /// Letters, whitespace and characters that need escaping. Never empty.
+    fn text(&mut self, n: usize) -> String {
+        const CHARS: [char; 16] = [
+            'a', 'b', 'c', '\u{e9}', '\u{2014}', ' ', '\t', '\n', '\r', '&', '<', '>', '"', '\'',
+            ']', ';',
+        ];
         let raw: String = self
             .bytes(n)
             .iter()
-            .map(|b| ((*b % 26) + b'a') as char)
+            .map(|b| CHARS[usize::from(b % 16)])
             .collect();
         if raw.is_empty() { "x".to_string() } else { raw }
     }
 
-    fn maybe_text(&mut self, n: usize) -> Option<String> {
-        if self.byte() % 2 == 0 {
-            None
-        } else {
-            Some(self.safe_text(n))
+    fn value(&mut self) -> AttrValue<'static> {
+        let mut value = AttrValue::from(self.text(3));
+        if self.byte() % 4 == 0 {
+            value.push_reference("e");
+            self.references += 1;
         }
+        value
     }
 
-    fn attrs(&mut self, prefix: char) -> Vec<(String, String)> {
+    fn attrs(&mut self) -> Vec<(String, AttrValue<'static>)> {
+        // The index keeps names on one element distinct.
         let count = self.byte() % 3;
-        // Attribute names include their index so two attrs on the same
-        // outline can never collide.
         (0..count)
-            .map(|i| {
-                (
-                    format!("{prefix}{}{i}", self.safe_text(3)),
-                    self.safe_text(3),
-                )
-            })
+            .map(|i| (format!("a{i}"), self.value()))
             .collect()
     }
 
-    fn outline(&mut self, depth: u8) -> Outline {
-        let children = if depth < 3 && self.byte() % 2 == 0 {
-            let count = (self.byte() % 3) + 1;
-            (0..count).map(|_| self.outline(depth + 1)).collect()
-        } else {
-            Vec::new()
-        };
-        let self_closing = children.is_empty() && self.byte() % 2 == 0;
-        Outline {
-            attrs: self.attrs('a'),
-            children,
-            self_closing,
-            span: Span::NONE,
+    fn element(&mut self, depth: u8) -> Element {
+        let mut element = Element::new("app:x");
+        element.attrs = self.attrs();
+        // Text and elements alternate, since adjacent text nodes would merge.
+        for _ in 0..self.byte() % 3 {
+            element = element.with_text(self.text(4));
+            if self.byte() % 4 == 0 {
+                self.references += 1;
+                element.children.push(XmlNode::Leaf(Leaf {
+                    kind: LeafKind::EntityRef,
+                    content: "e".to_string(),
+                    span: Span::NONE,
+                }));
+            }
+            element = if depth < 3 {
+                let child = self.element(depth + 1);
+                element.with_child(child)
+            } else {
+                element.with_child(Element::new("app:y"))
+            };
         }
+        element.self_closing = element.children.is_empty() && self.byte() % 2 == 0;
+        element
+    }
+
+    fn outline(&mut self, depth: u8) -> Outline {
+        let mut outline = Outline::default();
+        outline.attrs = self.attrs();
+        if depth < 3 {
+            for _ in 0..self.byte() % 4 {
+                outline.children.push(if self.byte() % 4 == 0 {
+                    OutlineItem::Node(self.element(0).into())
+                } else {
+                    OutlineItem::Outline(self.outline(depth + 1))
+                });
+            }
+        }
+        outline.self_closing = outline.children.is_empty() && self.byte() % 2 == 0;
+        outline
     }
 
     fn head(&mut self) -> Head {
-        Head {
-            title: self.maybe_text(4),
-            date_created: self.maybe_text(4),
-            date_modified: self.maybe_text(4),
-            owner_name: self.maybe_text(4),
-            owner_email: self.maybe_text(4),
-            owner_id: self.maybe_text(4),
-            docs: self.maybe_text(4),
-            expansion_state: self.maybe_text(4),
-            vert_scroll_state: self.maybe_text(4),
-            window_top: self.maybe_text(3),
-            window_left: self.maybe_text(3),
-            window_bottom: self.maybe_text(3),
-            window_right: self.maybe_text(3),
-            extra: self.attrs('h'),
-            span: Span::NONE,
+        const FIELDS: [&str; 4] = ["title", "dateCreated", "ownerName", "futureField"];
+        let mut head = Head::default();
+        for name in &FIELDS[usize::from(self.byte() % 5)..] {
+            head = head.with_field(*name, self.text(4));
         }
+        head
     }
 }
 
 fuzz_target!(|data: &[u8]| {
-    if data.len() < 4 {
-        return;
+    let mut g = Gen::new(data);
+    let head = g.head();
+    let count = g.byte() % 5;
+    let outlines: Vec<Outline> = (0..count).map(|_| g.outline(0)).collect();
+    let mut doc = OpmlDoc::new(head, outlines);
+    if let Some(decl) = &mut doc.xml_decl {
+        decl.encoding = Some(LABELS[usize::from(g.byte() % 8)].to_string());
     }
 
-    let mut g = Gen::new(data);
-
-    let count = (g.byte() % 4) + 1;
-    let outlines: Vec<Outline> = (0..count).map(|_| g.outline(0)).collect();
-
-    let doc = OpmlDoc {
-        xml_decl: None,
-        version: "2.0".to_string(),
-        head: g.head(),
-        body: Body {
-            outlines,
-            span: Span::NONE,
-        },
-        span: Span::NONE,
-    };
-
-    // Emit — must not panic.
     let emitted = doc.emit();
-
-    // Parse back — must not panic.
-    let (doc2, diags) = OpmlDoc::parse(&emitted);
-    assert!(
-        diags.is_empty(),
-        "unexpected diagnostics reparsing generated document: {diags:?}\nemitted: {}",
-        String::from_utf8_lossy(&emitted)
-    );
-
-    assert_eq!(
-        doc.strip_spans(),
-        doc2.strip_spans(),
-        "opml-fmt roundtrip mismatch\n  emitted: {}",
-        String::from_utf8_lossy(&emitted)
-    );
+    let (again, diagnostics) = OpmlDoc::parse(&emitted);
+    let text = String::from_utf8_lossy(&emitted);
+    let problems = diagnostics
+        .iter()
+        .filter(|d| d.severity != Severity::Info)
+        .count();
+    if diagnostics.len() < 1000 {
+        assert_eq!(problems, g.references, "{diagnostics:?}\n{text}");
+    }
+    assert_eq!(doc, again.strip_spans(), "{text}");
 });

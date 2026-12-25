@@ -1,0 +1,8 @@
+{
+  "description": "1000 keywords and an abstract of 100000 characters",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 1001 },
+    { "path": "/0/0/999/0", "kind": "text", "props": { "content": "k1000" } }
+  ]
+}

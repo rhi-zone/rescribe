@@ -1,5 +1,5 @@
 {
-  "description": "<journal-meta> (journal-title, issn — no dedicated semantic mapping) exercises the same general front-matter fallback as <article-meta>: each unmodeled child is raw-preserved verbatim alongside a flattened text summary, landing in the same top-level Document metadata as article-meta fields",
+  "description": "what <journal-meta> contains is flat metadata like that of <article-meta>",
   "metadata": {
     "title": "Sample",
     "journal-title": "Journal of Examples",

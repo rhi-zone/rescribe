@@ -1,0 +1,4 @@
+# -*- mode: org -*-
+#+TITLE: T
+
+Text

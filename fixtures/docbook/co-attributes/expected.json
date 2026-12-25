@@ -1,0 +1,21 @@
+{
+  "description": "a <co> with an attribute that a callout marker has no place for, or in an element that isn't a listing, is kept with the source of the element it is in",
+  "assertions": [
+    {
+      "path": "/0/0",
+      "kind": "code_block",
+      "props": {
+        "content": "ab",
+        "docbook:raw": "<programlisting>a<co xml:id=\"c1\" linkends=\"n1\"/>b</programlisting>"
+      }
+    },
+    {
+      "path": "/0/1/0",
+      "kind": "code",
+      "props": {
+        "content": "ls",
+        "docbook:raw": "<userinput>ls<co xml:id=\"c2\"/></userinput>"
+      }
+    }
+  ]
+}

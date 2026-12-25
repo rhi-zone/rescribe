@@ -1,0 +1,6 @@
+= Title
+Jane Doe <jane@example.org>
+v1.0, 2024-01-01
+:toc:
+
+Body.

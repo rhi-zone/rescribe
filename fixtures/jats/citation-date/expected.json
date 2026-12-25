@@ -6,6 +6,7 @@
     { "path": "/0/0/1",     "kind": "bibliography_entry", "props": { "date": { "year": 1988 } } },
     { "path": "/0/0/2",     "kind": "bibliography_entry", "props": { "date": null }, "children_count": 2 },
     { "path": "/0/0/2/1",   "kind": "bibliography_field", "props": { "field:role": "misc", "jats:tag": "date" } },
-    { "path": "/0/0/2/1/0", "kind": "text", "props": { "content": "Spring" } }
+    { "path": "/0/0/2/1/0", "kind": "bibliography_field", "props": { "field:role": "misc", "jats:tag": "season" } },
+    { "path": "/0/0/2/1/0/0", "kind": "text", "props": { "content": "Spring" } }
   ]
 }

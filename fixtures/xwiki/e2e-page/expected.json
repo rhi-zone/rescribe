@@ -1,0 +1,15 @@
+{
+  "description": "Whole page",
+  "category": "e2e",
+  "assertions": [
+    { "path": "", "children_count": 7 },
+    { "path": "/0", "kind": "raw_inline", "props": { "xwiki:macro-name": "toc" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/2", "kind": "paragraph", "children_count": 5 },
+    { "path": "/2/3", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/3", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/4", "kind": "list", "props": { "ordered": true }, "children_count": 2 },
+    { "path": "/5", "kind": "table", "children_count": 2 },
+    { "path": "/6", "kind": "code_block", "props": { "language": "bash", "content": "run --all" } }
+  ]
+}

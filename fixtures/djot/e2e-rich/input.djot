@@ -1,7 +1,7 @@
 # Rich Document
 
 ::: note
-This div contains a [styled]{.highlight} span and inline math $`x^2`$.
+This div contains a [styled]{.highlight} span and inline math $`x^2`.
 :::
 
 ## References
@@ -11,10 +11,12 @@ See [example site](https://example.com) for more.
 Definition list:
 
 : Term One
-  :: First definition with _emphasis_.
+
+  First definition with _emphasis_.
 
 : Term Two
-  :: Second definition.
+
+  Second definition.
 
 Footnote reference.[^ref]
 

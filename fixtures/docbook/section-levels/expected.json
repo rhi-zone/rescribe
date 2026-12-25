@@ -1,0 +1,10 @@
+{
+  "description": "a section's heading level is one more than its nesting depth, whether the depth is in the element's name or from recursive <section>s",
+  "assertions": [
+    { "path": "/0/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/1/0", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/0/1/1/0", "kind": "heading", "props": { "level": 3 } },
+    { "path": "/0/2/0", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/0/2/1/0", "kind": "heading", "props": { "level": 3 } }
+  ]
+}

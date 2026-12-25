@@ -1,0 +1,23 @@
+{
+  "description": "Custom and miscellaneous fields that have no meaning in an article",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 8 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "custom2" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "CUSTOM2" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "custom3" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "CUSTOM3" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "custom4" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "CUSTOM4" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "custom5" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "CUSTOM5" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "custom6" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "CUSTOM6" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "misc1" } },
+    { "path": "/0/0/5/0", "kind": "text", "props": { "content": "MISC1" } },
+    { "path": "/0/0/6", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "misc2" } },
+    { "path": "/0/0/6/0", "kind": "text", "props": { "content": "MISC2" } },
+    { "path": "/0/0/7", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "misc3" } },
+    { "path": "/0/0/7/0", "kind": "text", "props": { "content": "MISC3" } }
+  ]
+}

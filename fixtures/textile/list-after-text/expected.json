@@ -1,0 +1,9 @@
+{
+  "description": "A list may begin at any line of a paragraph",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Buy:" } },
+    { "path": "/1", "kind": "list", "children_count": 2 }
+  ]
+}

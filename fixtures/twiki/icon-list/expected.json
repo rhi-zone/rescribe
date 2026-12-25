@@ -1,0 +1,9 @@
+{
+  "description": "icon:name after a bullet selects an icon and is not item text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "props": { "twiki:icon": "tip" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Icon list" } },
+    { "path": "/0/1", "kind": "list_item", "props": { "twiki:icon": "led-red" } }
+  ]
+}

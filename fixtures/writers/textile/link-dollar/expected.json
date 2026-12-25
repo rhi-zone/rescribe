@@ -1,0 +1,4 @@
+{
+  "description": "The link text $ is escaped, since on its own it stands for the URL",
+  "output_contains": ["\"&#36;\":http://x.org/"]
+}

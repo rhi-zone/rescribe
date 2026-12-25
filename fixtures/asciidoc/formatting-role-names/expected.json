@@ -1,0 +1,8 @@
+{
+  "description": "Predefined roles for decorated text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "underline" },
+    { "path": "/0/2", "kind": "strikeout" }
+  ]
+}

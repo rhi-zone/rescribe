@@ -1,0 +1,11 @@
+{
+  "description": "{exercise} holds questions like {quiz}, and {answer} a long answer",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "exercise", "id": "ex1" }, "children_count": 3 },
+    { "path": "/0/0", "kind": "heading" },
+    { "path": "/0/1", "kind": "markua:quiz_item", "props": { "markua:kind": "question" } },
+    { "path": "/0/2", "kind": "div", "props": { "class": "answer" }, "children_count": 2 },
+    { "path": "/0/2/1", "kind": "code_block", "props": { "language": "ruby", "content": "x" } }
+  ]
+}

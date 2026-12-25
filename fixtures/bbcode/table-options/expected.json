@@ -1,0 +1,9 @@
+{
+  "description": "vBulletin table options",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "table", "props": { "bbcode:attributes": "=\"width: 500\"" } },
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "bbcode:attributes": "=\"width: 100\"" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

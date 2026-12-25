@@ -1,48 +1,32 @@
-//! Oracle harness: Markua parse-without-panic test.
-//!
-//! Pandoc does not support Markua as an input format, so this harness
-//! only verifies that the parser does not panic on sample inputs.
-//!
-//! Run with:
-//!   cargo test -q -p markua
+//! Runs the fixture inputs through the readers and the writer. Pandoc cannot
+//! read Markua, so there is no reference output to compare with.
 
-use markua::parse_str as parse;
+use markua::{Emit, MarkuaDoc, OwnedMarkuaEvent, StreamingParser, events_str, parse_str};
 
-/// Smoke test: parse a representative Markua sample without panicking.
 #[test]
-fn parse_sample_no_panic() {
-    let sample = include_str!("../../../../fixtures/markua/oracle/input.markua");
-    let (doc, _diags) = parse(sample);
-    assert!(
-        !doc.blocks.is_empty(),
-        "expected at least one block from sample input"
-    );
-}
-
-/// Parse each fixture input without panicking.
-#[test]
-fn parse_all_fixtures_no_panic() {
-    let fixtures_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/markua");
-    if !fixtures_dir.is_dir() {
-        eprintln!("SKIP: fixtures/markua/ not found");
-        return;
-    }
+fn fixtures_round_trip() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/markua");
     let mut count = 0;
-    for entry in std::fs::read_dir(&fixtures_dir).unwrap() {
-        let entry = entry.unwrap();
-        if !entry.file_type().unwrap().is_dir() {
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path().join("input.markua");
+        if !path.exists() {
             continue;
         }
-        let input_path = entry.path().join("input.markua");
-        if !input_path.exists() {
-            continue;
+        let input = std::fs::read_to_string(&path).unwrap();
+        let (doc, _) = parse_str(&input);
+        let output = String::from_utf8(doc.emit()).unwrap();
+        let again: MarkuaDoc = parse_str(&output).0;
+        assert_eq!(again.strip_spans(), doc.strip_spans(), "{}", path.display());
+
+        let mut streamed: Vec<OwnedMarkuaEvent> = Vec::new();
+        let mut parser = StreamingParser::new(|event| streamed.push(event));
+        for chunk in input.as_bytes().chunks(7) {
+            parser.feed(chunk);
         }
-        let input = std::fs::read_to_string(&input_path).unwrap();
-        let (doc, _) = parse(&input);
-        // Just verify it parses without panicking and produces something
-        let _ = doc.blocks.len();
+        parser.finish();
+        let events: Vec<_> = events_str(&input).collect();
+        assert_eq!(streamed, events, "{}", path.display());
         count += 1;
     }
-    eprintln!("Parsed {count} fixture inputs without panic");
+    assert!(count > 0);
 }

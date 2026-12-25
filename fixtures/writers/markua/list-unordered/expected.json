@@ -1,0 +1,4 @@
+{
+  "description": "Bullet items start with a hyphen",
+  "output_contains": ["- one", "- two"]
+}

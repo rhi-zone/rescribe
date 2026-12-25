@@ -1,0 +1,7 @@
+{
+  "description": "in an attribute value, a character reference is replaced and a literal line end becomes a space (XML 1.0 section 3.3.3)",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "a&b c" } }
+  ]
+}

@@ -1,4 +1,4 @@
-//! Streaming event iterator over a Textile document.
+//! Pull-based event reader.
 //!
 //! # Example
 //! ```no_run
@@ -9,15 +9,18 @@
 //! }
 //! ```
 
-use crate::ast::{Block, BlockAttrs, Inline, TextileDoc};
+use std::borrow::Cow;
 
-/// A streaming event from a Textile document.
+use crate::ast::{BlockAttrs, DefinitionStyle, PhraseKind, RowGroup};
+use crate::parse::{Lines, Machine};
+use crate::sink::EventSink;
+
+/// Fields mean what the [AST](crate::ast) fields of the same name mean.
 #[derive(Debug, PartialEq, Clone)]
-pub enum TextileEvent {
-    // ── Block events ──────────────────────────────────────────────────────────
+pub enum TextileEvent<'a> {
     StartParagraph {
-        align: Option<String>,
         attrs: BlockAttrs,
+        bare: bool,
     },
     EndParagraph,
     StartHeading {
@@ -25,473 +28,224 @@ pub enum TextileEvent {
         attrs: BlockAttrs,
     },
     EndHeading,
-    /// Leaf: a code block (`bc. ...`).
     CodeBlock {
-        content: String,
-        language: Option<String>,
+        content: Cow<'a, str>,
+        preformatted: bool,
+        attrs: BlockAttrs,
     },
     StartBlockquote {
         attrs: BlockAttrs,
+        cite: Option<String>,
+        extended: bool,
     },
     EndBlockquote,
     StartList {
         ordered: bool,
     },
     EndList,
-    StartListItem,
+    StartListItem {
+        attrs: BlockAttrs,
+        number: Option<String>,
+    },
     EndListItem,
-    StartTable,
+    StartTable {
+        attrs: BlockAttrs,
+        summary: Option<String>,
+    },
     EndTable,
+    StartTableCaption {
+        attrs: BlockAttrs,
+    },
+    EndTableCaption,
+    /// Column groups of the open table; before its rows.
+    TableColumns {
+        spec: String,
+    },
     StartTableRow {
         attrs: BlockAttrs,
+        group: Option<RowGroup>,
     },
     EndTableRow,
     StartTableCell {
         is_header: bool,
-        align: Option<String>,
+        attrs: BlockAttrs,
+        colspan: Option<u32>,
+        rowspan: Option<u32>,
     },
     EndTableCell,
-    /// Leaf: horizontal rule (`---`).
     HorizontalRule,
-    /// Leaf: footnote definition (`fn1. content`).
     StartFootnoteDef {
         label: String,
+        attrs: BlockAttrs,
     },
     EndFootnoteDef,
-    StartDefinitionList,
+    StartNoteDef {
+        label: String,
+        backlinks: Option<char>,
+        attrs: BlockAttrs,
+    },
+    EndNoteDef,
+    NoteList {
+        attrs: BlockAttrs,
+        start: Option<char>,
+        backlinks: Option<char>,
+        unreferenced: bool,
+    },
+    StartDefinitionList {
+        style: DefinitionStyle,
+    },
     EndDefinitionList,
-    StartDefinitionTerm,
+    StartDefinitionTerm {
+        attrs: BlockAttrs,
+    },
     EndDefinitionTerm,
-    StartDefinitionDesc,
+    StartDefinitionDesc {
+        attrs: BlockAttrs,
+    },
     EndDefinitionDesc,
-    /// Raw (notextile) block: verbatim content.
+    /// Links whose URL is `name` point to `url`. This can come after the links
+    /// that use it, so resolving them is up to the consumer.
+    LinkAlias {
+        name: String,
+        url: String,
+    },
+    Comment {
+        content: Cow<'a, str>,
+    },
     RawBlock {
-        content: String,
+        content: Cow<'a, str>,
+    },
+    HtmlBlock {
+        content: Cow<'a, str>,
     },
 
-    // ── Inline events ─────────────────────────────────────────────────────────
-    Text(String),
-    StartBold,
-    EndBold,
-    StartItalic,
-    EndItalic,
-    StartUnderline,
-    EndUnderline,
-    StartStrikethrough,
-    EndStrikethrough,
-    /// Leaf: inline code (`@code@`).
-    InlineCode(String),
+    Text(Cow<'a, str>),
+    StartPhrase {
+        kind: PhraseKind,
+        attrs: BlockAttrs,
+        cite: Option<String>,
+        bracketed: bool,
+    },
+    EndPhrase,
+    InlineCode(Cow<'a, str>),
     StartLink {
         url: String,
         title: Option<String>,
+        attrs: BlockAttrs,
+        bracketed: bool,
     },
     EndLink,
-    /// Leaf: inline image (`!url(alt)!`).
     InlineImage {
         url: String,
         alt: Option<String>,
+        attrs: BlockAttrs,
+        href: Option<String>,
+        bracketed: bool,
     },
-    StartSuperscript,
-    EndSuperscript,
-    StartSubscript,
-    EndSubscript,
-    /// Leaf: inline footnote reference (`[1]`).
     FootnoteRef {
         label: String,
+        linked: bool,
     },
-    /// Hard line break.
-    LineBreak,
-    /// Raw inline (`==content==`).
-    RawInline {
-        content: String,
-    },
-    StartCitation,
-    EndCitation,
-    StartGenericSpan {
+    NoteRef {
+        label: String,
         attrs: BlockAttrs,
+        linked: bool,
     },
-    EndGenericSpan,
-    /// Leaf: acronym (`ABC(meaning)`).
+    LineBreak,
+    SoftBreak,
+    RawInline {
+        content: Cow<'a, str>,
+    },
+    HtmlInline {
+        content: Cow<'a, str>,
+    },
     Acronym {
         text: String,
         title: String,
     },
 }
 
-// ── Event iterator ────────────────────────────────────────────────────────────
-
-/// Iterator over [`TextileEvent`]s produced from a parsed [`TextileDoc`].
-pub struct EventIter {
-    /// Flat list of events, emitted front-to-back.
-    queue: Vec<TextileEvent>,
-    pos: usize,
+/// The parser, advanced by `next()` one line at a time until it has events.
+pub struct EventIter<'a> {
+    lines: Lines<'a>,
+    /// `None` once the input has ended.
+    machine: Option<Machine<'a>>,
+    sink: EventSink<'a>,
 }
 
-impl EventIter {
-    fn new(doc: &TextileDoc) -> Self {
-        let mut queue = Vec::new();
-        for block in &doc.blocks {
-            push_block_events(block, &mut queue);
-        }
-        EventIter { queue, pos: 0 }
-    }
-}
+impl<'a> Iterator for EventIter<'a> {
+    type Item = TextileEvent<'a>;
 
-impl Iterator for EventIter {
-    type Item = TextileEvent;
-
-    fn next(&mut self) -> Option<TextileEvent> {
-        if self.pos < self.queue.len() {
-            let ev = self.queue[self.pos].clone();
-            self.pos += 1;
-            Some(ev)
-        } else {
-            None
+    fn next(&mut self) -> Option<TextileEvent<'a>> {
+        loop {
+            if let Some(event) = self.sink.queue.pop_front() {
+                return Some(event);
+            }
+            let machine = self.machine.as_mut()?;
+            match self.lines.next() {
+                Some(line) => machine.line(line, &mut self.sink),
+                None => {
+                    machine.finish(&mut self.sink);
+                    self.machine = None;
+                }
+            }
         }
     }
 }
 
-// ── AST → event helpers ───────────────────────────────────────────────────────
+/// Read `input` as a stream of events.
+pub fn events(input: &str) -> EventIter<'_> {
+    events_bytes(input.as_bytes())
+}
 
-pub(crate) fn push_block_events(block: &Block, out: &mut Vec<TextileEvent>) {
-    match block {
-        Block::Paragraph {
-            inlines,
-            align,
-            attrs,
-            ..
-        } => {
-            out.push(TextileEvent::StartParagraph {
-                align: align.clone(),
-                attrs: attrs.clone(),
-            });
-            for inline in inlines {
-                push_inline_events(inline, out);
-            }
-            out.push(TextileEvent::EndParagraph);
-        }
-
-        Block::Heading {
-            level,
-            inlines,
-            attrs,
-            ..
-        } => {
-            out.push(TextileEvent::StartHeading {
-                level: *level,
-                attrs: attrs.clone(),
-            });
-            for inline in inlines {
-                push_inline_events(inline, out);
-            }
-            out.push(TextileEvent::EndHeading);
-        }
-
-        Block::CodeBlock {
-            content, language, ..
-        } => {
-            out.push(TextileEvent::CodeBlock {
-                content: content.clone(),
-                language: language.clone(),
-            });
-        }
-
-        Block::Blockquote { blocks, attrs, .. } => {
-            out.push(TextileEvent::StartBlockquote {
-                attrs: attrs.clone(),
-            });
-            for b in blocks {
-                push_block_events(b, out);
-            }
-            out.push(TextileEvent::EndBlockquote);
-        }
-
-        Block::List { ordered, items, .. } => {
-            out.push(TextileEvent::StartList { ordered: *ordered });
-            for item_blocks in items {
-                out.push(TextileEvent::StartListItem);
-                for b in item_blocks {
-                    push_block_events(b, out);
-                }
-                out.push(TextileEvent::EndListItem);
-            }
-            out.push(TextileEvent::EndList);
-        }
-
-        Block::Table { rows, .. } => {
-            out.push(TextileEvent::StartTable);
-            for row in rows {
-                out.push(TextileEvent::StartTableRow {
-                    attrs: row.attrs.clone(),
-                });
-                for cell in &row.cells {
-                    out.push(TextileEvent::StartTableCell {
-                        is_header: cell.is_header,
-                        align: cell.align.clone(),
-                    });
-                    for inline in &cell.inlines {
-                        push_inline_events(inline, out);
-                    }
-                    out.push(TextileEvent::EndTableCell);
-                }
-                out.push(TextileEvent::EndTableRow);
-            }
-            out.push(TextileEvent::EndTable);
-        }
-
-        Block::HorizontalRule { .. } => {
-            out.push(TextileEvent::HorizontalRule);
-        }
-
-        Block::FootnoteDef { label, inlines, .. } => {
-            out.push(TextileEvent::StartFootnoteDef {
-                label: label.clone(),
-            });
-            for inline in inlines {
-                push_inline_events(inline, out);
-            }
-            out.push(TextileEvent::EndFootnoteDef);
-        }
-
-        Block::DefinitionList { items, .. } => {
-            out.push(TextileEvent::StartDefinitionList);
-            for (term, def) in items {
-                out.push(TextileEvent::StartDefinitionTerm);
-                for inline in term {
-                    push_inline_events(inline, out);
-                }
-                out.push(TextileEvent::EndDefinitionTerm);
-                out.push(TextileEvent::StartDefinitionDesc);
-                for inline in def {
-                    push_inline_events(inline, out);
-                }
-                out.push(TextileEvent::EndDefinitionDesc);
-            }
-            out.push(TextileEvent::EndDefinitionList);
-        }
-
-        Block::Raw { content, .. } => {
-            out.push(TextileEvent::RawBlock {
-                content: content.clone(),
-            });
-        }
+/// Like [`events`]; invalid UTF-8 is replaced by U+FFFD.
+pub fn events_bytes(input: &[u8]) -> EventIter<'_> {
+    EventIter {
+        lines: Lines::new(input),
+        machine: Some(Machine::new(Some(input))),
+        sink: EventSink::default(),
     }
 }
-
-fn push_inline_events(inline: &Inline, out: &mut Vec<TextileEvent>) {
-    match inline {
-        Inline::Text(s, _) => out.push(TextileEvent::Text(s.clone())),
-
-        Inline::Bold(children, _) => {
-            out.push(TextileEvent::StartBold);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndBold);
-        }
-
-        Inline::Italic(children, _) => {
-            out.push(TextileEvent::StartItalic);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndItalic);
-        }
-
-        Inline::Underline(children, _) => {
-            out.push(TextileEvent::StartUnderline);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndUnderline);
-        }
-
-        Inline::Strikethrough(children, _) => {
-            out.push(TextileEvent::StartStrikethrough);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndStrikethrough);
-        }
-
-        Inline::Code(s, _) => out.push(TextileEvent::InlineCode(s.clone())),
-
-        Inline::Link {
-            url,
-            title,
-            children,
-            ..
-        } => {
-            out.push(TextileEvent::StartLink {
-                url: url.clone(),
-                title: title.clone(),
-            });
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndLink);
-        }
-
-        Inline::Image { url, alt, .. } => {
-            out.push(TextileEvent::InlineImage {
-                url: url.clone(),
-                alt: alt.clone(),
-            });
-        }
-
-        Inline::Superscript(children, _) => {
-            out.push(TextileEvent::StartSuperscript);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndSuperscript);
-        }
-
-        Inline::Subscript(children, _) => {
-            out.push(TextileEvent::StartSubscript);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndSubscript);
-        }
-
-        Inline::FootnoteRef { label, .. } => {
-            out.push(TextileEvent::FootnoteRef {
-                label: label.clone(),
-            });
-        }
-
-        Inline::LineBreak(_) => out.push(TextileEvent::LineBreak),
-
-        Inline::Raw(s, _) => out.push(TextileEvent::RawInline { content: s.clone() }),
-
-        Inline::Citation(children, _) => {
-            out.push(TextileEvent::StartCitation);
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndCitation);
-        }
-
-        Inline::GenericSpan {
-            attrs, children, ..
-        } => {
-            out.push(TextileEvent::StartGenericSpan {
-                attrs: attrs.clone(),
-            });
-            for c in children {
-                push_inline_events(c, out);
-            }
-            out.push(TextileEvent::EndGenericSpan);
-        }
-
-        Inline::Acronym { text, title, .. } => {
-            out.push(TextileEvent::Acronym {
-                text: text.clone(),
-                title: title.clone(),
-            });
-        }
-    }
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/// Parse `input` and return a streaming iterator of [`TextileEvent`]s.
-pub fn events(input: &str) -> EventIter {
-    let (doc, _diags) = crate::parse::parse(input);
-    EventIter::new(&doc)
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_events_heading() {
-        let evs: Vec<_> = events("h1. Title\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::StartHeading { level: 1, .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndHeading)));
+    fn plain_text_is_borrowed() {
+        let events: Vec<_> = events("one\ntwo *three*\n").collect();
+        let texts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                TextileEvent::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["one", "two ", "three"]);
+        assert!(texts.iter().all(|t| matches!(t, Cow::Borrowed(_))));
     }
 
     #[test]
-    fn test_events_paragraph() {
-        let evs: Vec<_> = events("Hello world\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::StartParagraph { .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndParagraph)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::Text(t) if t == "Hello world"))
-        );
-    }
-
-    #[test]
-    fn test_events_bold_italic() {
-        let evs: Vec<_> = events("*bold* _italic_\n").collect();
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndBold)));
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::StartItalic)));
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndItalic)));
-    }
-
-    #[test]
-    fn test_events_code_block() {
-        let evs: Vec<_> = events("bc. code here\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::CodeBlock { .. }))
-        );
-    }
-
-    #[test]
-    fn test_events_list() {
-        let evs: Vec<_> = events("* item1\n* item2\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::StartList { ordered: false }))
-        );
+    fn list_events() {
+        let attrs = BlockAttrs::default;
+        let events: Vec<_> = events("* a\n").collect();
         assert_eq!(
-            evs.iter()
-                .filter(|e| matches!(e, TextileEvent::StartListItem))
-                .count(),
-            2
-        );
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndList)));
-    }
-
-    #[test]
-    fn test_events_table() {
-        let evs: Vec<_> = events("|cell1|cell2|\n").collect();
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::StartTable)));
-        assert!(evs.iter().any(|e| matches!(e, TextileEvent::EndTable)));
-    }
-
-    #[test]
-    fn test_events_horizontal_rule() {
-        let evs: Vec<_> = events("---\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::HorizontalRule))
-        );
-    }
-
-    #[test]
-    fn test_events_footnote_def() {
-        let evs: Vec<_> = events("fn1. Footnote content\n").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::StartFootnoteDef { label } if label == "1"))
-        );
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, TextileEvent::EndFootnoteDef))
+            events,
+            [
+                TextileEvent::StartList { ordered: false },
+                TextileEvent::StartListItem {
+                    attrs: attrs(),
+                    number: None
+                },
+                TextileEvent::StartParagraph {
+                    attrs: attrs(),
+                    bare: false
+                },
+                TextileEvent::Text("a".into()),
+                TextileEvent::EndParagraph,
+                TextileEvent::EndListItem,
+                TextileEvent::EndList,
+            ]
         );
     }
 }

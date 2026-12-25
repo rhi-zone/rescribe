@@ -1,0 +1,8 @@
+{
+  "description": "<verbatim> text is not markup and joins the text around it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a *b* c" } }
+  ]
+}

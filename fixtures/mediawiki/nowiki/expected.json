@@ -1,8 +1,8 @@
 {
-  "description": "Nowiki escapes wiki markup",
+  "description": "Nowiki content is plain text",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "nowiki" }
+    {"path":"/0","kind":"paragraph","children_count":3},
+    {"path":"/0/1","kind":"text","props":{"content":"'''not bold'''","mediawiki:nowiki":true}}
   ]
 }

@@ -1,7 +1,7 @@
 {
-  "description": "Unclosed nowiki block does not panic",
+  "description": "Unclosed preformatted block runs to the end",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "code_block" }
+    { "path": "/0", "kind": "code_block", "props": { "content": "unclosed preformatted block\n" } }
   ]
 }

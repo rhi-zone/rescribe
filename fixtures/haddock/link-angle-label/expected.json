@@ -1,0 +1,8 @@
+{
+  "description": "Text after the URL in <url label> is its label",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "some link" } }
+  ]
+}

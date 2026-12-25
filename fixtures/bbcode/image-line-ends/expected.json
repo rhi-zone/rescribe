@@ -1,0 +1,7 @@
+{
+  "description": "Line ends around an image URL are ignored",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "http://example.com/a.png" } }
+  ]
+}

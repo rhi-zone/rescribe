@@ -1,0 +1,8 @@
+{
+  "description": "Named and numeric character references",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":1},
+    {"path":"/0/0","kind":"text","props":{"content":"<b> &amp; é — A &bogus;"}}
+  ]
+}

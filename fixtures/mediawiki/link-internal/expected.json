@@ -1,9 +1,9 @@
 {
-  "description": "Internal wiki link",
+  "description": "Internal wiki link; page titles use underscores in URLs",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "link", "props": { "url": "Main Page" } },
-    { "path": "/0/1/0", "kind": "text", "props": { "content": "Main Page" } }
+    {"path":"/0","kind":"paragraph"},
+    {"path":"/0/1","kind":"link","props":{"url":"Main_Page","mediawiki:target":"Main Page"}},
+    {"path":"/0/1/0","kind":"text","props":{"content":"Main Page"}}
   ]
 }

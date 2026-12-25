@@ -1,0 +1,6 @@
+.if n .ad l
+.ie t \{\
+.B x
+.\}
+.el y
+text

@@ -1,0 +1,10 @@
+{
+  "description": "SOS, PM and APC strings are kept verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "ansi", "content": "\u001bXs\u001b\\" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "ansi", "content": "\u001b^p\u001b\\" } },
+    { "path": "/0/5", "kind": "raw_inline", "props": { "format": "ansi", "content": "\u001b_Ga=d\u001b\\" } },
+    { "path": "/0/6", "kind": "text", "props": { "content": "d" } }
+  ]
+}

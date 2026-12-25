@@ -1,0 +1,10 @@
+{
+  "description": "Anchor on the line above a heading; headings may continue",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1", "kind": "heading", "props": { "id": "sec", "level": 1 } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/1/1", "kind": "soft_break" },
+    { "path": "/1/2", "kind": "text", "props": { "content": "heading" } }
+  ]
+}

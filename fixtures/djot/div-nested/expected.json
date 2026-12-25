@@ -1,0 +1,10 @@
+{
+  "description": "An outer div needs a longer fence than a div that ends inside it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "props": { "html:class": "outer" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "div", "props": { "html:class": "inner" } },
+    { "path": "/0/1", "kind": "paragraph" }
+  ]
+}

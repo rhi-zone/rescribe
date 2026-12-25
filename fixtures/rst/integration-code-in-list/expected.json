@@ -1,9 +1,13 @@
 {
-  "description": "List item followed by literal block: parser produces list, then blockquote, then another list",
-  "category": "happy",
+  "description": "A literal block introduced by :: inside a list item belongs to the item and does not end the list",
+  "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "list", "props": { "ordered": false } },
-    { "path": "/1", "kind": "blockquote" },
-    { "path": "/2", "kind": "list", "props": { "ordered": false } }
+    { "path": "/0/0", "kind": "list_item" },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "List item:" } },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "code here" } },
+    { "path": "/0/1", "kind": "list_item" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Second item" } }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "description": "A list that starts at the second level",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "props": { "tikiwiki:implicit": true } },
+    { "path": "/0/0/0", "kind": "list" },
+    { "path": "/0/0/0/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

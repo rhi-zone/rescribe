@@ -1,0 +1,19 @@
+{
+  "description": "An image with its caption, and where the reference came from, are misc fields",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 6 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "image" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "fig.png" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "caption" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "A figure" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "availability" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "On request" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "remote-source" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "S" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "remote-database-name" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "PubMed" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "remote-database-provider" } },
+    { "path": "/0/0/5/0", "kind": "text", "props": { "content": "NLM" } }
+  ]
+}

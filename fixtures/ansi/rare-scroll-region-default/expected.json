@@ -1,0 +1,8 @@
+{
+  "description": "Scroll region without parameters is the whole screen",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "ansi:type": "scroll-region", "ansi:top": 1, "ansi:bottom": null } }
+  ]
+}

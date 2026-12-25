@@ -1,0 +1,9 @@
+{
+  "description": "Settings as JSON members with a list, a trailing comma and an unquoted value; the last of two equal keys counts",
+  "category": "happy",
+  "metadata": { "title": "Last", "number-figures": "chapter", "figure-classes": ["equation", "figure"] },
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "markua" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

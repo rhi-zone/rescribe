@@ -2,8 +2,12 @@
   "description": "Table with |+ caption",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/0/0", "kind": "table_header" }
+    {"path":"/0","kind":"table","children_count":3},
+    {"path":"/0/0","kind":"caption"},
+    {"path":"/0/0/0","kind":"text","props":{"content":"My Table Caption"}},
+    {"path":"/0/1","kind":"table_row","children_count":2},
+    {"path":"/0/1/0","kind":"table_header"},
+    {"path":"/0/2/1","kind":"table_cell"},
+    {"path":"/0/2/1/0","kind":"text","props":{"content":"Cell 2"}}
   ]
 }

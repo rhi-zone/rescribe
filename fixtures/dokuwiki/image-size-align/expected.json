@@ -1,0 +1,7 @@
+{
+  "description": "Image size after ? and alignment from spaces inside the braces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "a.png", "alt": "T", "width": "200", "height": "50", "style:align": "center" } }
+  ]
+}

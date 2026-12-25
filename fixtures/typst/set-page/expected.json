@@ -1,0 +1,9 @@
+{
+  "description": "A page set rule is kept as source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "typst", "content": "#set page(width: 10cm)" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Body" } }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "Free-standing URLs are links; trailing punctuation is not part of them",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://www.example.org/" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "http://www.example.org/" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ", not " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "ftp://example.org" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
+  ]
+}

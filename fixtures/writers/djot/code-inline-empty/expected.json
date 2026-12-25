@@ -1,0 +1,5 @@
+{
+  "description": "Inline code without content is left out, as an unclosed backtick would take in what follows",
+  "category": "rare",
+  "output_contains": ["abcd"]
+}

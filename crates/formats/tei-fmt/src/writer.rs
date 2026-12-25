@@ -1,132 +1,337 @@
-//! Streaming TEI/XML writer — converts events to bytes incrementally,
-//! using `quick_xml::Writer` under the hood for correct escaping.
+//! The streaming writer.
 
-use std::io::Write;
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::io::{self, Write};
 
-use quick_xml::Writer as XmlWriter;
-use quick_xml::events::{
-    BytesCData, BytesDecl, BytesPI, BytesRef, BytesStart, BytesText, Event as XmlEvent,
-};
+use crate::ast::AttrPart;
+use crate::chars::{is_char, is_name, is_name_char, is_name_start};
+use crate::encoding::Encoding;
+use crate::events::{Attrs, Event};
 
-use crate::events::Event;
+/// What to do with an event that can't be written as it is.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// Accept no malformed content at all.
+    Strict,
+    /// Accept malformed content if a reader gets the same back.
+    Tolerant,
+    /// Change the event.
+    Repair,
+}
 
-/// Streaming TEI/XML writer.
+/// Writes events to `sink` as they come; nothing is held back.
 ///
-/// Feed events with [`write_event`](Writer::write_event), then call
-/// [`finish`](Writer::finish) to flush and recover the sink. Each event
-/// maps directly to bytes with no buffering or lookahead — XML syntax
-/// (unlike HTML pretty-printing) needs none.
+/// The output is in the encoding named by the [`Event::Decl`], if that
+/// is [supported](crate::XmlDecl::encoding), and in UTF-8 otherwise.
 pub struct Writer<W: Write> {
-    inner: XmlWriter<W>,
+    sink: W,
+    encoding: Encoding,
+    mode: Mode,
+    /// Write UTF-8, and declare that, whatever encoding is asked for.
+    only_utf8: bool,
+    started: bool,
 }
 
 impl<W: Write> Writer<W> {
+    /// A writer that takes every event the readers give.
+    ///
+    /// Malformed content that the readers accept with a diagnostic, such as `--` in a comment or
+    /// a control character, is written as it is and reads back the same. Use [`Writer::strict`]
+    /// to have it refused.
     pub fn new(sink: W) -> Self {
         Writer {
-            inner: XmlWriter::new(sink),
+            sink,
+            encoding: Encoding::Utf8,
+            mode: Mode::Tolerant,
+            only_utf8: false,
+            started: false,
         }
     }
 
-    /// Write one event to the sink.
-    pub fn write_event(&mut self, event: Event<'_>) {
-        let _ = self.write_event_inner(event);
+    /// A writer that refuses everything XML doesn't allow in an event. It doesn't check doctypes,
+    /// [`Event::Raw`], or that the events together make up a document.
+    pub fn strict(sink: W) -> Self {
+        Writer {
+            mode: Mode::Strict,
+            ..Writer::new(sink)
+        }
     }
 
-    fn write_event_inner(&mut self, event: Event<'_>) -> std::io::Result<()> {
-        let xml_result = match event {
+    /// A writer that changes what it can't write instead of refusing it. Only a character that
+    /// the declared encoding lacks, where no reference can stand for it, is still an error.
+    #[cfg(feature = "writer-builder")]
+    pub(crate) fn repairing(sink: W, only_utf8: bool) -> Self {
+        Writer {
+            mode: Mode::Repair,
+            only_utf8,
+            ..Writer::new(sink)
+        }
+    }
+
+    /// Write one event.
+    ///
+    /// Besides the sink's errors, there is one of kind [`io::ErrorKind::InvalidInput`] if the
+    /// event can't be written so that it reads back the same: a name that isn't an XML name, a
+    /// comment or processing instruction that contains its own end, a declaration after other
+    /// content, or a character that the encoding lacks in a place where no reference can stand
+    /// for it. Part of the event may have been written then.
+    pub fn write_event(&mut self, event: Event<'_>) -> io::Result<()> {
+        let first = !std::mem::replace(&mut self.started, true);
+        match event {
             Event::Decl {
                 version,
                 encoding,
                 standalone,
-            } => self.inner.write_event(XmlEvent::Decl(BytesDecl::new(
-                &version,
-                encoding.as_deref(),
-                standalone.as_deref(),
-            ))),
-            Event::Doctype(content) => self
-                .inner
-                .write_event(XmlEvent::DocType(BytesText::new(&content))),
+            } => self.declaration(first, version, encoding, standalone),
+            Event::Doctype(content) => {
+                self.raw("<!DOCTYPE ")?;
+                self.raw(&content)?;
+                self.raw(">")
+            }
             Event::ProcessingInstruction { target, data } => {
-                let content = if data.is_empty() {
-                    target.into_owned()
-                } else {
-                    format!("{target} {data}")
+                let is_target = |t: &str| {
+                    !t.contains("?>")
+                        && !t.contains([' ', '\t', '\r', '\n'])
+                        && (self.mode != Mode::Strict || is_name(t))
                 };
-                self.inner.write_event(XmlEvent::PI(BytesPI::new(content)))
+                let target = self.name(target, is_target, "processing instruction target")?;
+                let data = self.without_end(data, "?>", "?&gt;", "processing instruction")?;
+                self.check_chars(&data)?;
+                self.raw("<?")?;
+                self.raw(&target)?;
+                if !data.is_empty() {
+                    self.raw(" ")?;
+                    self.raw(&data)?;
+                }
+                self.raw("?>")
             }
             Event::StartElement { name, attrs } => {
-                let mut start = BytesStart::new(name.into_owned());
-                for (k, v) in &attrs {
-                    start.push_attribute((k.as_str(), v.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Start(start))
+                self.tag(name, attrs)?;
+                self.raw(">")
             }
             Event::EmptyElement { name, attrs } => {
-                let mut start = BytesStart::new(name.into_owned());
-                for (k, v) in &attrs {
-                    start.push_attribute((k.as_str(), v.as_str()));
-                }
-                self.inner.write_event(XmlEvent::Empty(start))
+                self.tag(name, attrs)?;
+                self.raw("/>")
             }
             Event::EndElement { name } => {
-                self.inner
-                    .write_event(XmlEvent::End(quick_xml::events::BytesEnd::new(
-                        name.into_owned(),
-                    )))
+                let name = self.name(name, is_name, "element name")?;
+                self.raw("</")?;
+                self.raw(&name)?;
+                self.raw(">")
             }
-            Event::Text(t) => self
-                .inner
-                .write_event(XmlEvent::Text(BytesText::new(t.as_ref()))),
-            Event::Cdata(t) => self
-                .inner
-                .write_event(XmlEvent::CData(BytesCData::new(t.as_ref()))),
-            Event::Comment(t) => self
-                .inner
-                .write_event(XmlEvent::Comment(BytesText::new(t.as_ref()))),
-            Event::EntityRef(name) => self
-                .inner
-                .write_event(XmlEvent::GeneralRef(BytesRef::new(name.as_ref()))),
-            Event::Raw(content) => {
-                return self.inner.get_mut().write_all(content.as_bytes());
+            Event::Text(content) => self.escaped(&content, false),
+            Event::Cdata(content) => {
+                self.check_chars(&content)?;
+                self.raw("<![CDATA[")?;
+                self.raw(&content.replace("]]>", "]]]]><![CDATA[>"))?;
+                self.raw("]]>")
             }
-        };
-        xml_result.map_err(|e| std::io::Error::other(format!("XML write error: {e}")))
+            Event::Comment(content) => {
+                let content = self.without_end(content, "-->", "--&gt;", "comment")?;
+                self.check_chars(&content)?;
+                if self.mode == Mode::Strict && (content.contains("--") || content.ends_with('-')) {
+                    return Err(invalid(format!("`--` in a comment: {content:?}")));
+                }
+                self.raw("<!--")?;
+                self.raw(&content)?;
+                self.raw("-->")
+            }
+            Event::EntityRef { name, .. } => self.entity_ref(&name),
+            Event::Raw(content) => self.raw(&content),
+        }
     }
 
-    /// Flush and return the underlying sink.
+    /// Return the sink. Everything has been written to it, but it hasn't been flushed.
     pub fn finish(self) -> W {
-        self.inner.into_inner()
+        self.sink
+    }
+
+    fn declaration(
+        &mut self,
+        first: bool,
+        version: Cow<'_, str>,
+        encoding: Option<Cow<'_, str>>,
+        standalone: Option<Cow<'_, str>>,
+    ) -> io::Result<()> {
+        if !first {
+            return Err(invalid("an XML declaration after other content".into()));
+        }
+        let is_value = |value: &str| {
+            !value.is_empty()
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        let is_version = |v: &str| {
+            v.strip_prefix("1.")
+                .is_some_and(|minor| minor.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let strict = self.mode == Mode::Strict;
+        let mut version = version;
+        if !is_value(&version) || strict && !is_version(&version) {
+            if self.mode != Mode::Repair {
+                return Err(invalid(format!("XML version {version:?}")));
+            }
+            version = "1.0".into();
+        }
+        let mut standalone = standalone;
+        if let Some(value) = &standalone
+            && (!is_value(value) || strict && !matches!(&**value, "yes" | "no"))
+        {
+            if self.mode != Mode::Repair {
+                return Err(invalid(format!("standalone {value:?}")));
+            }
+            standalone = None;
+        }
+        let encoding = encoding.map(|name| {
+            let supported = Encoding::from_name(&name).filter(|_| !self.only_utf8);
+            match supported {
+                Some(encoding) => {
+                    self.encoding = encoding;
+                    name
+                }
+                None => Cow::Borrowed("UTF-8"),
+            }
+        });
+        if let Encoding::Utf16 { marked: true, .. } = self.encoding {
+            self.raw("\u{FEFF}")?;
+        }
+        self.raw("<?xml version=\"")?;
+        self.raw(&version)?;
+        if let Some(encoding) = encoding {
+            self.raw("\" encoding=\"")?;
+            self.raw(&encoding)?;
+        }
+        if let Some(standalone) = standalone {
+            self.raw("\" standalone=\"")?;
+            self.raw(&standalone)?;
+        }
+        self.raw("\"?>")
+    }
+
+    fn tag(&mut self, name: Cow<'_, str>, attrs: Attrs<'_>) -> io::Result<()> {
+        let name = self.name(name, is_name, "element name")?;
+        if self.mode == Mode::Strict {
+            let mut seen = HashSet::new();
+            if let Some((name, _)) = attrs.iter().find(|(name, _)| !seen.insert(name)) {
+                return Err(invalid(format!("attribute {name:?} twice")));
+            }
+        }
+        self.raw("<")?;
+        self.raw(&name)?;
+        for (name, value) in attrs {
+            let name = self.name(name, is_name, "attribute name")?;
+            self.raw(" ")?;
+            self.raw(&name)?;
+            self.raw("=\"")?;
+            for part in value.parts() {
+                match part {
+                    AttrPart::Text(text) => self.escaped(text, true)?,
+                    AttrPart::EntityRef { name, .. } => self.entity_ref(name)?,
+                }
+            }
+            self.raw("\"")?;
+        }
+        Ok(())
+    }
+
+    fn entity_ref(&mut self, name: &str) -> io::Result<()> {
+        let name = self.name(Cow::Borrowed(name), is_name, "entity name")?;
+        self.raw("&")?;
+        self.raw(&name)?;
+        self.raw(";")
+    }
+
+    /// `name` if it `is_valid`, or a valid name in its place.
+    fn name<'n>(
+        &self,
+        name: Cow<'n, str>,
+        is_valid: impl Fn(&str) -> bool,
+        what: &str,
+    ) -> io::Result<Cow<'n, str>> {
+        if is_valid(&name) {
+            return Ok(name);
+        }
+        if self.mode != Mode::Repair {
+            return Err(invalid(format!("{what} {name:?}")));
+        }
+        let mut repaired: String = name
+            .chars()
+            .map(|c| if is_name_char(c) { c } else { '_' })
+            .collect();
+        if !repaired.starts_with(is_name_start) {
+            repaired.insert(0, '_');
+        }
+        Ok(Cow::Owned(repaired))
+    }
+
+    /// Content of a construct that runs up to `end`, which can't be escaped in it.
+    fn without_end<'c>(
+        &self,
+        content: Cow<'c, str>,
+        end: &str,
+        instead: &str,
+        what: &str,
+    ) -> io::Result<Cow<'c, str>> {
+        if !content.contains(end) {
+            Ok(content)
+        } else if self.mode == Mode::Repair {
+            Ok(Cow::Owned(content.replace(end, instead)))
+        } else {
+            Err(invalid(format!("`{end}` in a {what}: {content:?}")))
+        }
+    }
+
+    fn check_chars(&self, text: &str) -> io::Result<()> {
+        match text.chars().find(|&c| !is_char(c)) {
+            Some(c) if self.mode == Mode::Strict => {
+                Err(invalid(format!("character {c:?}, which XML forbids")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Write markup, where no reference can stand for a character.
+    fn raw(&mut self, text: &str) -> io::Result<()> {
+        match self.encoding.encode(text, false) {
+            Some(bytes) => self.sink.write_all(&bytes),
+            None => Err(invalid(format!(
+                "a character in {text:?} that the document's encoding lacks"
+            ))),
+        }
+    }
+
+    fn text(&mut self, text: &str) -> io::Result<()> {
+        let bytes = self.encoding.encode(text, true).unwrap_or_default();
+        self.sink.write_all(&bytes)
+    }
+
+    fn escaped(&mut self, text: &str, in_attribute: bool) -> io::Result<()> {
+        self.check_chars(text)?;
+        let mut written = 0;
+        for (i, c) in text.char_indices() {
+            let escape = match c {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                // A reader turns these into other white space unless they are references.
+                '\r' => "&#13;",
+                '\n' if in_attribute => "&#10;",
+                '\t' if in_attribute => "&#9;",
+                '"' if in_attribute => "&quot;",
+                // It would be a byte order mark at the start of the document.
+                '\u{FEFF}' => "&#65279;",
+                _ => continue,
+            };
+            self.text(&text[written..i])?;
+            self.raw(escape)?;
+            written = i + c.len_utf8();
+        }
+        self.text(&text[written..])
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::borrow::Cow;
-
-    #[test]
-    fn writes_simple_element() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartElement {
-            name: Cow::Borrowed("p"),
-            attrs: vec![],
-        });
-        w.write_event(Event::Text(Cow::Borrowed("Hello")));
-        w.write_event(Event::EndElement {
-            name: Cow::Borrowed("p"),
-        });
-        let bytes = w.finish();
-        assert_eq!(String::from_utf8(bytes).unwrap(), "<p>Hello</p>");
-    }
-
-    #[test]
-    fn writes_empty_element() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::EmptyElement {
-            name: Cow::Borrowed("lb"),
-            attrs: vec![],
-        });
-        let bytes = w.finish();
-        assert_eq!(String::from_utf8(bytes).unwrap(), "<lb/>");
-    }
+fn invalid(what: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, format!("can't write {what}"))
 }

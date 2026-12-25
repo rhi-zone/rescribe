@@ -1,0 +1,5 @@
+{
+  "description": "Braces in a code block's language are kept",
+  "category": "happy",
+  "output_contains": ["```{r}\nx\n```"]
+}

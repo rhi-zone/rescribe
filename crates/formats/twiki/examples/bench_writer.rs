@@ -12,7 +12,11 @@ use twiki::writer::Writer;
 fn events_for(n: usize) -> Vec<Event<'static>> {
     let mut evs = Vec::new();
     for i in 0..n {
-        evs.push(Event::StartHeading { level: 2 });
+        evs.push(Event::StartHeading {
+            level: 2,
+            no_toc: false,
+            html: false,
+        });
         evs.push(Event::Text(Cow::Owned(format!("Section {i}"))));
         evs.push(Event::EndHeading);
         evs.push(Event::StartParagraph);
@@ -24,9 +28,14 @@ fn events_for(n: usize) -> Vec<Event<'static>> {
         evs.push(Event::EndBold);
         evs.push(Event::Text(Cow::Owned(" and after".to_string())));
         evs.push(Event::EndParagraph);
-        evs.push(Event::StartList { ordered: false });
+        evs.push(Event::StartList {
+            style: twiki::ListStyle::Bullet,
+        });
         for j in 0..3 {
-            evs.push(Event::StartListItem);
+            evs.push(Event::StartListItem {
+                number: None,
+                icon: None,
+            });
             evs.push(Event::Text(Cow::Owned(format!("item {j} text"))));
             evs.push(Event::EndListItem);
         }

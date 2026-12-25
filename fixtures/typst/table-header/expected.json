@@ -1,0 +1,11 @@
+{
+  "description": "Header cells, and a cell spanning columns",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/1", "kind": "table_row", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "table_cell", "props": { "colspan": 2 } },
+    { "path": "/0/2", "kind": "table_row", "children_count": 2 }
+  ]
+}

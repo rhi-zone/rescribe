@@ -1,0 +1,6 @@
+{
+  "description": "UTF-16 input, little-endian with a byte order mark; every XML processor must read it",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Café" } }
+  ]
+}

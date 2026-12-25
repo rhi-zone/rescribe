@@ -1,0 +1,14 @@
+{
+  "description": "misnested formatting: the inner element is closed with the outer one and reopened after it (adoption agency, no furthest block)",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0",       "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0",     "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/1",     "kind": "strong", "children_count": 2 },
+    { "path": "/0/1/1",   "kind": "emphasis" },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "3" } },
+    { "path": "/0/2",     "kind": "emphasis" },
+    { "path": "/0/2/0",   "kind": "text", "props": { "content": "4" } },
+    { "path": "/0/3",     "kind": "text", "props": { "content": "5" } }
+  ]
+}

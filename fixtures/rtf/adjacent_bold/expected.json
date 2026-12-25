@@ -1,12 +1,10 @@
 {
-  "description": "Two adjacent bold groups in the same paragraph",
-  "category": "happy",
+  "description": "Adjacent groups with the same formatting are one bold run: groups only scope properties",
+  "category": "integration",
   "assertions": [
     { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "strong" },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "first" } },
-    { "path": "/0/1", "kind": "strong" },
-    { "path": "/0/1/0", "kind": "text", "props": { "content": "second" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "strong", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "firstsecond" } }
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "description": "A definition goes on until a line that starts the next one",
+  "category": "rare",
+  "assertions": [
+    {"path":"","kind":"document","children_count":2},
+    {"path":"/0","kind":"mmd:citation_def","props":{"id":"a"},"children_count":3},
+    {"path":"/0/1","kind":"soft_break"},
+    {"path":"/1","kind":"mmd:citation_def","props":{"id":"b"}},
+    {"path":"/1/0","kind":"text","props":{"content":"Second entry."}}
+  ]
+}

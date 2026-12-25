@@ -1,0 +1,10 @@
+{
+  "description": "Text that starts with a space or contains a tag of a block element isn't put into a <p>",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "textile:bare": true } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/1", "kind": "div", "props": { "textile:bare": true } },
+    { "path": "/1/0", "kind": "raw_inline", "props": { "format": "html", "content": "<div>" } }
+  ]
+}

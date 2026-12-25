@@ -1,0 +1,15 @@
+{
+  "description": "markup inside a formula is kept as XML beside the flattened source text, and attributes without a mapping are kept by name",
+  "category": "rare",
+  "assertions": [
+    {
+      "path": "/0",
+      "kind": "math_display",
+      "props": {
+        "math:source": "x",
+        "tei:attr:notation": "mathml",
+        "tei:raw": "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math>"
+      }
+    }
+  ]
+}

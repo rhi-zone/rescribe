@@ -1,0 +1,9 @@
+{
+  "description": "With the setting italicize-underlines: false, single underscores underline",
+  "category": "rare",
+  "assertions": [
+    { "path": "/1/0", "kind": "underline" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "under" } },
+    { "path": "/1/2", "kind": "emphasis" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "A face naming two styles nests two nodes, bold outermost, with font and size on a span inside them; style runs in the label and year do not hide their text",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "endnote:label": "key1", "endnote:key": "key1", "date": { "year": 2001 } }, "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "strong", "children_count": 1 },
+    { "path": "/0/0/0/0/0", "kind": "emphasis", "children_count": 1 },
+    { "path": "/0/0/0/0/0/0", "kind": "span", "props": { "style:font": "Arial", "style:size": "12pt" }, "children_count": 1 },
+    { "path": "/0/0/0/0/0/0/0", "kind": "text", "props": { "content": "Both" } }
+  ]
+}

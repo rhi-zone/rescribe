@@ -1,0 +1,8 @@
+{
+  "description": "Line breaks after the opening and before the closing backtick are part of the math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "math_display", "props": { "math:source": "\nx^2\n" } }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "Color tags around two paragraphs are kept as raw content. Implementations differ; this is the choice of this suite",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "jira", "content": "{color:red}" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "a" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 2 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/1/1", "kind": "raw_inline", "props": { "format": "jira", "content": "{color}" } }
+  ]
+}

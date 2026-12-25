@@ -1,0 +1,11 @@
+{
+  "description": "Pipes inside links and nowiki and escaped pipes do not end a cell",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 4 },
+    { "path": "/0/0/0/0", "kind": "link", "props": { "url": "a" } },
+    { "path": "/0/0/1/0", "kind": "code", "props": { "content": "x|y" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "p|q" } },
+    { "path": "/0/0/3/1", "kind": "line_break" }
+  ]
+}

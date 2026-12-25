@@ -1,7 +1,17 @@
 {
-  "description": "Deeply nested list; all levels are flattened into a single list by the parser",
+  "description": "Nine levels of nested lists keep their nesting",
   "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "list", "props": { "ordered": false } }
+    { "path": "/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/0/0", "kind": "text", "props": { "content": "Level 9 item" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Another level 1 item" } }
   ]
 }

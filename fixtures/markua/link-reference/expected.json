@@ -1,0 +1,11 @@
+{
+  "description": "Full, collapsed and shortcut references use the URL and title of the definition; an undefined one is text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "/url", "title": "Title" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "full" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "/url" } },
+    { "path": "/0/4", "kind": "link", "props": { "url": "/url" } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "markua" } }
+  ]
+}

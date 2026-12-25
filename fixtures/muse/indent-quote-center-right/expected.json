@@ -1,0 +1,14 @@
+{
+  "description": "Indentation of 2, 6 and 20 columns",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote" },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "A quote" } },
+    { "path": "/0/0/1", "kind": "soft_break" },
+    { "path": "/1", "kind": "div", "props": { "style:align": "center" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Centered" } },
+    { "path": "/2", "kind": "div", "props": { "style:align": "right" } },
+    { "path": "/2/0/0", "kind": "text", "props": { "content": "Right" } }
+  ]
+}

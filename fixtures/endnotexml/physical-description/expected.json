@@ -1,0 +1,19 @@
+{
+  "description": "Fields about the place and the physical form of a work are misc",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 6 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "meeting-place" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Oslo" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "work-location" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Archive" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "work-extent" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "3 boxes" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "pack-method" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "Tube" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "size" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "A4" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "repro-ratio" } },
+    { "path": "/0/0/5/0", "kind": "text", "props": { "content": "1:2" } }
+  ]
+}

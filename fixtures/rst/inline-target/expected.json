@@ -1,0 +1,10 @@
+{
+  "description": "An inline internal target; the reference matches it regardless of case",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "span", "props": { "id": "the-spot", "rst:target": true } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "The Spot" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "#the-spot" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "the spot" } }
+  ]
+}

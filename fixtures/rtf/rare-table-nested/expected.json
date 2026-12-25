@@ -1,0 +1,18 @@
+{
+  "description": "A nested table and its properties are inside of the cell around it",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "table_row", "props": { "rtf:row-props": "\\trgaph9\\cellx9000" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "table_cell", "children_count": 3 },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "x" } },
+    { "path": "/0/0/0/1", "kind": "table", "children_count": 2 },
+    { "path": "/0/0/0/1/0", "kind": "table_row", "props": { "rtf:row-props": "\\trgaph70\\clbrdrt\\brdrs\\cellx500\\cellx1000" }, "children_count": 2 },
+    { "path": "/0/0/0/1/0/0/0", "kind": "paragraph", "props": { "rtf:para-props": "\\tx500", "style:align": "right" } },
+    { "path": "/0/0/0/1/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/0/1/0/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/0/0/1/1", "kind": "table_row", "props": { "rtf:row-props": "\\trgaph71\\cellx500\\cellx1000" }, "children_count": 2 },
+    { "path": "/0/0/0/1/1/1/0", "kind": "text", "props": { "content": "d" } },
+    { "path": "/0/0/0/2/0", "kind": "text", "props": { "content": "y" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "the <entry> elements of a <thead> are header cells: CALS tables have no separate header cell element",
+  "assertions": [
+    { "path": "/0/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_row", "props": { "docbook:row-group": "thead" } },
+    { "path": "/0/0/0/0", "kind": "table_header" },
+    { "path": "/0/0/1/0", "kind": "table_cell" }
+  ]
+}

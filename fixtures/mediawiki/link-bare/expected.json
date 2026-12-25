@@ -1,0 +1,10 @@
+{
+  "description": "A bare URL is a link without trailing punctuation",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":3},
+    {"path":"/0/1","kind":"link","props":{"url":"https://example.com/a","mediawiki:bare":true}},
+    {"path":"/0/1/0","kind":"text","props":{"content":"https://example.com/a"}},
+    {"path":"/0/2","kind":"text","props":{"content":". Ok"}}
+  ]
+}

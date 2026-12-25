@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns="http://docbook.org/ns/docbook">
+  <screen>$ <userinput>ls</userinput></screen>
+  <address><street>1 Main St</street>
+<city>Anytown</city></address>
+</article>

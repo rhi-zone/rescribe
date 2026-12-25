@@ -1,0 +1,4 @@
+{
+  "description": "An image is written with its alt text and URL",
+  "output_contains": ["![alt text](photo.png)"]
+}

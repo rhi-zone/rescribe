@@ -1,0 +1,10 @@
+{
+  "description": "index terms stay in place as tagged spans; their <term> isn't one of a definition list",
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0/1", "kind": "span", "props": {"id": "i1","jats:tag": "index-term"}, "children_count": 1 },
+    { "path": "/0/0/1/0", "kind": "span", "props": {"jats:tag": "term"} },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": {"content": "cell"} },
+    { "path": "/0/0/3", "kind": "span", "props": {"jats:attr:rid": "i1","jats:tag": "index-term-range-end"} }
+  ]
+}

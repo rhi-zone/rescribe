@@ -1,0 +1,10 @@
+{
+  "description": "The last of the words for a kind of script says what the text is, so their order is kept",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "rtf:char-props": "\\loch\\af1\\dbch\\af2\\hich\\af3" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "span", "props": { "rtf:char-props": "\\rtlch\\ltrch" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

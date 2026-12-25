@@ -1,0 +1,10 @@
+{
+  "description": "Emphasis can start right after the colon of a definition",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"mmd:citation_def","props":{"id":"a"},"children_count":2},
+    {"path":"/0/0","kind":"emphasis"},
+    {"path":"/0/0/0","kind":"text","props":{"content":"Title"}},
+    {"path":"/0/1","kind":"text","props":{"content":" x"}}
+  ]
+}

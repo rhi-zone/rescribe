@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<book xmlns="http://docbook.org/ns/docbook">
+  <preface><title>Preface</title><para>x</para></preface>
+  <glossary><title>Terms</title><glossentry><glossterm>a</glossterm><glossdef><para>b</para></glossdef></glossentry></glossary>
+  <index><title>Index</title></index>
+  <colophon><title>Colophon</title><para>x</para></colophon>
+  <dedication><title>Dedication</title><para>x</para></dedication>
+</book>

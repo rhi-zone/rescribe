@@ -1,0 +1,10 @@
+{
+  "description": "A symbol has no predefined meaning and falls back to its source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "My " } },
+    { "path": "/0/1", "kind": "text", "props": { "content": ":+1:", "djot:symbol": "+1" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " reaction" } }
+  ]
+}

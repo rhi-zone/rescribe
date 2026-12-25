@@ -1,0 +1,7 @@
+{
+  "description": "LaTeX environment is kept verbatim, blank lines included",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "latex", "content": "\\begin{equation}\nx = 1\n\n\\end{equation}" } }
+  ]
+}

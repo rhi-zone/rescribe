@@ -1,0 +1,9 @@
+{
+  "description": "Headings that fold a section, open and closed",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "tikiwiki:fold": "open" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2, "tikiwiki:fold": "closed" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Closed" } }
+  ]
+}

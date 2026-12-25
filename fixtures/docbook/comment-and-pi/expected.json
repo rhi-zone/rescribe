@@ -1,0 +1,8 @@
+{
+  "description": "comments and processing instructions in flow content are kept as raw nodes in place",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_block", "props": { "format": "docbook", "content": "<?hard-pagebreak?>" } },
+    { "path": "/0/1", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1/1", "kind": "raw_inline", "props": { "format": "docbook", "content": "<!-- note -->" } }
+  ]
+}

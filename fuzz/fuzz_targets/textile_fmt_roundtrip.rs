@@ -1,236 +1,232 @@
 #![no_main]
 
-//! textile-fmt native AST roundtrip fuzz target.
+//! Parsing what `emit` wrote for an arbitrary AST gives the AST back.
 //!
-//! Constructs an arbitrary TextileDoc from fuzz data, emits it to Textile text,
-//! parses back, and asserts structural equality (after strip_spans).
-//!
-//! Direction: arbitrary_textile_ast → emit → parse → assert equality
-//!
-//! This is the definitive test per CLAUDE.md: starts from the format crate's
-//! own Ast type (not the IR). Covers the full surface area of what Textile can
-//! express, regardless of IR modeling completeness.
-//!
-//! Restricted to constructs that roundtrip cleanly:
-//! - Plain text: characters that Textile uses as inline markup delimiters are
-//!   stripped so the corpus exercises structural variations.
-//! - Bold (`*bold*`), Italic (`_italic_`), Code (`@code@`) are safe in isolation.
-//! - Strikethrough (`-text-`), Underline (`+text+`), Superscript (`^text^`),
-//!   Subscript (`~text~`) are excluded from plain text contexts to avoid
-//!   false markup triggering.
-//! - Nested markup is excluded to avoid delimiter collision edge cases.
+//! Text is arbitrary, since the writer escapes what looks like markup. The
+//! generator keeps to trees that Textile can express: no neighboring text
+//! nodes, no phrase within its own kind, at most one paragraph per item or
+//! cell, and brackets around phrases that need them.
 
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit, Parse};
-use textile_fmt::{Block, BlockAttrs, Inline, Span, TableCell, TableRow, TextileDoc};
+use textile_fmt::emit::add_brackets;
+use textile_fmt::{
+    Block, BlockAttrs, DefinitionItem, DefinitionStyle, Inline, ListItem, PhraseKind, Span,
+    TableCell, TableRow, TextileDoc,
+};
 
-// ── Safe text generator ───────────────────────────────────────────────────────
+const NONE: Span = Span::NONE;
 
-fn safe_str(bytes: &[u8]) -> String {
-    // Only use lowercase letters a-z to completely avoid any Textile markup
-    // delimiters, structural characters, and control codes.
-    bytes
-        .iter()
-        .map(|b| {
-            let c = (b % 26) + b'a';
-            c as char
-        })
-        .collect()
-}
-
-fn safe_text(bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        "x".to_string()
-    } else {
-        safe_str(bytes)
-    }
-}
-
-// ── Generator ────────────────────────────────────────────────────────────────
+const PHRASES: [PhraseKind; 10] = [
+    PhraseKind::Strong,
+    PhraseKind::Bold,
+    PhraseKind::Emphasis,
+    PhraseKind::Italic,
+    PhraseKind::Deleted,
+    PhraseKind::Inserted,
+    PhraseKind::Superscript,
+    PhraseKind::Subscript,
+    PhraseKind::Citation,
+    PhraseKind::Span,
+];
 
 struct Gen<'a> {
     data: &'a [u8],
-    pos: usize,
 }
 
-impl<'a> Gen<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Gen { data, pos: 0 }
-    }
-
+impl Gen<'_> {
     fn byte(&mut self) -> u8 {
-        if self.pos < self.data.len() {
-            let b = self.data[self.pos];
-            self.pos += 1;
-            b
-        } else {
-            0
+        let Some((&first, rest)) = self.data.split_first() else {
+            return 0;
+        };
+        self.data = rest;
+        first
+    }
+
+    fn below(&mut self, n: u8) -> u8 {
+        self.byte() % n
+    }
+
+    /// Text made mostly of the characters that mean something in Textile.
+    fn text(&mut self) -> String {
+        const CHARS: &[u8] = b"ab1 *_-+^~%?@=\"!:;#|[](){}<>&./$'hp";
+        let len = 1 + self.below(6);
+        (0..len)
+            .map(|_| CHARS[usize::from(self.byte()) % CHARS.len()] as char)
+            .collect()
+    }
+
+    fn word(&mut self) -> String {
+        let len = 1 + self.below(4);
+        (0..len).map(|_| (b'a' + self.below(26)) as char).collect()
+    }
+
+    fn attrs(&mut self) -> BlockAttrs {
+        let mut attrs = BlockAttrs::default();
+        match self.below(6) {
+            0 => attrs.class = Some(self.word()),
+            1 => attrs.id = Some(self.word()),
+            2 => attrs.style = Some(format!("{}: x", self.word())),
+            3 => attrs.lang = Some(self.word()),
+            _ => {}
+        }
+        attrs
+    }
+
+    fn inlines(&mut self, open: &mut Vec<PhraseKind>, in_link: bool) -> Vec<Inline> {
+        let mut out: Vec<Inline> = Vec::new();
+        for _ in 0..1 + self.below(3) {
+            let inline = match self.below(8) {
+                0 => Inline::Code(self.word(), NONE),
+                1 | 2 if open.len() < 3 => {
+                    let kind = PHRASES[usize::from(self.below(10))];
+                    let delimiter = kind.delimiter().as_bytes()[0];
+                    if open
+                        .iter()
+                        .any(|k| k.delimiter().as_bytes()[0] == delimiter)
+                    {
+                        continue;
+                    }
+                    open.push(kind);
+                    let children = self.inlines(open, in_link);
+                    open.pop();
+                    Inline::Phrase {
+                        kind,
+                        attrs: self.attrs(),
+                        cite: None,
+                        bracketed: false,
+                        children,
+                        span: NONE,
+                    }
+                }
+                3 if !in_link => Inline::Link {
+                    url: format!("http://{}.org/", self.word()),
+                    title: (self.below(2) == 0).then(|| self.word()),
+                    attrs: self.attrs(),
+                    bracketed: false,
+                    children: self.inlines(&mut Vec::new(), true),
+                    span: NONE,
+                },
+                _ if matches!(out.last(), Some(Inline::Text(..))) => continue,
+                _ => Inline::Text(self.text(), NONE),
+            };
+            out.push(inline);
+        }
+        if out.is_empty() {
+            out.push(Inline::Text(self.text(), NONE));
+        }
+        add_brackets(&mut out);
+        out
+    }
+
+    fn paragraph(&mut self, attrs: BlockAttrs) -> Block {
+        Block::Paragraph {
+            inlines: self.inlines(&mut Vec::new(), false),
+            attrs,
+            bare: false,
+            span: NONE,
         }
     }
 
-    fn bytes(&mut self, n: usize) -> &[u8] {
-        let start = self.pos;
-        let end = (self.pos + n).min(self.data.len());
-        self.pos = end;
-        &self.data[start..end]
-    }
-
-    fn inline(&mut self, depth: u8) -> Inline {
-        // At depth > 0, only produce leaf inlines to avoid nested delimiter
-        // collision ambiguity.
-        let kind = self.byte() % if depth > 0 { 2 } else { 4 };
-        match kind {
-            0 => Inline::Text(safe_text(self.bytes(3)), Span::NONE),
-            1 => Inline::Code(safe_text(self.bytes(3)), Span::NONE),
-            2 => Inline::Bold(self.inlines(depth + 1, 1), Span::NONE),
-            _ => Inline::Italic(self.inlines(depth + 1, 1), Span::NONE),
+    fn list(&mut self, depth: u8) -> Block {
+        let items = (0..1 + self.below(3)).map(|_| {
+            let mut blocks = vec![self.paragraph(BlockAttrs::default())];
+            if depth < 3 && self.below(4) == 0 {
+                blocks.push(self.list(depth + 1));
+            }
+            ListItem {
+                attrs: self.attrs(),
+                blocks,
+                ..ListItem::default()
+            }
+        });
+        let items = items.collect();
+        Block::List {
+            ordered: self.below(2) == 0,
+            items,
+            span: NONE,
         }
     }
 
-    fn inlines(&mut self, depth: u8, min: usize) -> Vec<Inline> {
-        if depth > 2 {
-            return vec![Inline::Text(safe_text(self.bytes(2)), Span::NONE)];
-        }
-        let count = (self.byte() as usize % 3) + min;
-        let raw: Vec<Inline> = (0..count).map(|_| self.inline(depth)).collect();
-        // Merge adjacent Text nodes — roundtrip may collapse them.
-        let merged = merge_text(raw);
-        // Textile closing delimiters (*bold*, _italic_) require the character
-        // after the delimiter to be non-alphanumeric. Since safe_text produces
-        // only a-z, a formatted span followed by any other inline would produce
-        // e.g. "*x*abc" which the parser treats as plain text. To avoid
-        // roundtrip failure, if any Bold/Italic appears with siblings, keep
-        // only that formatted span (as the sole inline).
-        let needs_isolation = merged.len() > 1
-            && merged
-                .iter()
-                .any(|i| matches!(i, Inline::Bold(..) | Inline::Italic(..)));
-        if needs_isolation {
-            // Keep only the first Bold or Italic inline (guaranteed to exist by any()).
-            let fmt = merged
-                .into_iter()
-                .find(|i| matches!(i, Inline::Bold(..) | Inline::Italic(..)))
-                .unwrap();
-            return vec![fmt];
-        }
-        merged
-    }
-
-    fn block(&mut self, depth: u8) -> Block {
-        // At depth > 0 (inside blockquote/list), restrict to simple constructs.
-        let kind = self.byte() % if depth > 0 { 2 } else { 5 };
-        match kind {
-            0 => Block::Paragraph {
-                inlines: self.inlines(0, 1),
-                align: None,
-                attrs: BlockAttrs::default(),
-                span: Span::NONE,
+    fn block(&mut self) -> Block {
+        match self.below(7) {
+            0 => Block::Heading {
+                level: 1 + self.below(6),
+                inlines: self.inlines(&mut Vec::new(), false),
+                attrs: self.attrs(),
+                span: NONE,
             },
-            1 => {
-                let level = (self.byte() % 6) + 1;
-                Block::Heading {
-                    level,
-                    inlines: self.inlines(0, 1),
-                    attrs: BlockAttrs::default(),
-                    span: Span::NONE,
+            1 => self.list(1),
+            2 => Block::CodeBlock {
+                content: self.word(),
+                preformatted: self.below(2) == 0,
+                attrs: self.attrs(),
+                span: NONE,
+            },
+            3 => {
+                let columns = 1 + self.below(3);
+                let rows = (0..1 + self.below(3)).map(|_| TableRow {
+                    cells: (0..columns)
+                        .map(|_| TableCell {
+                            is_header: self.below(2) == 0,
+                            attrs: self.attrs(),
+                            blocks: vec![self.paragraph(BlockAttrs::default())],
+                            ..TableCell::default()
+                        })
+                        .collect(),
+                    ..TableRow::default()
+                });
+                Block::Table {
+                    rows: rows.collect(),
+                    attrs: self.attrs(),
+                    summary: None,
+                    caption: None,
+                    columns: None,
+                    span: NONE,
                 }
             }
-            2 => {
-                let n = (self.byte() as usize % 3) + 1;
-                let items: Vec<Vec<Block>> = (0..n)
-                    .map(|_| {
-                        vec![Block::Paragraph {
-                            inlines: self.inlines(0, 1),
-                            align: None,
-                            attrs: BlockAttrs::default(),
-                            span: Span::NONE,
-                        }]
+            4 => Block::Blockquote {
+                blocks: vec![self.paragraph(BlockAttrs::default())],
+                attrs: self.attrs(),
+                cite: None,
+                extended: false,
+                span: NONE,
+            },
+            5 => Block::DefinitionList {
+                style: if self.below(2) == 0 {
+                    DefinitionStyle::Textile
+                } else {
+                    DefinitionStyle::RedCloth
+                },
+                items: [true, false]
+                    .map(|is_term| DefinitionItem {
+                        is_term,
+                        blocks: vec![self.paragraph(BlockAttrs::default())],
+                        ..DefinitionItem::default()
                     })
-                    .collect();
-                Block::List {
-                    ordered: self.byte() % 2 == 0,
-                    items,
-                    span: Span::NONE,
-                }
-            }
-            3 => Block::CodeBlock {
-                content: safe_text(self.bytes(4)),
-                language: None,
-                span: Span::NONE,
+                    .into(),
+                span: NONE,
             },
             _ => {
-                // Table with 1 row and 2 cells
-                let cell1 = TableCell {
-                    is_header: false,
-                    align: None,
-                    inlines: self.inlines(0, 1),
-                    span: Span::NONE,
-                };
-                let cell2 = TableCell {
-                    is_header: false,
-                    align: None,
-                    inlines: self.inlines(0, 1),
-                    span: Span::NONE,
-                };
-                Block::Table {
-                    rows: vec![TableRow {
-                        attrs: BlockAttrs::default(),
-                        cells: vec![cell1, cell2],
-                        span: Span::NONE,
-                    }],
-                    span: Span::NONE,
-                }
+                let attrs = self.attrs();
+                self.paragraph(attrs)
             }
         }
     }
-}
-
-fn merge_text(inlines: Vec<Inline>) -> Vec<Inline> {
-    let mut out: Vec<Inline> = Vec::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text(content, _) => {
-                if let Some(Inline::Text(prev, _)) = out.last_mut() {
-                    prev.push_str(&content);
-                } else {
-                    out.push(Inline::Text(content, Span::NONE));
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fuzz_target!(|data: &[u8]| {
-    if data.is_empty() {
-        return;
-    }
-
-    let mut g = Gen::new(data);
-    let block_count = (g.byte() as usize % 3) + 1;
-    if g.data.len() < block_count {
-        return;
-    }
-
-    let blocks: Vec<Block> = (0..block_count).map(|_| g.block(0)).collect();
+    let mut g = Gen { data };
     let doc = TextileDoc {
-        blocks,
-        span: Span::NONE,
+        blocks: (0..1 + g.below(3)).map(|_| g.block()).collect(),
+        span: NONE,
     };
-
-    // Emit — must not panic.
-    let emitted_bytes = doc.emit();
-    let emitted = String::from_utf8(emitted_bytes).expect("textile emit output is UTF-8");
-
-    // Parse back — must not panic.
-    let (doc2, _diags) = TextileDoc::parse(emitted.as_bytes());
-
-    // Structural equality after strip_spans.
-    // parse(emit(doc)).strip_spans() == doc.strip_spans()
+    let output = doc.emit();
+    let (again, _) = TextileDoc::parse(&output);
     assert_eq!(
-        doc.strip_spans(),
-        doc2.strip_spans(),
-        "textile-fmt roundtrip mismatch\n  emitted: {emitted:?}"
+        doc,
+        again.strip_spans(),
+        "emitted: {:?}",
+        String::from_utf8_lossy(&output)
     );
 });

@@ -1,0 +1,8 @@
+{
+  "description": "The attribution stays in the arguments",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "typst:args": "block: true, attribution: [Me]" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Words" } }
+  ]
+}

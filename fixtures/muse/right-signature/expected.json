@@ -1,0 +1,9 @@
+{
+  "description": "A list marker indented by more than 8 columns is text",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "style:align": "right" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "A. Smith" } }
+  ]
+}

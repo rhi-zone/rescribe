@@ -1,0 +1,12 @@
+{
+  "description": "Checkbox symbols for partial progress and rejection",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "props": { "checked": false, "vimwiki:checkbox": null } },
+    { "path": "/0/1", "kind": "list_item", "props": { "checked": false, "vimwiki:checkbox": "." } },
+    { "path": "/0/2", "kind": "list_item", "props": { "checked": false, "vimwiki:checkbox": "o" } },
+    { "path": "/0/3", "kind": "list_item", "props": { "checked": false, "vimwiki:checkbox": "O" } },
+    { "path": "/0/4", "kind": "list_item", "props": { "checked": true, "vimwiki:checkbox": null } },
+    { "path": "/0/5", "kind": "list_item", "props": { "checked": false, "vimwiki:checkbox": "-" } }
+  ]
+}

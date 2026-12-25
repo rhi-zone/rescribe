@@ -1,0 +1,4 @@
+{
+  "description": "LaTeX is shown as code, since an equation would read it as Typst",
+  "output_contains": ["`\\frac{a}{b}`"]
+}

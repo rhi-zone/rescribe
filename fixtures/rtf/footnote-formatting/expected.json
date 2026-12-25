@@ -1,0 +1,10 @@
+{
+  "description": "A note does not inherit the formatting at its anchor",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "footnote_ref", "children_count": 1 },
+    { "path": "/0/0/1/0", "kind": "paragraph" },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "note" } }
+  ]
+}

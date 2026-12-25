@@ -1,0 +1,9 @@
+{
+  "description": "Headings with number signs instead of equals signs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Section" } }
+  ]
+}

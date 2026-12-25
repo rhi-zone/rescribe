@@ -1,0 +1,11 @@
+{
+  "description": "A tab nests a list, and two tabs and two spaces indent code inside the nested item",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "list", "props": {"ordered": false, "tight": true}},
+    {"path": "/0/0/0", "kind": "paragraph"},
+    {"path": "/0/0/1", "kind": "list", "props": {"ordered": false, "tight": false}},
+    {"path": "/0/0/1/0/0", "kind": "paragraph"},
+    {"path": "/0/0/1/0/1", "kind": "code_block", "props": {"content": "code\n"}}
+  ]
+}

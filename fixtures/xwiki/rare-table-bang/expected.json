@@ -1,0 +1,11 @@
+{
+  "description": "Table cells written with != and !!",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_header", "props": { "xwiki:bang": true } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Head" } },
+    { "path": "/0/1/0", "kind": "table_cell", "props": { "xwiki:bang": true } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Cell" } }
+  ]
+}

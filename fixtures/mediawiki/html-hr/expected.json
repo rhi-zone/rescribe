@@ -1,0 +1,10 @@
+{
+  "description": "<hr> interrupts a paragraph",
+  "category": "rare",
+  "assertions": [
+    {"path":"","kind":"document","children_count":3},
+    {"path":"/0","kind":"paragraph"},
+    {"path":"/1","kind":"horizontal_rule"},
+    {"path":"/2","kind":"paragraph"}
+  ]
+}

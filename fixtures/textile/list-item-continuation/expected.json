@@ -1,13 +1,17 @@
 {
-  "description": "Textile list item continuation: non-list lines after an item append to its text",
+  "description": "Textile list item continuation: a line that begins no item continues the one before; its indentation makes the line break soft",
   "category": "properties",
   "assertions": [
-    { "path": "/0", "kind": "list" },
+    { "path": "/0", "kind": "list", "children_count": 2 },
     { "path": "/0/0", "kind": "list_item" },
-    { "path": "/0/0/0", "kind": "paragraph" },
-    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "First item with continuation text" } },
+    { "path": "/0/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "First item" } },
+    { "path": "/0/0/0/1", "kind": "soft_break" },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "with continuation text" } },
     { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Second item" } },
-    { "path": "/1", "kind": "list" },
-    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "Ordered first continued line" } }
+    { "path": "/1", "kind": "list", "children_count": 2 },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "Ordered first" } },
+    { "path": "/1/0/0/1", "kind": "soft_break" },
+    { "path": "/1/0/0/2", "kind": "text", "props": { "content": "continued line" } }
   ]
 }

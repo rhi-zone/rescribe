@@ -1,0 +1,7 @@
+{
+  "description": "An attribute line without a block is kept as raw AsciiDoc",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "asciidoc", "content": "[role=x]" } }
+  ]
+}

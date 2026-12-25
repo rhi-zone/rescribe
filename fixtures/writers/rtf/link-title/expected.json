@@ -1,0 +1,4 @@
+{
+  "description": "A link title is the \\o switch of the field",
+  "output_contains": ["HYPERLINK \"https://example.com\" \\\\o \"tip\""]
+}

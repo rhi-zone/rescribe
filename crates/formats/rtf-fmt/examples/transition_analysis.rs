@@ -24,12 +24,10 @@ fn block_kind(b: &Block) -> &'static str {
         Block::Heading { level: 2, .. } => "heading:2",
         Block::Heading { level: 3, .. } => "heading:3",
         Block::Heading { .. } => "heading:N",
-        Block::CodeBlock { .. } => "code_block",
-        Block::Blockquote { .. } => "blockquote",
         Block::List { ordered: true, .. } => "list_ordered",
         Block::List { .. } => "list_unordered",
         Block::Table { .. } => "table",
-        Block::HorizontalRule { .. } => "hr",
+        Block::Raw { .. } => "raw_block",
     }
 }
 
@@ -40,11 +38,10 @@ fn inline_kind(i: &Inline) -> &'static str {
         Inline::Italic { .. } => "italic",
         Inline::Underline { .. } => "underline",
         Inline::Strikethrough { .. } => "strike",
-        Inline::Code { .. } => "code",
         Inline::Link { .. } => "link",
-        Inline::Image { .. } => "image",
+        Inline::Field { .. } => "field",
+        Inline::Raw { .. } => "raw",
         Inline::LineBreak { .. } => "line_break",
-        Inline::SoftBreak { .. } => "soft_break",
         Inline::Superscript { .. } => "super",
         Inline::Subscript { .. } => "sub",
         Inline::FontSize { .. } => "font_size",
@@ -84,7 +81,6 @@ fn collect_blocks(blocks: &[Block], parent: &str, out: &mut HashSet<Trans>) {
         match block {
             Block::Paragraph { inlines, .. } => collect_inlines(inlines, bk, out),
             Block::Heading { inlines, .. } => collect_inlines(inlines, bk, out),
-            Block::Blockquote { children, .. } => collect_blocks(children, bk, out),
             Block::List { items, .. } => {
                 for item in items {
                     collect_blocks(item, "list_item", out);
@@ -93,11 +89,11 @@ fn collect_blocks(blocks: &[Block], parent: &str, out: &mut HashSet<Trans>) {
             Block::Table { rows, .. } => {
                 for row in rows {
                     for cell in &row.cells {
-                        collect_inlines(cell, "table_cell", out);
+                        collect_blocks(&cell.blocks, "table_cell", out);
                     }
                 }
             }
-            Block::CodeBlock { .. } | Block::HorizontalRule { .. } => {}
+            Block::Raw { .. } => {}
         }
     }
 }
@@ -130,6 +126,7 @@ fn collect_inlines(inlines: &[Inline], parent: &str, out: &mut HashSet<Trans>) {
             | Inline::Font { children, .. }
             | Inline::BgColor { children, .. }
             | Inline::Lang { children, .. }
+            | Inline::Field { children, .. }
             | Inline::Link { children, .. } => Some(children.as_slice()),
             _ => None,
         };

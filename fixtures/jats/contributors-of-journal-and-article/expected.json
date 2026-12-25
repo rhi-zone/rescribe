@@ -1,0 +1,13 @@
+{
+  "description": "elements that both <journal-meta> and <article-meta> have stay with the one they are in; the flat metadata is the article's",
+  "metadata": {
+    "author": "An Author",
+    "contrib-group": "Author An",
+    "jats:article-meta": "<article-meta><title-group><article-title>Main</article-title></title-group><contrib-group><contrib><name><surname>Author</surname><given-names>An</given-names></name></contrib></contrib-group></article-meta>",
+    "jats:journal-meta": "<journal-meta><journal-id>ex</journal-id><contrib-group><contrib contrib-type=\"editor\"><name><surname>Editor</surname><given-names>Ed</given-names></name></contrib></contrib-group></journal-meta>",
+    "title": "Main"
+  },
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph" }
+  ]
+}

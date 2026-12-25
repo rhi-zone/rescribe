@@ -1,0 +1,2 @@
+*(first) One
+*{color:red} Two

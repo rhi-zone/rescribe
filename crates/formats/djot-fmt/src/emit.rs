@@ -1,102 +1,100 @@
-//! Djot emitter: converts a `DjotDoc` back to Djot markup.
+//! AST to Djot text, by way of [`Writer`].
+//!
+//! With the whole tree at hand, fence lengths and delimiters that would be
+//! misread are adjusted before they reach the writer.
 
 use crate::ast::*;
+use crate::events::Event;
+use crate::writer::Writer;
 
-/// Emit a `DjotDoc` as a Djot string.
+pub(crate) fn emit(doc: &DjotDoc) -> Vec<u8> {
+    let mut colons = Vec::new();
+    div_lengths(&doc.blocks, false, &mut colons);
+    let mut emitter = Emitter {
+        writer: Writer::new(Vec::new()),
+        colons: colons.into_iter(),
+    };
+    emitter.blocks(&doc.blocks);
+    emitter.writer.finish()
+}
+
+/// Fence lengths for all divs, in document order.
 ///
-/// `pub(crate)`: the public entry point is [`rescribe_format_api::Emit::emit`]
-/// on [`DjotDoc`], which wraps this and returns `Vec<u8>` per the trait
-/// contract.
-pub(crate) fn emit(doc: &DjotDoc) -> String {
-    let mut out = Emitter::new();
-    out.emit_blocks(&doc.blocks);
-
-    // Emit footnote definitions
-    for fn_def in &doc.footnotes {
-        out.blank_line();
-        out.newline_if_needed();
-        out.emit_footnote_def(fn_def);
-        if !out.buf.ends_with('\n') {
-            out.newline();
-        }
+/// Returns the longest fence among `blocks` that has to be shorter than those
+/// of enclosing divs: one that needs a closing fence, because more follows in
+/// the same container, or that has no class and so looks like a closing fence.
+///
+/// `after_marker`: the first block shares its line with the marker of the item
+/// or footnote it is in, which keeps it from looking like a closing fence.
+fn div_lengths(blocks: &[Block], after_marker: bool, out: &mut Vec<usize>) -> usize {
+    let mut longest = 0;
+    for (index, block) in blocks.iter().enumerate() {
+        let inner = match block {
+            Block::Div {
+                class,
+                colons,
+                blocks: children,
+                attr,
+                ..
+            } => {
+                let slot = out.len();
+                out.push(0);
+                let inner = div_lengths(children, false, out);
+                let own = (*colons).max(3).max(inner + 1);
+                out[slot] = own;
+                let looks_closing =
+                    class.is_none() && !(after_marker && index == 0 && attr.is_empty());
+                if looks_closing || index + 1 < blocks.len() {
+                    own
+                } else {
+                    inner
+                }
+            }
+            Block::Blockquote { blocks, .. } => {
+                // Quote marks keep the fences inside from being seen.
+                div_lengths(blocks, false, out);
+                0
+            }
+            Block::FootnoteDef(def) => div_lengths(&def.blocks, true, out),
+            Block::List { items, .. } => items
+                .iter()
+                .map(|item| div_lengths(&item.blocks, true, out))
+                .max()
+                .unwrap_or(0),
+            Block::DefinitionList { items, .. } => items
+                .iter()
+                .map(|item| div_lengths(&item.definitions, item.term.is_empty(), out))
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        };
+        longest = longest.max(inner);
     }
-
-    // Emit link definitions
-    for link_def in &doc.link_defs {
-        out.blank_line();
-        out.newline_if_needed();
-        out.emit_link_def(link_def);
-        if !out.buf.ends_with('\n') {
-            out.newline();
-        }
-    }
-
-    out.finish()
+    longest
 }
 
 struct Emitter {
-    buf: String,
-    /// Number of blank lines to emit before next content.
-    pending_blanks: usize,
+    writer: Writer<Vec<u8>>,
+    colons: std::vec::IntoIter<usize>,
 }
 
 impl Emitter {
-    fn new() -> Self {
-        Emitter {
-            buf: String::new(),
-            pending_blanks: 0,
+    fn event(&mut self, event: Event<'_>) {
+        self.writer.write_event(event);
+    }
+
+    fn blocks(&mut self, blocks: &[Block]) {
+        for block in blocks {
+            self.block(block);
         }
     }
 
-    fn finish(self) -> String {
-        self.buf
-    }
-
-    fn push(&mut self, s: &str) {
-        self.buf.push_str(s);
-    }
-
-    fn push_char(&mut self, c: char) {
-        self.buf.push(c);
-    }
-
-    fn newline(&mut self) {
-        self.buf.push('\n');
-    }
-
-    /// Ensure at least one blank line before next output (used between blocks).
-    fn blank_line(&mut self) {
-        self.pending_blanks = self.pending_blanks.max(1);
-    }
-
-    fn newline_if_needed(&mut self) {
-        if self.pending_blanks > 0 {
-            for _ in 0..self.pending_blanks {
-                self.newline();
-            }
-            self.pending_blanks = 0;
-        }
-    }
-
-    fn emit_blocks(&mut self, blocks: &[Block]) {
-        for (i, block) in blocks.iter().enumerate() {
-            if i > 0 {
-                self.blank_line();
-            }
-            self.newline_if_needed();
-            self.emit_block(block);
-            // Each block ends with a newline so inter-block blank lines work correctly.
-            if !self.buf.ends_with('\n') {
-                self.newline();
-            }
-        }
-    }
-
-    fn emit_block(&mut self, block: &Block) {
+    fn block(&mut self, block: &Block) {
         match block {
             Block::Paragraph { inlines, attr, .. } => {
-                self.emit_attr_line(attr);
-                self.emit_inlines(inlines);
+                self.event(Event::StartParagraph { attr: attr.clone() });
+                self.inlines(inlines);
+                self.event(Event::EndParagraph);
             }
             Block::Heading {
                 level,
@@ -104,584 +102,652 @@ impl Emitter {
                 attr,
                 ..
             } => {
-                self.emit_attr_line(attr);
-                for _ in 0..*level {
-                    self.push_char('#');
-                }
-                self.push_char(' ');
-                self.emit_inlines(inlines);
+                self.event(Event::StartHeading {
+                    level: *level,
+                    attr: attr.clone(),
+                });
+                self.inlines(inlines);
+                self.event(Event::EndHeading);
             }
             Block::Blockquote { blocks, attr, .. } => {
-                self.emit_attr_line(attr);
-                let inner = {
-                    let mut inner_emitter = Emitter::new();
-                    inner_emitter.emit_blocks(blocks);
-                    inner_emitter.finish()
-                };
-                for line in inner.lines() {
-                    if line.is_empty() {
-                        self.push("> ");
-                    } else {
-                        self.push("> ");
-                        self.push(line);
-                    }
-                    self.newline();
-                }
-                // Remove trailing newline added by newline()
-                if self.buf.ends_with('\n') {
-                    self.buf.pop();
-                }
+                self.event(Event::StartBlockquote { attr: attr.clone() });
+                self.blocks(blocks);
+                self.event(Event::EndBlockquote);
             }
             Block::List {
-                kind, items, attr, ..
-            } => {
-                self.emit_attr_line(attr);
-                self.emit_list(kind, items);
-            }
+                kind,
+                items,
+                tight,
+                attr,
+                ..
+            } => self.list(kind, items, *tight, attr),
             Block::CodeBlock {
                 language,
                 content,
+                fence,
                 attr,
                 ..
             } => {
-                self.emit_attr_line(attr);
-                let lang = language.as_deref().unwrap_or("");
-                self.push("```");
-                self.push(lang);
-                self.newline();
-                self.push(content);
-                if !content.ends_with('\n') {
-                    self.newline();
-                }
-                self.push("```");
+                self.event(Event::StartCodeBlock {
+                    language: language.clone(),
+                    fence: fence_for(*fence, content),
+                    attr: attr.clone(),
+                });
+                self.event(Event::CodeBlockContent(content.as_str().into()));
+                self.event(Event::EndCodeBlock);
             }
             Block::RawBlock {
+                format,
+                content,
+                fence,
+                attr,
+                ..
+            } => {
+                self.event(Event::StartRawBlock {
+                    format: format.clone(),
+                    fence: fence_for(*fence, content),
+                    attr: attr.clone(),
+                });
+                self.event(Event::RawBlockContent(content.as_str().into()));
+                self.event(Event::EndRawBlock);
+            }
+            Block::Div {
+                class,
+                colons,
+                blocks,
+                attr,
+                ..
+            } => {
+                let colons = self.colons.next().unwrap_or(*colons);
+                self.event(Event::StartDiv {
+                    class: class.clone(),
+                    colons,
+                    attr: attr.clone(),
+                });
+                self.blocks(blocks);
+                self.event(Event::EndDiv);
+            }
+            Block::Table {
+                caption,
+                alignments,
+                rows,
+                attr,
+                ..
+            } => {
+                self.event(Event::StartTable {
+                    alignments: alignments.clone(),
+                    attr: attr.clone(),
+                });
+                for row in rows {
+                    self.event(Event::StartTableRow {
+                        separator: row.separator.clone(),
+                    });
+                    for cell in &row.cells {
+                        self.event(Event::StartTableCell {
+                            alignment: cell.alignment,
+                        });
+                        self.inlines(&cell.inlines);
+                        self.event(Event::EndTableCell);
+                    }
+                    self.event(Event::EndTableRow);
+                }
+                if let Some(caption) = caption {
+                    self.event(Event::StartTableCaption);
+                    self.inlines(caption);
+                    self.event(Event::EndTableCaption);
+                }
+                self.event(Event::EndTable);
+            }
+            Block::ThematicBreak { marker, attr, .. } => self.event(Event::ThematicBreak {
+                marker: *marker,
+                attr: attr.clone(),
+            }),
+            Block::DefinitionList { items, attr, .. } => {
+                self.event(Event::StartDefinitionList { attr: attr.clone() });
+                for item in items {
+                    self.event(Event::StartDefinitionTerm {
+                        attr: item.term_attr.clone(),
+                    });
+                    self.inlines(&item.term);
+                    self.event(Event::EndDefinitionTerm);
+                    self.event(Event::StartDefinitionDesc);
+                    self.blocks(&item.definitions);
+                    self.event(Event::EndDefinitionDesc);
+                }
+                self.event(Event::EndDefinitionList);
+            }
+            Block::FootnoteDef(def) => {
+                self.event(Event::StartFootnoteDef {
+                    label: def.label.clone(),
+                    attr: def.attr.clone(),
+                });
+                self.blocks(&def.blocks);
+                self.event(Event::EndFootnoteDef);
+            }
+            Block::LinkDef(def) => self.event(Event::LinkDef {
+                label: def.label.clone(),
+                url: def.url.clone(),
+                attr: def.attr.clone(),
+            }),
+            Block::Attributes { attr, .. } => {
+                self.event(Event::BlockAttributes { attr: attr.clone() });
+            }
+        }
+    }
+
+    fn list(&mut self, kind: &ListKind, items: &[ListItem], tight: bool, attr: &Attr) {
+        let recorded = items
+            .iter()
+            .any(|item| item.blank_before || !item.blank_lines.is_empty());
+        self.event(Event::StartList {
+            kind: kind.clone(),
+            attr: attr.clone(),
+        });
+        let looks_roman = looks_roman(kind, items);
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 && !tight && (item.blank_before || !recorded) {
+                self.event(Event::BlankLine);
+            }
+            self.event(Event::StartListItem {
+                checked: item.checked,
+                // Any letter that is no numeral will do.
+                number: if looks_roman && index == 1 {
+                    Some(2)
+                } else {
+                    item.number
+                },
+            });
+            let mut blanks = item.blank_lines.iter().peekable();
+            for (index, block) in item.blocks.iter().enumerate() {
+                let blank = if recorded {
+                    blanks.next_if(|&&at| at == index).is_some()
+                } else {
+                    !matches!(block, Block::List { .. } | Block::DefinitionList { .. })
+                };
+                if index > 0 && !tight && blank {
+                    self.event(Event::BlankLine);
+                }
+                self.block(block);
+            }
+            self.event(Event::EndListItem);
+        }
+        self.event(Event::EndList { tight });
+    }
+
+    fn inlines(&mut self, inlines: &[Inline]) {
+        for (index, inline) in inlines.iter().enumerate() {
+            self.inline(inline, index.checked_sub(1).map(|before| &inlines[before]));
+        }
+    }
+
+    fn inline(&mut self, inline: &Inline, before: Option<&Inline>) {
+        let (start, inlines, end) = match inline {
+            Inline::Text { content, .. } => {
+                return self.event(Event::Text(content.as_str().into()));
+            }
+            Inline::SoftBreak { .. } => return self.event(Event::SoftBreak),
+            Inline::HardBreak { .. } => return self.event(Event::HardBreak),
+            Inline::NonBreakingSpace { .. } => return self.event(Event::NonBreakingSpace),
+            Inline::SmartPunct { kind, braced, .. } => {
+                return self.event(Event::SmartPunct {
+                    kind: *kind,
+                    braced: *braced,
+                });
+            }
+            Inline::Verbatim { content, attr, .. } => {
+                return self.event(Event::Verbatim {
+                    content: content.as_str().into(),
+                    attr: attr.clone(),
+                });
+            }
+            Inline::MathInline { content, attr, .. } => {
+                return self.event(Event::MathInline {
+                    content: content.as_str().into(),
+                    attr: attr.clone(),
+                });
+            }
+            Inline::MathDisplay { content, attr, .. } => {
+                return self.event(Event::MathDisplay {
+                    content: content.as_str().into(),
+                    attr: attr.clone(),
+                });
+            }
+            Inline::RawInline {
                 format,
                 content,
                 attr,
                 ..
             } => {
-                self.emit_attr_line(attr);
-                self.push("```=");
-                self.push(format);
-                self.newline();
-                self.push(content);
-                if !content.ends_with('\n') {
-                    self.newline();
-                }
-                self.push("```");
+                return self.event(Event::RawInline {
+                    format: format.clone(),
+                    content: content.as_str().into(),
+                    attr: attr.clone(),
+                });
             }
-            Block::Div {
-                class,
-                blocks,
+            Inline::FootnoteRef { label, attr, .. } => {
+                return self.event(Event::FootnoteRef {
+                    label: label.clone(),
+                    attr: attr.clone(),
+                });
+            }
+            Inline::Symbol { name, attr, .. } => {
+                return self.event(Event::Symbol {
+                    name: name.clone(),
+                    attr: attr.clone(),
+                });
+            }
+            Inline::Autolink {
+                url,
+                is_email,
                 attr,
                 ..
             } => {
-                self.emit_attr_line(attr);
-                self.push(":::");
-                if let Some(cls) = class {
-                    self.push_char(' ');
-                    self.push(cls);
-                }
-                self.newline();
-                self.emit_blocks(blocks);
-                self.newline();
-                self.push(":::");
+                return self.event(Event::Autolink {
+                    url: url.clone(),
+                    is_email: *is_email,
+                    attr: attr.clone(),
+                });
             }
-            Block::Table { caption, rows, .. } => {
-                if let Some(cap) = caption {
-                    self.push("^ ");
-                    self.emit_inlines(cap);
-                    self.newline();
-                }
-                // Find max cells for alignment row
-                let max_cells = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
-                // Collect alignment info from first header row
-                let alignments: Vec<Alignment> = rows
-                    .iter()
-                    .find(|r| r.is_header)
-                    .map(|r| r.cells.iter().map(|c| c.alignment.clone()).collect())
-                    .unwrap_or_default();
-
-                for row in rows {
-                    self.emit_table_row(row);
-                    self.newline();
-                    if row.is_header {
-                        // Emit separator row
-                        self.push_char('|');
-                        for i in 0..max_cells {
-                            let align = alignments.get(i).unwrap_or(&Alignment::Default);
-                            match align {
-                                Alignment::Left => self.push(":---|"),
-                                Alignment::Right => self.push("---:|"),
-                                Alignment::Center => self.push(":---:|"),
-                                Alignment::Default => self.push("----|"),
-                            }
-                        }
-                        self.newline();
-                    }
-                }
-                // Remove trailing newline
-                if self.buf.ends_with('\n') {
-                    self.buf.pop();
-                }
+            Inline::Attributes { attr, .. } => {
+                return self.event(Event::InlineAttributes { attr: attr.clone() });
             }
-            Block::ThematicBreak { attr, .. } => {
-                self.emit_attr_line(attr);
-                self.push("* * *");
-            }
-            Block::DefinitionList { items, attr, .. } => {
-                self.emit_attr_line(attr);
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        self.newline();
-                    }
-                    self.push(": ");
-                    self.emit_inlines(&item.term);
-                    self.newline();
-                    let inner = {
-                        let mut e = Emitter::new();
-                        e.emit_blocks(&item.definitions);
-                        e.finish()
-                    };
-                    for line in inner.lines() {
-                        self.push("  ");
-                        self.push(line);
-                        self.newline();
-                    }
-                }
-                // Remove trailing newline
-                if self.buf.ends_with('\n') {
-                    self.buf.pop();
-                }
-            }
-        }
-    }
-
-    fn emit_list(&mut self, kind: &ListKind, items: &[ListItem]) {
-        for (idx, item) in items.iter().enumerate() {
-            if idx > 0 {
-                self.newline();
-            }
-            let marker = list_item_marker(kind, idx as u32);
-            self.push(&marker);
-
-            // Checked prefix for task lists
-            if let Some(checked) = item.checked {
-                if checked {
-                    self.push("[x] ");
-                } else {
-                    self.push("[ ] ");
-                }
-            }
-
-            let inner = {
-                let mut e = Emitter::new();
-                e.emit_blocks(&item.blocks);
-                e.finish()
-            };
-
-            let mut first = true;
-            for line in inner.lines() {
-                if first {
-                    self.push(line);
-                    self.newline();
-                    first = false;
-                } else {
-                    self.push("  ");
-                    self.push(line);
-                    self.newline();
-                }
-            }
-            // Remove trailing newline from last line
-            if self.buf.ends_with('\n') {
-                self.buf.pop();
-            }
-        }
-    }
-
-    fn emit_table_row(&mut self, row: &TableRow) {
-        self.push_char('|');
-        for cell in &row.cells {
-            self.push_char(' ');
-            self.emit_inlines(&cell.inlines);
-            self.push(" |");
-        }
-    }
-
-    fn emit_attr_line(&mut self, attr: &Attr) {
-        if attr.is_empty() {
-            return;
-        }
-        self.push(&format_attr(attr));
-        self.newline();
-    }
-
-    fn emit_inlines(&mut self, inlines: &[Inline]) {
-        for inline in inlines {
-            self.emit_inline(inline);
-        }
-    }
-
-    fn emit_inline(&mut self, inline: &Inline) {
-        match inline {
-            Inline::Text { content, .. } => {
-                self.push(content);
-            }
-            Inline::SoftBreak { .. } => {
-                self.newline();
-            }
-            Inline::HardBreak { .. } => {
-                self.push("\\\n");
-            }
-            Inline::Emphasis { inlines, attr, .. } => {
-                self.push_char('_');
-                self.emit_inlines(inlines);
-                self.push_char('_');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Strong { inlines, attr, .. } => {
-                self.push_char('*');
-                self.emit_inlines(inlines);
-                self.push_char('*');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Delete { inlines, attr, .. } => {
-                self.push("{-");
-                self.emit_inlines(inlines);
-                self.push("-}");
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Insert { inlines, attr, .. } => {
-                self.push("{+");
-                self.emit_inlines(inlines);
-                self.push("+}");
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Highlight { inlines, attr, .. } => {
-                self.push("{=");
-                self.emit_inlines(inlines);
-                self.push("=}");
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Subscript { inlines, attr, .. } => {
-                self.push_char('~');
-                self.emit_inlines(inlines);
-                self.push_char('~');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Superscript { inlines, attr, .. } => {
-                self.push_char('^');
-                self.emit_inlines(inlines);
-                self.push_char('^');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Verbatim { content, attr, .. } => {
-                let ticks = choose_backticks(content);
-                self.push(&ticks);
-                // Pad with spaces if content starts/ends with backtick
-                if content.starts_with('`') || content.ends_with('`') {
-                    self.push_char(' ');
-                    self.push(content);
-                    self.push_char(' ');
-                } else {
-                    self.push(content);
-                }
-                self.push(&ticks);
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::MathInline { content, .. } => {
-                let ticks = choose_backticks(content);
-                self.push_char('$');
-                self.push(&ticks);
-                self.push(content);
-                self.push(&ticks);
-            }
-            Inline::MathDisplay { content, .. } => {
-                let ticks = choose_backticks(content);
-                self.push("$$");
-                self.push(&ticks);
-                self.push(content);
-                self.push(&ticks);
-            }
-            Inline::RawInline {
-                format, content, ..
-            } => {
-                let ticks = choose_backticks(content);
-                self.push(&ticks);
-                self.push(content);
-                self.push(&ticks);
-                self.push("{=");
-                self.push(format);
-                self.push_char('}');
-            }
+            Inline::Emphasis {
+                inlines,
+                braced,
+                attr,
+                ..
+            } => (
+                Event::StartEmphasis {
+                    braced: *braced || needs_braces(inlines),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndEmphasis,
+            ),
+            Inline::Strong {
+                inlines,
+                braced,
+                attr,
+                ..
+            } => (
+                Event::StartStrong {
+                    braced: *braced || needs_braces(inlines),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndStrong,
+            ),
+            Inline::Subscript {
+                inlines,
+                braced,
+                attr,
+                ..
+            } => (
+                Event::StartSubscript {
+                    braced: *braced || needs_braces(inlines),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndSubscript,
+            ),
+            Inline::Superscript {
+                inlines,
+                braced,
+                attr,
+                ..
+            } => (
+                Event::StartSuperscript {
+                    braced: *braced || needs_braces(inlines),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndSuperscript,
+            ),
+            Inline::Quoted {
+                kind,
+                inlines,
+                braced,
+                attr,
+                ..
+            } => (
+                Event::StartQuoted {
+                    kind: *kind,
+                    braced: *braced || needs_braces(inlines),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndQuoted,
+            ),
+            Inline::Delete { inlines, attr, .. } => (
+                Event::StartDelete { attr: attr.clone() },
+                inlines,
+                Event::EndDelete,
+            ),
+            Inline::Insert { inlines, attr, .. } => (
+                Event::StartInsert { attr: attr.clone() },
+                inlines,
+                Event::EndInsert,
+            ),
+            Inline::Highlight { inlines, attr, .. } => (
+                Event::StartHighlight { attr: attr.clone() },
+                inlines,
+                Event::EndHighlight,
+            ),
             Inline::Link {
                 inlines,
-                url,
-                title,
+                target,
                 attr,
                 ..
-            } => {
-                self.push_char('[');
-                self.emit_inlines(inlines);
-                self.push("](");
-                self.push(url);
-                if let Some(t) = title {
-                    self.push(" \"");
-                    self.push(t);
-                    self.push_char('"');
-                }
-                self.push_char(')');
-                self.push(&format_attr_inline(attr));
-            }
+            } => (
+                Event::StartLink {
+                    target: target.clone(),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndLink,
+            ),
             Inline::Image {
                 inlines,
-                url,
-                title,
+                target,
                 attr,
                 ..
-            } => {
-                self.push("![");
-                self.emit_inlines(inlines);
-                self.push("](");
-                self.push(url);
-                if let Some(t) = title {
-                    self.push(" \"");
-                    self.push(t);
-                    self.push_char('"');
-                }
-                self.push_char(')');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::Span { inlines, attr, .. } => {
-                self.push_char('[');
-                self.emit_inlines(inlines);
-                self.push_char(']');
-                self.push(&format_attr_inline(attr));
-            }
-            Inline::FootnoteRef { label, .. } => {
-                self.push("[^");
-                self.push(label);
-                self.push_char(']');
-            }
-            Inline::Symbol { name, .. } => {
-                self.push_char(':');
-                self.push(name);
-                self.push_char(':');
-            }
-            Inline::Autolink { url, is_email, .. } => {
-                self.push_char('<');
-                if *is_email {
-                    // Strip `mailto:` prefix if present
-                    if let Some(addr) = url.strip_prefix("mailto:") {
-                        self.push(addr);
-                    } else {
-                        self.push(url);
-                    }
-                } else {
-                    self.push(url);
-                }
-                self.push_char('>');
-            }
-        }
-    }
-
-    fn emit_footnote_def(&mut self, fn_def: &FootnoteDef) {
-        self.push("[^");
-        self.push(&fn_def.label);
-        self.push("]: ");
-        let inner = {
-            let mut e = Emitter::new();
-            e.emit_blocks(&fn_def.blocks);
-            e.finish()
+            } => (
+                Event::StartImage {
+                    target: target.clone(),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndImage,
+            ),
+            Inline::Span {
+                inlines,
+                bare,
+                attr,
+                ..
+            } => (
+                Event::StartSpan {
+                    bare: *bare && attr.has_attributes() && is_word(inlines, before),
+                    attr: attr.clone(),
+                },
+                inlines,
+                Event::EndSpan,
+            ),
         };
-        let mut first = true;
-        for line in inner.lines() {
-            if first {
-                self.push(line);
-                self.newline();
-                first = false;
-            } else {
-                self.push("  ");
-                self.push(line);
-                self.newline();
-            }
-        }
-        if self.buf.ends_with('\n') {
-            self.buf.pop();
-        }
-    }
-
-    fn emit_link_def(&mut self, link_def: &LinkDef) {
-        self.push_char('[');
-        self.push(&link_def.label);
-        self.push("]: ");
-        self.push(&link_def.url);
-        if let Some(title) = &link_def.title {
-            self.push(" \"");
-            self.push(title);
-            self.push_char('"');
-        }
+        self.event(start);
+        self.inlines(inlines);
+        self.event(end);
     }
 }
 
-// ── Helper functions ─────────────────────────────────────────────────────────
+/// Whether all markers of an alphabetical list could be roman numerals, for
+/// which the list would then be taken.
+fn looks_roman(kind: &ListKind, items: &[ListItem]) -> bool {
+    let ListKind::Ordered {
+        style: OrderedStyle::LowerAlpha | OrderedStyle::UpperAlpha,
+        start,
+        ..
+    } = kind
+    else {
+        return false;
+    };
+    (*start..=u32::MAX).zip(items).all(|(next, item)| {
+        // i, v, x, l, c, d and m
+        matches!(item.number.unwrap_or(next), 9 | 22 | 24 | 12 | 3 | 4 | 13)
+    })
+}
 
-fn list_item_marker(kind: &ListKind, idx: u32) -> String {
-    match kind {
-        ListKind::Bullet(BulletStyle::Dash) => "- ".to_string(),
-        ListKind::Bullet(BulletStyle::Star) => "* ".to_string(),
-        ListKind::Bullet(BulletStyle::Plus) => "+ ".to_string(),
-        ListKind::Task => "- ".to_string(),
-        ListKind::Ordered {
-            style,
-            delimiter,
-            start,
-        } => {
-            let n = start + idx;
-            let num_str = format_ordered_number(n, style);
-            match delimiter {
-                OrderedDelimiter::Period => format!("{num_str}. "),
-                OrderedDelimiter::Paren => format!("{num_str}) "),
-                OrderedDelimiter::Enclosed => format!("({num_str}) "),
-            }
+/// Whether content is out of reach of unbraced delimiters, which must touch it.
+///
+/// Only the end of the line and characters written as a space or tab count as
+/// blank there. A hard break starts with a backslash.
+fn needs_braces(inlines: &[Inline]) -> bool {
+    const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
+    let blank_start = match inlines.first() {
+        Some(Inline::Text { content, .. }) => content.starts_with(BLANK),
+        Some(Inline::SoftBreak { .. }) | None => true,
+        _ => false,
+    };
+    let blank_end = match inlines.last() {
+        Some(Inline::Text { content, .. }) => content.ends_with(BLANK),
+        Some(
+            Inline::SoftBreak { .. } | Inline::HardBreak { .. } | Inline::NonBreakingSpace { .. },
+        ) => true,
+        _ => false,
+    };
+    blank_start || blank_end
+}
+
+/// Whether attributes written directly after `inlines` attach to just that.
+fn is_word(inlines: &[Inline], before: Option<&Inline>) -> bool {
+    match inlines {
+        [Inline::Text { content, .. }] => {
+            !content.is_empty()
+                && !content.contains(char::is_whitespace)
+                && !matches!(before, Some(Inline::Text { content, .. })
+                    if !content.ends_with(char::is_whitespace))
         }
+        [Inline::SmartPunct { .. } | Inline::NonBreakingSpace { .. }] => true,
+        _ => false,
     }
 }
 
-fn format_ordered_number(n: u32, style: &OrderedStyle) -> String {
-    match style {
-        OrderedStyle::Decimal => n.to_string(),
-        OrderedStyle::LowerAlpha => {
-            let idx = ((n.saturating_sub(1)) % 26) as u8;
-            ((b'a' + idx) as char).to_string()
-        }
-        OrderedStyle::UpperAlpha => {
-            let idx = ((n.saturating_sub(1)) % 26) as u8;
-            ((b'A' + idx) as char).to_string()
-        }
-        OrderedStyle::LowerRoman => to_roman(n).to_lowercase(),
-        OrderedStyle::UpperRoman => to_roman(n),
-    }
-}
-
-fn to_roman(n: u32) -> String {
-    let vals = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
-    let mut result = String::new();
-    let mut n = n;
-    for (val, sym) in vals {
-        while n >= val {
-            result.push_str(sym);
-            n -= val;
-        }
-    }
-    if result.is_empty() {
-        "0".to_string()
-    } else {
-        result
-    }
-}
-
-fn choose_backticks(content: &str) -> String {
-    // Count max consecutive backticks in content; use one more
-    let mut max = 0;
-    let mut current = 0;
-    for c in content.chars() {
-        if c == '`' {
-            current += 1;
-            max = max.max(current);
-        } else {
-            current = 0;
-        }
-    }
-    "`".repeat(max + 1)
-}
-
-fn format_attr(attr: &Attr) -> String {
-    if attr.is_empty() {
-        return String::new();
-    }
-    let mut parts = Vec::new();
-    if let Some(id) = &attr.id {
-        parts.push(format!("#{id}"));
-    }
-    for cls in &attr.classes {
-        parts.push(format!(".{cls}"));
-    }
-    for (k, v) in &attr.kv {
-        if v.contains('"') || v.contains(' ') {
-            parts.push(format!("{k}=\"{v}\""));
-        } else {
-            parts.push(format!("{k}={v}"));
-        }
-    }
-    format!("{{{}}}", parts.join(" "))
-}
-
-fn format_attr_inline(attr: &Attr) -> String {
-    if attr.is_empty() {
-        String::new()
-    } else {
-        format_attr(attr)
+/// The fence, lengthened if a line of `content` would close it.
+fn fence_for(fence: Fence, content: &str) -> Fence {
+    let marker = match fence.marker {
+        FenceMarker::Backtick => '`',
+        FenceMarker::Tilde => '~',
+    };
+    let longest = content
+        .lines()
+        .map(|line| line.trim_matches([' ', '\t']))
+        .filter(|line| line.chars().all(|c| c == marker))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    Fence {
+        marker: fence.marker,
+        len: fence.len.max(3).max(longest + 1),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::parse::parse_str as parse;
+    use crate::*;
 
-    #[test]
-    fn test_emit_heading() {
-        let (doc, _) = parse("## Hello");
-        let output = emit(&doc);
-        assert!(output.contains("## Hello"));
+    #[track_caller]
+    fn round_trip(input: &str) -> String {
+        let (doc, _) = parse_str(input);
+        let output = String::from_utf8(doc.emit()).unwrap();
+        let (again, _) = parse_str(&output);
+        assert_eq!(doc.strip_spans(), again.strip_spans(), "wrote {output:?}");
+        let mut writer = Writer::new(Vec::new());
+        for event in events_str(input) {
+            writer.write_event(event);
+        }
+        assert_eq!(String::from_utf8(writer.finish()).unwrap(), output);
+        output
     }
 
     #[test]
-    fn test_emit_paragraph() {
-        let (doc, _) = parse("Hello world");
-        let output = emit(&doc);
-        assert!(output.contains("Hello world"));
+    fn round_trips() {
+        for input in [
+            "# a *b*\n# c\n\nd\\\ne",
+            "- a\n\n  - b\n\n  c\n- d",
+            "- [ ] a\n- [x] ```\n      b\n      ```",
+            "> - a\n>\n>   ```\n>   b\n>\n>     c\n>   ```",
+            "c) x\nd) y\ne) z",
+            "5) x\n8) y\n\ni. x\niv. y",
+            ": a\n: b\n\n  c",
+            ": - a\n\n  c",
+            ":::: x\n::: y\na\n:::\nb\n::::",
+            "::: x\n:::: y\na\n:::",
+            "::: x\n- :::: y\n  a\n\nb\n:::",
+            "|:-|-:|\n| a \\| `|` |\n|--|:-:|\n| b\\  | c |\n\n^ cap\n  more",
+            "{#i .c k=\"a \\\" b\" % note %}\npara{.x} \"q 'r' s\" it's --- `` ` ``",
+            "{.a}\n\nb",
+            "{% c %}\n\nb",
+            "{.a\n}\nb",
+            "[a *b*][r] ![i](u \"x\") <http://x> <a@b> :s: $`x` `y`{=z}{.k}",
+            "[^1]\\: x\n\n[^1]: a\n\n  b\n\n[r]: http://x\n  /y",
+            "- a\n{.x}\n- b",
+            "* a\n\n***",
+            "1\\. a\n\n\\- b\n\n\\:a: x...y\\...",
+            "*\\-*",
+            "-\n  --",
+            "`a",
+            "a\\ ",
+            "{*a *}*{_ b_}*",
+            "- - -a\n- - b\n",
+            "```{r}\nx\n```\n\n~~~ js{1,2}\ny\n~~~",
+            "$$`\nx\n`",
+            "The `\n` char and *more*.",
+            "# `\n# `",
+            "a `",
+            "`a`{}`",
+            "::: x\na\n\n{.k}\n:::\nnext",
+            "::: x\n\n{% c %}\n:::\nnext",
+            "## A\n### B",
+            "- # a\n  ## b",
+            "_\u{a0}x\u{a0}_",
+            "*\\\nx*",
+            "::::\n    + - ::::",
+            "- > a\n  ```\n  b\n  ```",
+            "- > {.a}\n  | x |",
+            "- > a\n  > > b\n  {.k}\n  > c",
+            "- | a |\n  ^ b\n  c",
+        ] {
+            round_trip(input);
+        }
+    }
+
+    fn text(content: &str) -> Inline {
+        Inline::Text {
+            content: content.into(),
+            span: Span::NONE,
+        }
+    }
+
+    fn verbatim(content: &str) -> Inline {
+        Inline::Verbatim {
+            content: content.into(),
+            attr: Attr::default(),
+            span: Span::NONE,
+        }
+    }
+
+    fn strong(inlines: Vec<Inline>, class: Option<&str>) -> Inline {
+        Inline::Strong {
+            inlines,
+            braced: false,
+            attr: Attr {
+                classes: class.into_iter().map(str::to_string).collect(),
+                ..Attr::default()
+            },
+            span: Span::NONE,
+        }
+    }
+
+    fn quoted(kind: QuoteKind) -> Inline {
+        Inline::Quoted {
+            kind,
+            inlines: Vec::new(),
+            braced: false,
+            attr: Attr::default(),
+            span: Span::NONE,
+        }
+    }
+
+    fn emitted(block: Block) -> String {
+        String::from_utf8(
+            DjotDoc {
+                blocks: vec![block],
+            }
+            .emit(),
+        )
+        .unwrap()
     }
 
     #[test]
-    fn test_emit_code_block() {
-        let input = "```rust\nfn main() {}\n```";
-        let (doc, _) = parse(input);
-        let output = emit(&doc);
-        assert!(output.contains("```rust"));
-        assert!(output.contains("fn main() {}"));
+    fn what_cannot_be_empty_does_not_swallow_text() {
+        for (inlines, output) in [
+            (vec![text("a"), verbatim(""), text("b")], "ab\n"),
+            (vec![text("."), verbatim(""), text("..")], "\\.\\.\\.\n"),
+            (vec![text("a"), strong(vec![], None), text("b")], "ab\n"),
+            (
+                vec![text("."), strong(vec![], None), text("..")],
+                "\\.\\.\\.\n",
+            ),
+            (vec![strong(vec![verbatim("")], None), text("b")], "b\n"),
+            (vec![strong(vec![], Some("k")), text("b")], "[]{.k}b\n"),
+            (vec![text("a "), verbatim("")], "a `\n"),
+            (vec![quoted(QuoteKind::Double), text("b")], "{\"\"}b\n"),
+        ] {
+            let paragraph = Block::Paragraph {
+                inlines,
+                attr: Attr::default(),
+                span: Span::NONE,
+            };
+            assert_eq!(emitted(paragraph.clone()), output, "{paragraph:?}");
+        }
     }
 
     #[test]
-    fn test_emit_list() {
-        let input = "- one\n- two";
-        let (doc, _) = parse(input);
-        let output = emit(&doc);
-        assert!(output.contains("- one"));
-        assert!(output.contains("- two"));
+    fn verbatim_does_not_become_a_code_block() {
+        let content = "a\n`` ` b";
+        let output = emitted(Block::Paragraph {
+            inlines: vec![verbatim(content)],
+            attr: Attr::default(),
+            span: Span::NONE,
+        });
+        let (doc, _) = parse_str(&output);
+        assert!(
+            matches!(&doc.blocks[..], [Block::Paragraph { inlines, .. }]
+                if matches!(inlines.last(), Some(Inline::Verbatim { content: again, .. }) if again == content)),
+            "{output:?}"
+        );
     }
 
     #[test]
-    fn test_emit_thematic_break() {
-        let input = "---";
-        let (doc, _) = parse(input);
-        let output = emit(&doc);
-        assert!(output.contains("* * *"));
+    fn class_that_does_not_fit_on_a_fence_is_an_attribute() {
+        let output = emitted(Block::Div {
+            class: Some("a:b".into()),
+            colons: 3,
+            blocks: Vec::new(),
+            attr: Attr::default(),
+            span: Span::NONE,
+        });
+        assert_eq!(output, "{.a:b}\n:::\n:::\n");
+    }
+
+    #[test]
+    fn alphabetical_list_of_numerals_stays_alphabetical() {
+        let (mut doc, _) = parse_str("a. x\nb. y");
+        let [Block::List { kind, .. }] = &mut doc.blocks[..] else {
+            panic!("{doc:?}");
+        };
+        let ListKind::Ordered { start, .. } = kind else {
+            panic!("{kind:?}");
+        };
+        *start = 3;
+        let kind = kind.clone();
+        let output = String::from_utf8(doc.emit()).unwrap();
+        assert!(matches!(
+            &parse_str(&output).0.blocks[..],
+            [Block::List { kind: again, .. }] if *again == kind
+        ));
+    }
+
+    #[test]
+    fn constructed_lists_stay_apart() {
+        let (doc, _) = parse_str("- a");
+        let twice = DjotDoc {
+            blocks: [doc.blocks.clone(), doc.blocks].concat(),
+        };
+        let output = String::from_utf8(twice.emit()).unwrap();
+        assert_eq!(
+            parse_str(&output).0.strip_spans(),
+            twice.strip_spans(),
+            "{output}"
+        );
     }
 }

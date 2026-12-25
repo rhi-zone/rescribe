@@ -1,0 +1,10 @@
+{
+  "description": "a <ruby> annotation and its parts are spans tagged with their element names",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0",     "kind": "span", "props": { "jats:tag": "ruby" }, "children_count": 2 },
+    { "path": "/0/0/0/0",   "kind": "span", "props": { "jats:tag": "rb" } },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "漢" } },
+    { "path": "/0/0/0/1",   "kind": "span", "props": { "jats:tag": "rt" } }
+  ]
+}

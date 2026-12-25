@@ -1,7 +1,9 @@
 {
-  "description": "Org radio target <<<target>>> is not modeled; it appears verbatim as literal text in the paragraph",
+  "description": "Radio target <<<text>>> becomes a span with an id and its text",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "This is a <<<radio>>> target." } }
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "id": "radio", "org:radio-target": true } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "radio" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " target." } }
   ]
 }

@@ -1,0 +1,5 @@
+{
+  "description": "Characters with a meaning in XML are escaped in text and in attribute values",
+  "category": "adversarial",
+  "output_contains": ["&lt;b&gt;&amp;amp;]]&gt;", "xlink:href=\"a?b=&quot;1&quot;&amp;c=&lt;\""]
+}

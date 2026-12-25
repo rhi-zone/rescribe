@@ -1,0 +1,11 @@
+{
+  "description": "MediaWiki definition list syntax is plain text in vimwiki",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "; Term" } },
+    { "path": "/0/1", "kind": "soft_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": ": Definition" } }
+  ]
+}

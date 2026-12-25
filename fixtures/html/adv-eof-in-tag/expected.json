@@ -1,0 +1,8 @@
+{
+  "description": "an attribute value without its closing quote runs to the end of the input; the HTML standard discards the unfinished tag, which a reader should report",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "",   "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 1 }
+  ]
+}

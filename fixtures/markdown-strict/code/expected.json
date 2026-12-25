@@ -1,0 +1,7 @@
+{
+  "description": "A code span and an indented code block",
+  "assertions": [
+    { "path": "/0/1", "kind": "code", "props": { "content": "b" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "c\n", "language": null } }
+  ]
+}

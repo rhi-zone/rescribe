@@ -1,0 +1,11 @@
+{
+  "description": "An apostrophe, and quotation marks with braces forcing their direction",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u2019" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "\u2018" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "tis " } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "\u201d" } }
+  ]
+}

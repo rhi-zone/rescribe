@@ -1,7 +1,8 @@
 {
-  "description": "\"Module.Name\" syntax produces a module_link node",
+  "description": "A module name in double quotes is a reference to it",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",   "kind": "paragraph" },
-    { "path": "/0/1", "kind": "module_link", "props": { "module": "Data.Map" } }
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "code", "props": { "content": "Data.Map", "haddock:module": "Data.Map" } }
   ]
 }

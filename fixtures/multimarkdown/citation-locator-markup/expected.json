@@ -1,0 +1,9 @@
+{
+  "description": "A locator can have markup: locator is its plain text, and the children have the markup",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0/1","kind":"mmd:citation","props":{"label":"Doe","locator":"Annals, p. 2"},"children_count":2},
+    {"path":"/0/1/0","kind":"emphasis"},
+    {"path":"/0/1/1","kind":"text","props":{"content":", p. 2"}}
+  ]
+}

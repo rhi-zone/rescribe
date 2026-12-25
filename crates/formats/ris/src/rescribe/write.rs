@@ -1,22 +1,18 @@
-//! RIS (Research Information Systems) writer for rescribe.
+//! rescribe IR → RIS. See the reader module for the IR shape.
 //!
-//! Emits `bibliography`/`bibliography_entry`/`bibliography_field` IR nodes
-//! (see `rescribe_std::node` and ADR 0005 in the rescribe repo) as RIS
-//! format bibliographic data.
+//! Entries read from another format have no `ris:` properties. Their type, key
+//! and fields are mapped from that format's own names (`bibtex:field`,
+//! `csl:field`, ...).
 
-use crate::{RisDoc, RisEntry, Span};
+use super::date::{Date, completed_date, iso_date, parse_date};
+use super::field::{is_name_prop, is_title};
+use crate::{LineEnding, RisDoc, RisEntry, RisField, Span, StrayLine};
 use rescribe_core::{
-    ConversionResult, Document, EmitError, EmitOptions, FidelityWarning, Node, PropValue,
+    ConversionResult, Document, EmitError, EmitOptions, FidelityWarning, Node, PropValue, Severity,
+    WarningKind,
 };
 use rescribe_std::{node, prop};
-
-/// Legacy flat entry kinds, still accepted for backwards compatibility with
-/// documents built by hand or by an older reader version (not produced by
-/// `crate::rescribe::read`'s `entry_to_node` any more, which now emits
-/// `bibliography_entry`).
-const RIS_ENTRY: &str = "ris:entry";
-const BIBTEX_ENTRY: &str = "bibtex:entry";
-const CITATION_ENTRY: &str = "citation_entry";
+use std::collections::HashSet;
 
 /// Emit a document as RIS.
 pub fn emit(doc: &Document) -> Result<ConversionResult<Vec<u8>>, EmitError> {
@@ -28,380 +24,464 @@ pub fn emit_with_options(
     doc: &Document,
     _options: &EmitOptions,
 ) -> Result<ConversionResult<Vec<u8>>, EmitError> {
-    let mut ctx = EmitContext::new();
-    emit_nodes(&doc.content.children, &mut ctx);
-    Ok(ConversionResult::with_warnings(
-        ctx.output.into_bytes(),
-        ctx.warnings,
-    ))
-}
-
-struct EmitContext {
-    output: String,
-    warnings: Vec<FidelityWarning>,
-}
-
-impl EmitContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-            warnings: Vec::new(),
-        }
+    let mut ris = RisDoc::default();
+    let mut stray = Vec::new();
+    let mut report = Report::default();
+    for (key, _) in sorted_props(&doc.metadata) {
+        report.lost_property(node::DOCUMENT, key);
     }
-}
-
-fn emit_nodes(nodes: &[Node], ctx: &mut EmitContext) {
-    for node in nodes {
-        emit_node(node, ctx);
-    }
-}
-
-fn emit_node(node: &Node, ctx: &mut EmitContext) {
-    match node.kind.as_str() {
-        "document" | "definition_list" | node::BIBLIOGRAPHY => emit_nodes(&node.children, ctx),
-
-        node::BIBLIOGRAPHY_ENTRY => emit_bibliography_entry(node, ctx),
-
-        RIS_ENTRY => emit_ris_entry(node, ctx),
-        BIBTEX_ENTRY => emit_bibtex_entry(node, ctx),
-        CITATION_ENTRY => emit_citation_entry(node, ctx),
-
-        _ => {
-            // Check for known entry types
-            if is_bibtex_type(node.kind.as_str()) {
-                emit_typed_entry(node, ctx);
-            } else {
-                emit_nodes(&node.children, ctx);
+    let mut stack: Vec<&Node> = doc.content.children.iter().rev().collect();
+    while let Some(node) = stack.pop() {
+        match node.kind.as_str() {
+            node::BIBLIOGRAPHY_ENTRY => ris.entries.push(RisEntry {
+                leading: std::mem::take(&mut stray),
+                ..entry(node, &mut report)
+            }),
+            node::RAW_BLOCK if node.props.get_str(prop::FORMAT) == Some("ris") => {
+                let text = node.props.get_str(prop::CONTENT).unwrap_or_default();
+                stray.push(StrayLine {
+                    text: text.to_string(),
+                    span: Span::NONE,
+                });
+            }
+            kind => {
+                if kind == node::BIBLIOGRAPHY {
+                    ris.bom |= node.props.get_bool("ris:bom").unwrap_or(false);
+                    match node.props.get_str("ris:line-ending") {
+                        Some("crlf") => ris.line_ending = LineEnding::CrLf,
+                        Some("cr") => ris.line_ending = LineEnding::Cr,
+                        _ => {}
+                    }
+                } else if node.children.is_empty() {
+                    report.unsupported(kind, "RIS holds only bibliography entries");
+                }
+                stack.extend(node.children.iter().rev());
             }
         }
     }
+    ris.trailing = stray;
+    Ok(ConversionResult::with_warnings(
+        crate::emit(&ris).into_bytes(),
+        report.warnings,
+    ))
 }
 
-fn is_bibtex_type(s: &str) -> bool {
-    matches!(
-        s.to_lowercase().as_str(),
-        "article"
-            | "book"
-            | "booklet"
-            | "conference"
-            | "inbook"
-            | "incollection"
-            | "inproceedings"
-            | "manual"
-            | "mastersthesis"
-            | "misc"
-            | "phdthesis"
-            | "proceedings"
-            | "techreport"
-            | "unpublished"
-            | "online"
-            | "software"
-            | "dataset"
-    )
+const KEY_PROPS: [&str; 4] = ["bibtex:key", "csl:id", "endnote:key", prop::ID];
+
+/// Properties naming the reference type, and how to map each.
+const TYPE_PROPS: [(&str, fn(&str) -> &'static str); 5] = [
+    ("bibtex:entry-type", crate::bibtex_type_to_ris),
+    ("csl:type", crate::csl_type_to_ris),
+    ("endnote:ref-type-name", crate::endnote_type_to_ris),
+    ("endnote:type", crate::endnote_type_to_ris),
+    (
+        "jats:attr:publication-type",
+        crate::jats_publication_type_to_ris,
+    ),
+];
+
+pub(super) struct EntryWriter<'a> {
+    pub(super) entry: RisEntry,
+    pub(super) report: &'a mut Report,
+    /// The entry's date, and the node that has it as a property, if any.
+    pub(super) date: Option<(Date, Option<&'a Node>)>,
+    pub(super) has_title: bool,
 }
 
-/// Write a `bibliography_entry` node (see `crate::rescribe::read`'s
-/// `entry_to_node`) back to an RIS record. `ris:field` on each
-/// `bibliography_field` child (set by every field-producing arm of the
-/// reader) names the exact source tag; `field:role` is the fallback for a
-/// field built by a non-RIS producer (a cross-format conversion into RIS).
-/// `page_first`/`page_last` map directly back to `SP`/`EP` (RIS keeps them
-/// as separate tags, unlike BibTeX/CSL-JSON's combined page string, so no
-/// recombining is needed); `prop::DATE` becomes `PY` in `YYYY/MM/DD/`
-/// form (the RIS date convention — a trailing slash even when month/day
-/// are absent).
-fn emit_bibliography_entry(node: &Node, ctx: &mut EmitContext) {
-    let mut entry = RisEntry::new(node.props.get_str("ris:type").unwrap_or("GEN"));
-
-    if let Some(PropValue::Map(date)) = node.props.get(prop::DATE) {
-        entry.add_field("PY", &format_ris_date(date));
-    }
-
-    for child in &node.children {
-        if child.kind.as_str() != node::BIBLIOGRAPHY_FIELD {
-            continue;
-        }
-        let role = child.props.get_str(prop::FIELD_ROLE).unwrap_or("misc");
-        let tag = child
-            .props
-            .get_str("ris:field")
-            .map(str::to_string)
-            .unwrap_or_else(|| default_ris_tag(role).to_string());
-        let text = flatten_field_text(child);
-        if !text.is_empty() {
-            entry.add_field(&tag, &text);
+fn entry(root: &Node, report: &mut Report) -> RisEntry {
+    // Nested entries (an article within its journal, say) share one record,
+    // and so do nested fields.
+    let mut entries = vec![root];
+    let mut parts = Vec::new();
+    let mut stack: Vec<(&Node, &Node)> = root.children.iter().rev().map(|c| (root, c)).collect();
+    while let Some((parent, child)) = stack.pop() {
+        let is_field = |n: &Node| n.kind.as_str() == node::BIBLIOGRAPHY_FIELD;
+        if child.kind.as_str() == node::BIBLIOGRAPHY_ENTRY {
+            entries.push(child);
+            stack.extend(child.children.iter().rev().map(|c| (child, c)));
+        } else if is_field(child) && child.children.iter().any(is_field) {
+            stack.extend(child.children.iter().rev().map(|c| (parent, c)));
+        } else {
+            parts.push((parent, child));
         }
     }
 
-    let output = crate::emit(&RisDoc {
-        entries: vec![entry],
-        span: Span::NONE,
+    let dated = entries.iter().copied().find_map(|entry| {
+        let Some(PropValue::Map(date)) = entry.props.get(prop::DATE) else {
+            return None;
+        };
+        Some((date.clone(), Some(entry)))
     });
-    ctx.output.push_str(&output);
+    let mut writer = EntryWriter {
+        entry: RisEntry::new(&entry_type(root, &parts, report)),
+        report,
+        date: dated,
+        has_title: parts.iter().any(|(_, part)| is_title(part)),
+    };
+    let key = KEY_PROPS.iter().find_map(|key| root.props.get_str(key));
+    if !root.props.contains("ris:type")
+        && let Some(key) = key
+    {
+        writer.entry.add_field("ID", key);
+    }
+    for entry in entries {
+        writer.lost_entry_props(entry, std::ptr::eq(entry, root), key);
+    }
+    for (parent, part) in parts {
+        match part.kind.as_str() {
+            node::BIBLIOGRAPHY_FIELD => writer.field(part, parent),
+            // Citations that are written out have text between their fields.
+            node::TEXT => writer.text_between_fields(part),
+            kind => writer
+                .report
+                .unsupported(kind, "RIS entries hold only fields"),
+        }
+    }
+    writer.date_lines();
+    writer.entry
 }
 
-/// RIS tag fallback for a `bibliography_field` built by a non-RIS producer
-/// (no `ris:field` property to name the exact source tag).
-fn default_ris_tag(role: &str) -> &'static str {
-    match role {
-        "author" => "AU",
-        "editor" => "A2",
-        "title" => "TI",
-        "container_title" => "JO",
-        "publisher" => "PB",
-        "publisher_location" => "CY",
-        "edition" => "ET",
-        "volume" => "VL",
-        "issue" => "IS",
-        "page_first" => "SP",
-        "page_last" => "EP",
-        "identifier" => "UR",
-        _ => "N1",
+fn entry_type(root: &Node, parts: &[(&Node, &Node)], report: &mut Report) -> String {
+    if let Some(ris_type) = root.props.get_str("ris:type") {
+        return ris_type.to_string();
+    }
+    let source = TYPE_PROPS.iter().find_map(|(key, map)| {
+        let name = root.props.get_str(key).filter(|name| !name.is_empty())?;
+        Some((name, map(name)))
+    });
+    let Some((name, ris_type)) = source else {
+        return "GEN".to_string();
+    };
+    let is_chapter =
+        |(_, part): &(&Node, &Node)| part.props.get_str("jats:tag") == Some("chapter-title");
+    if ris_type == "BOOK" && parts.iter().any(is_chapter) {
+        return "CHAP".to_string();
+    }
+    if ris_type == "GEN" && !matches!(name, "misc" | "document" | "Generic" | "13") {
+        report.simplified(
+            Severity::Minor,
+            name,
+            format!("no RIS reference type is known for `{name}`: wrote the generic `GEN`"),
+        );
+    }
+    ris_type.to_string()
+}
+
+impl EntryWriter<'_> {
+    /// Report the properties of an entry that the record does not have. `id`
+    /// is the record's key.
+    fn lost_entry_props(&mut self, entry: &Node, is_root: bool, id: Option<&str>) {
+        let date = match (&self.date, entry.props.get(prop::DATE)) {
+            (Some((date, _)), Some(PropValue::Map(own))) if date == own => Some(date.clone()),
+            _ => None,
+        };
+        let says_date = |value: &PropValue| match value {
+            PropValue::String(text) => date.is_some() && iso_date(text) == date,
+            _ => false,
+        };
+        for (key, value) in sorted_props(&entry.props) {
+            let is_type = TYPE_PROPS.iter().any(|(name, _)| *name == key);
+            let written = match key.as_str() {
+                prop::DATE => date.is_some(),
+                "bibtex:raw-date" | "tei:date-text" | "jats:date-attr:iso-8601-date" => {
+                    says_date(value)
+                }
+                "tei:date-attr" => matches!(value, PropValue::String(attr) if attr == "when"),
+                // The record's XML, whose fields are mapped, and whether the
+                // date had an element of its own.
+                "endnote:raw" | "jats:date-element" => true,
+                "docbook:biblioset-relation" => true,
+                _ if is_type => is_root,
+                key if is_name_prop(key) || key.starts_with("ris:") => true,
+                _ => {
+                    is_root && matches!(value, PropValue::String(text) if Some(text.as_str()) == id)
+                }
+            };
+            if !written {
+                self.report.lost_property(node::BIBLIOGRAPHY_ENTRY, key);
+            }
+        }
+    }
+
+    fn text_between_fields(&mut self, text: &Node) {
+        let content = text.props.get_str(prop::CONTENT).unwrap_or_default();
+        if content.contains(char::is_alphanumeric) {
+            self.entry.add_field("N1", content.trim());
+            self.report.simplified(
+                Severity::Minor,
+                node::TEXT,
+                "RIS has no text between fields: wrote it as an `N1` note",
+            );
+        } else if !content.trim().is_empty() {
+            self.report.simplified(
+                Severity::Info,
+                "punctuation",
+                "RIS has no punctuation between fields: dropped it",
+            );
+        }
+    }
+
+    /// Write the year as `PY`, and as `DA` the full date if more is known.
+    ///
+    /// The format as first published has only `PY`, as `YYYY/MM/DD/other` with
+    /// all its slashes even if parts are missing (`1999///`). Current readers
+    /// disagree: Pandoc takes the empty parts for zeros, and ignores a `PY`
+    /// that has a month.
+    fn date_lines(&mut self) {
+        let Some((date, node)) = self.date.take() else {
+            return;
+        };
+        let source = |key: &str| node.and_then(|node| node.props.get_str(key));
+        let index = |key: &str| {
+            let index = node.and_then(|node| node.props.get_int(key)).unwrap_or(0);
+            usize::try_from(index).unwrap_or(0)
+        };
+        let tag = source("ris:date-tag").unwrap_or("PY");
+
+        // The source text is stale if the date was changed since.
+        if let Some(text) = source("ris:date") {
+            let full = source("ris:full-date");
+            let year = parse_date(text);
+            let read = match (&year, full) {
+                (Some(year), Some(full)) => completed_date(year, full),
+                _ => year,
+            };
+            if read.as_ref() == Some(&date) {
+                let mut lines = vec![(index("ris:date-index"), tag, text)];
+                lines.extend(full.map(|full| (index("ris:full-date-index"), "DA", full)));
+                lines.sort_by_key(|(index, ..)| *index);
+                for (index, tag, value) in lines {
+                    self.insert(index, tag, value.to_string());
+                }
+                return;
+            }
+        }
+
+        let part = |key: &str, max: i64| match date.get(key) {
+            Some(PropValue::Int(value)) if (1..=max).contains(value) => Some(*value),
+            _ => None,
+        };
+        let (year, month) = (part("year", 9999), part("month", 12));
+        let day = month.and_then(|_| part("day", 31));
+        let mut keys: Vec<&String> = date.keys().collect();
+        keys.sort();
+        for key in keys {
+            let is_written = match key.as_str() {
+                "year" => year.is_some(),
+                "month" => year.and(month).is_some(),
+                "day" => year.and(day).is_some(),
+                _ => false,
+            };
+            if !is_written {
+                self.report.warn(
+                    Severity::Major,
+                    WarningKind::UnsupportedProperty(format!("{}/{key}", prop::DATE)),
+                    format!(
+                        "RIS dates are a year, a month in it and a day in that: dropped the {key}"
+                    ),
+                );
+            }
+        }
+        let Some(year) = year else {
+            return;
+        };
+        let at = index("ris:date-index");
+        if let Some(month) = month {
+            let day = day.map(|day| format!("/{day:02}")).unwrap_or_default();
+            self.insert(at, "DA", format!("{year:04}/{month:02}{day}"));
+        }
+        let tag = if tag == "DA" { "PY" } else { tag };
+        self.insert(at, tag, format!("{year:04}"));
+    }
+
+    fn insert(&mut self, index: usize, tag: &str, value: String) {
+        let index = index.min(self.entry.fields.len());
+        let field = RisField {
+            tag: tag.to_string(),
+            value,
+            span: Span::NONE,
+        };
+        self.entry.fields.insert(index, field);
     }
 }
 
-fn format_ris_date(map: &std::collections::HashMap<String, PropValue>) -> String {
-    let as_int = |key: &str| match map.get(key) {
-        Some(PropValue::Int(i)) => Some(*i),
-        _ => None,
-    };
-    let Some(year) = as_int("year") else {
-        return String::new();
-    };
-    let mut text = format!("{year:04}/");
-    if let Some(month) = as_int("month") {
-        text.push_str(&format!("{month:02}/"));
-        if let Some(day) = as_int("day") {
-            text.push_str(&format!("{day:02}/"));
+/// The text of a node's descendants.
+pub(super) fn plain_text(node: &Node) -> String {
+    let mut text = String::new();
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        match node.props.get_str(prop::CONTENT) {
+            Some(content) => text.push_str(content),
+            None if matches!(node.kind.as_str(), node::SOFT_BREAK | node::LINE_BREAK) => {
+                text.push(' ');
+            }
+            None => {}
         }
+        stack.extend(node.children.iter().rev());
     }
     text
 }
 
-/// Concatenate a field's descendant `TEXT` node content (depth-first).
-fn flatten_field_text(node: &Node) -> String {
-    let mut out = String::new();
-    flatten_field_text_into(node, &mut out);
-    out
+/// Properties are unordered; sorting makes the warnings deterministic.
+pub(super) fn sorted_props(props: &rescribe_core::Properties) -> Vec<(&String, &PropValue)> {
+    let mut props: Vec<_> = props.iter().collect();
+    props.sort_by_key(|(key, _)| *key);
+    props
 }
 
-fn flatten_field_text_into(node: &Node, out: &mut String) {
-    if node.kind.as_str() == node::TEXT
-        && let Some(content) = node.props.get_str(prop::CONTENT)
-    {
-        out.push_str(content);
-    }
-    for child in &node.children {
-        flatten_field_text_into(child, out);
-    }
+/// The warnings of a conversion, each once.
+#[derive(Default)]
+pub(super) struct Report {
+    warnings: Vec<FidelityWarning>,
+    messages: HashSet<String>,
 }
 
-fn emit_ris_entry(node: &Node, ctx: &mut EmitContext) {
-    let mut entry = RisEntry::new(node.props.get_str("ris:type").unwrap_or("GEN"));
-
-    // Emit all ris: prefixed properties
-    for (key, value) in node.props.iter() {
-        if let Some(tag) = key.strip_prefix("ris:")
-            && tag != "type"
-            && tag != "key"
-            && let rescribe_core::PropValue::String(s) = value
-        {
-            entry.add_field(&tag.to_uppercase(), s);
+impl Report {
+    fn warn(&mut self, severity: Severity, kind: WarningKind, message: impl Into<String>) {
+        let message = message.into();
+        if self.messages.insert(message.clone()) {
+            self.warnings
+                .push(FidelityWarning::new(severity, kind, message));
         }
     }
 
-    let output = crate::emit(&RisDoc {
-        entries: vec![entry],
-        span: Span::NONE,
-    });
-    ctx.output.push_str(&output);
-}
+    pub(super) fn simplified(
+        &mut self,
+        severity: Severity,
+        name: &str,
+        message: impl Into<String>,
+    ) {
+        self.warn(severity, WarningKind::Simplified(name.to_string()), message);
+    }
 
-fn emit_bibtex_entry(node: &Node, ctx: &mut EmitContext) {
-    let bibtex_type = node.props.get_str("bibtex:type").unwrap_or("misc");
-    let ris_type = crate::bibtex_type_to_ris(bibtex_type);
-    let mut entry = RisEntry::new(ris_type);
+    pub(super) fn noted(&mut self, name: &str) {
+        self.simplified(
+            Severity::Minor,
+            name,
+            format!("no RIS tag is known for `{name}`: wrote it as an `N1` note"),
+        );
+    }
 
-    // Map bibtex fields to RIS tags
-    emit_bibtex_fields(node, &mut entry);
+    fn unsupported(&mut self, kind: &str, reason: &str) {
+        self.warn(
+            Severity::Major,
+            WarningKind::UnsupportedNode(kind.to_string()),
+            format!("{reason}: dropped `{kind}`"),
+        );
+    }
 
-    let output = crate::emit(&RisDoc {
-        entries: vec![entry],
-        span: Span::NONE,
-    });
-    ctx.output.push_str(&output);
-}
-
-fn emit_bibtex_fields(node: &Node, entry: &mut RisEntry) {
-    for (key, value) in node.props.iter() {
-        if let Some(field) = key.strip_prefix("bibtex:")
-            && let rescribe_core::PropValue::String(s) = value
-            && let Some(ris_tag) = crate::bibtex_field_to_ris(field)
-        {
-            entry.add_field(ris_tag, s);
-        }
+    pub(super) fn lost_property(&mut self, kind: &str, key: &str) {
+        self.warn(
+            Severity::Minor,
+            WarningKind::UnsupportedProperty(key.to_string()),
+            format!("RIS has no `{key}` on `{kind}`"),
+        );
     }
 }
 
-fn emit_citation_entry(node: &Node, ctx: &mut EmitContext) {
-    let csl_type = node.props.get_str("type").unwrap_or("misc");
-    let ris_type = crate::csl_type_to_ris(csl_type);
-    let mut entry = RisEntry::new(ris_type);
-
-    // Map CSL fields to RIS
-    if let Some(title) = node.props.get_str("title") {
-        entry.add_field("TI", title);
-    }
-    if let Some(author) = node.props.get_str("author") {
-        // Authors might be semicolon-separated
-        for a in author.split(';') {
-            entry.add_field("AU", a.trim());
-        }
-    }
-    if let Some(container) = node.props.get_str("container-title") {
-        entry.add_field("JO", container);
-    }
-    if let Some(issued) = node.props.get_str("issued") {
-        entry.add_field("PY", issued);
-    }
-    if let Some(volume) = node.props.get_str("volume") {
-        entry.add_field("VL", volume);
-    }
-    if let Some(page) = node.props.get_str("page") {
-        // Pages might be in format "start-end"
-        let parts: Vec<&str> = page.split('-').collect();
-        if !parts.is_empty() {
-            entry.add_field("SP", parts[0]);
-        }
-        if parts.len() > 1 {
-            entry.add_field("EP", parts[1]);
-        }
-    }
-    if let Some(doi) = node.props.get_str("DOI") {
-        entry.add_field("DO", doi);
-    }
-    if let Some(url) = node.props.get_str("URL") {
-        entry.add_field("UR", url);
-    }
-    if let Some(abs) = node.props.get_str("abstract") {
-        entry.add_field("AB", abs);
-    }
-
-    let output = crate::emit(&RisDoc {
-        entries: vec![entry],
-        span: Span::NONE,
-    });
-    ctx.output.push_str(&output);
-}
-
-fn emit_typed_entry(node: &Node, ctx: &mut EmitContext) {
-    let bibtex_type = node.kind.as_str().to_lowercase();
-    let ris_type = crate::bibtex_type_to_ris(&bibtex_type);
-    let mut entry = RisEntry::new(ris_type);
-
-    // Emit standard fields
-    let field_mappings = [
-        ("author", "AU"),
-        ("title", "TI"),
-        ("journal", "JO"),
-        ("booktitle", "T2"),
-        ("year", "PY"),
-        ("volume", "VL"),
-        ("number", "IS"),
-        ("pages", "SP"), // Note: pages needs special handling
-        ("publisher", "PB"),
-        ("address", "CY"),
-        ("doi", "DO"),
-        ("url", "UR"),
-        ("abstract", "AB"),
-        ("keywords", "KW"),
-        ("isbn", "SN"),
-        ("issn", "SN"),
-    ];
-
-    for (prop_name, ris_tag) in field_mappings {
-        if let Some(value) = node.props.get_str(prop_name) {
-            if prop_name == "author" {
-                // Authors might be "and"-separated
-                for author in value.split(" and ") {
-                    entry.add_field(ris_tag, author.trim());
-                }
-            } else if prop_name == "pages" {
-                // Handle page ranges
-                let parts: Vec<&str> = value.split('-').collect();
-                if !parts.is_empty() {
-                    entry.add_field("SP", parts[0].trim());
-                }
-                if parts.len() > 1 {
-                    entry.add_field("EP", parts[1].trim());
-                }
-            } else {
-                entry.add_field(ris_tag, value);
-            }
-        }
-    }
-
-    let output = crate::emit(&RisDoc {
-        entries: vec![entry],
-        span: Span::NONE,
-    });
-    ctx.output.push_str(&output);
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "reader-ast"))]
 mod tests {
     use super::*;
-    use rescribe_core::NodeKind;
+    use std::collections::HashMap;
 
-    fn emit_str(doc: &Document) -> String {
-        String::from_utf8(emit(doc).unwrap().value).unwrap()
+    fn emit_str(doc: &Document) -> (String, Vec<FidelityWarning>) {
+        let output = emit(doc).unwrap();
+        (String::from_utf8(output.value).unwrap(), output.warnings)
+    }
+
+    fn emit_entry(entry: Node) -> (String, Vec<FidelityWarning>) {
+        emit_str(&Document::new().with_content(
+            Node::new(node::DOCUMENT).child(Node::new(node::BIBLIOGRAPHY).child(entry)),
+        ))
+    }
+
+    fn date(parts: &[(&str, i64)]) -> PropValue {
+        let part = |&(key, value): &(&str, i64)| (key.to_string(), PropValue::Int(value));
+        PropValue::Map(parts.iter().map(part).collect::<HashMap<_, _>>())
     }
 
     #[test]
-    fn test_emit_typed_entry() {
-        let entry = Node::new(NodeKind::from("article"))
-            .prop("author", "Smith, John")
-            .prop("title", "A Great Paper")
-            .prop("journal", "Nature")
-            .prop("year", "2020");
-
-        let doc = Document::new()
-            .with_content(Node::new(NodeKind::from("document")).children(vec![entry]));
-        let output = emit_str(&doc);
-
-        assert!(output.contains("TY  - JOUR"));
-        assert!(output.contains("AU  - Smith, John"));
-        assert!(output.contains("TI  - A Great Paper"));
-        assert!(output.contains("JO  - Nature"));
-        assert!(output.contains("PY  - 2020"));
-        assert!(output.contains("ER  -"));
+    fn documents_round_trip_through_the_ir() {
+        for input in [
+            "TY  - JOUR\nAU  - A\nPY  - 2020\nKW  - \nJO  - J\nJO  - K\nER  - \n\n",
+            "\u{feff}Banner\r\nTY  - BOOK\r\nY1  - 2020/01//Spring\r\nAB  - a\r\n\r\nb\r\nER  - \r\n\r\nend\r\n",
+            "TY  - JOUR\nDA  - 2020/03/15/Spring\nAU  - A\nPY  - 2020\nTI  - T\nER  - \n\n",
+            "TY  - JOUR\nPY  - 2020///\nTI  - T\nDA  - 2020/03\nER  - \n\n",
+            "TY  - JOUR\nTI  - T\nDA  - 2020/03/15\nER  - \n\n",
+            "TY  - JOUR\nPY  - 2020/03/15\nDA  - 2020/03/15\nER  - \n\n",
+            "TY  - JOUR\nPY  - 2020\nDA  - 2021/03/15\nER  - \n\n",
+        ] {
+            let doc = super::super::parse(input).unwrap().value;
+            let (output, warnings) = emit_str(&doc);
+            assert_eq!(output, input);
+            assert!(warnings.is_empty(), "{input}: {warnings:?}");
+        }
     }
 
     #[test]
-    fn test_emit_pages() {
-        let entry = Node::new(NodeKind::from("article"))
-            .prop("title", "Test")
-            .prop("pages", "123-456");
-
-        let doc = Document::new()
-            .with_content(Node::new(NodeKind::from("document")).children(vec![entry]));
-        let output = emit_str(&doc);
-
-        assert!(output.contains("SP  - 123"));
-        assert!(output.contains("EP  - 456"));
+    fn a_full_date_is_written_as_a_year_and_a_date() {
+        for (parts, expected) in [
+            (vec![("year", 2020)], "PY  - 2020\n"),
+            (
+                vec![("year", 2020), ("month", 3)],
+                "PY  - 2020\nDA  - 2020/03\n",
+            ),
+            (
+                vec![("year", 2020), ("month", 3), ("day", 15)],
+                "PY  - 2020\nDA  - 2020/03/15\n",
+            ),
+        ] {
+            let value = date(&parts);
+            let entry = Node::new(node::BIBLIOGRAPHY_ENTRY).prop(prop::DATE, value.clone());
+            let (output, warnings) = emit_entry(entry);
+            assert_eq!(output, format!("TY  - GEN\n{expected}ER  - \n\n"));
+            assert!(warnings.is_empty());
+            let read = super::super::parse(&output).unwrap().value;
+            let entry = &read.content.children[0].children[0];
+            assert_eq!(entry.props.get(prop::DATE), Some(&value));
+            assert!(entry.children.is_empty());
+        }
     }
 
     #[test]
-    fn test_emit_multiple_authors() {
-        let entry = Node::new(NodeKind::from("article"))
-            .prop("title", "Test")
-            .prop("author", "Smith, John and Doe, Jane");
+    fn a_changed_date_replaces_the_source_text() {
+        let input = "TY  - JOUR\nTI  - T\nPY  - 2020\nDA  - 2020/03/15\nER  - \n\n";
+        let mut doc = super::super::parse(input).unwrap().value;
+        let entry = &mut doc.content.children[0].children[0];
+        entry
+            .props
+            .set(prop::DATE, date(&[("year", 2021), ("month", 4)]));
+        assert_eq!(
+            emit_str(&doc).0,
+            "TY  - JOUR\nTI  - T\nPY  - 2021\nDA  - 2021/04\nER  - \n\n"
+        );
+    }
 
-        let doc = Document::new()
-            .with_content(Node::new(NodeKind::from("document")).children(vec![entry]));
-        let output = emit_str(&doc);
+    #[test]
+    fn date_parts_that_ris_cannot_hold_are_reported() {
+        for (parts, expected) in [
+            (vec![("month", 3)], ""),
+            (vec![("year", 2020), ("day", 5)], "PY  - 2020\n"),
+            (vec![("year", 2020), ("month", 21)], "PY  - 2020\n"),
+            (vec![("year", 2020), ("season", 2)], "PY  - 2020\n"),
+        ] {
+            let entry = Node::new(node::BIBLIOGRAPHY_ENTRY).prop(prop::DATE, date(&parts));
+            let (output, warnings) = emit_entry(entry);
+            assert_eq!(output, format!("TY  - GEN\n{expected}ER  - \n\n"));
+            assert_eq!(warnings.len(), 1);
+        }
+    }
 
-        assert!(output.contains("AU  - Smith, John"));
-        assert!(output.contains("AU  - Doe, Jane"));
+    #[test]
+    fn invalid_tags_become_notes() {
+        let field = Node::new(node::BIBLIOGRAPHY_FIELD)
+            .prop("ris:field", "ER")
+            .child(Node::new(node::TEXT).prop(prop::CONTENT, "x"));
+        let entry = Node::new(node::BIBLIOGRAPHY_ENTRY)
+            .prop("ris:type", "JOUR")
+            .child(field);
+        let (output, warnings) = emit_entry(entry);
+        assert_eq!(output, "TY  - JOUR\nN1  - ER: x\nER  - \n\n");
+        assert_eq!(warnings.len(), 1);
     }
 }

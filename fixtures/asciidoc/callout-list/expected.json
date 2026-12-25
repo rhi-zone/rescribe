@@ -1,10 +1,10 @@
 {
-  "description": "Callout list items (<1> text) are not yet recognized as a callout list; they are parsed as paragraphs containing the literal callout marker text. No panic.",
-  "category": "rare",
+  "description": "A blank line between items doesn't end a callout list",
+  "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "<1> First annotation" } },
-    { "path": "/1", "kind": "paragraph" },
-    { "path": "/1/0", "kind": "text", "props": { "content": "<2> Second annotation" } }
+    { "path": "/0", "kind": "list", "props": { "ordered": true } },
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "First annotation" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Second annotation" } }
   ]
 }

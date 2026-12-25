@@ -2,6 +2,6 @@
   "description": "Preformatted block via <pre> tag",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "pre_block" }
+    {"path":"/0","kind":"code_block","props":{"content":"Preformatted text\nwith multiple lines.","html:tag":"pre"}}
   ]
 }

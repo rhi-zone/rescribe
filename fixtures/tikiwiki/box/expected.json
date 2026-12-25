@@ -1,0 +1,8 @@
+{
+  "description": "Box, which can span lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "tikiwiki:box": true }, "children_count": 3 },
+    { "path": "/0/0/1", "kind": "soft_break" }
+  ]
+}

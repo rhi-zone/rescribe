@@ -1,0 +1,9 @@
+{
+  "description": "A tag that isn't well-formed is kept as text and doesn't affect the outlines after it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "opml", "content": "&lt;outline )ext=\"Broken\"/&gt;" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Intact" } }
+  ]
+}

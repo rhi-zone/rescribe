@@ -1,0 +1,15 @@
+{
+  "description": "details of the volume and issue, as flat metadata",
+  "metadata": {
+    "issue": "2",
+    "issue-id": "i2",
+    "issue-part": "B",
+    "issue-sponsor": "Example Fund",
+    "issue-title-group": "Special On proofs",
+    "volume": "1",
+    "volume-id": "v1",
+    "volume-issue-group": "7 8",
+    "volume-series": "S"
+  },
+  "assertions": []
+}

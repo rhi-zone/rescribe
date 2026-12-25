@@ -2,35 +2,12 @@
 
 //! Org-mode roundtrip fuzz target.
 //!
-//! Generates arbitrary rescribe Documents with Org-compatible constructs,
-//! emits them to Org text via rescribe-write-org, parses them back via
-//! rescribe-read-org, and asserts that text content is preserved.
+//! Generates rescribe Documents, writes them as Org, reads them back and asserts
+//! that the text is the same.
 //!
-//! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
-//!
-//! Why restricted character set: Org inline markup (`*bold*`, `/italic/`,
-//! `=code=`, `_underline_`, `+strikethrough+`, `^{super}`, `_{sub}`) is
-//! context-sensitive. Plain text containing these characters may be
-//! re-parsed as markup on the return trip. The sanitiser strips them so
-//! the corpus exercises structural variations rather than inline edge cases.
-//!
-//! Excluded FuzzInlineKind:
-//! - Underline (`_text_`): `_` also appears in identifiers; causes false
-//!   matches in plain text
-//! - Strikethrough (`+text+`): `+` is also an unordered list marker
-//! - Superscript: builder emits `^{text}` but parser has no `^{` match arm
-//!   — known gap in org-fmt parser
-//! - Subscript: same — builder emits `_{text}` but parser misses it
-//! - MathInline: `$source$` — sanitiser strips `$` but math parsing is
-//!   fragile with arbitrary content
-//! - FootnoteRef: `[fn:label]` — `[` and `]` stripped by sanitiser
-//!
-//! Excluded FuzzBlock:
-//! - Blockquote: content re-parsed as inline, structural roundtrip is lossy
-//! - Table: fragile is_header reconstruction; col_widths indexing issues
-//! - HorizontalRule: `-----` — sanitiser strips `-`
-//! - DefinitionList: parser has no dedicated handler for `- term :: desc`
-//! - Div/Figure/RawBlock/Unknown: not reliably roundtrippable
+//! Text is stripped of characters Org gives a meaning, so that the corpus goes
+//! into structure. Superscripts and subscripts are left out because Org only
+//! reads them after a non-blank character, which the generator cannot promise.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
@@ -45,8 +22,8 @@ enum FuzzInlineKind {
     Bold,
     Italic,
     Code,
-    // Excluded (see module doc):
-    // Underline, Strikethrough, Superscript, Subscript, MathInline, FootnoteRef
+    Underline,
+    Strikethrough,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -63,9 +40,7 @@ enum FuzzBlock {
     Heading { level: u8, inlines: Vec<FuzzInline> },
     BulletList { items: Vec<Vec<FuzzInline>> },
     OrderedList { items: Vec<Vec<FuzzInline>> },
-    // Excluded (see module doc):
-    // Blockquote, Table, HorizontalRule, DefinitionList, Div, Figure,
-    // RawBlock, Unknown
+    Quote { inlines: Vec<FuzzInline> },
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -184,6 +159,8 @@ fn make_inline(fi: &FuzzInline) -> Option<Node> {
         FuzzInlineKind::Plain => leaf,
         FuzzInlineKind::Bold => Node::new(node::STRONG).child(leaf),
         FuzzInlineKind::Italic => Node::new(node::EMPHASIS).child(leaf),
+        FuzzInlineKind::Underline => Node::new(node::UNDERLINE).child(leaf),
+        FuzzInlineKind::Strikethrough => Node::new(node::STRIKEOUT).child(leaf),
         // CODE uses prop::CONTENT directly (not a child TEXT node)
         FuzzInlineKind::Code => Node::new(node::CODE).prop(prop::CONTENT, text),
     })
@@ -216,12 +193,21 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
                     Some(Node::new(node::PARAGRAPH).children(children))
                 }
             }
+            FuzzBlock::Quote { inlines } => {
+                let children = make_para_children(inlines);
+                if children.is_empty() {
+                    None
+                } else {
+                    let para = Node::new(node::PARAGRAPH).children(children);
+                    Some(Node::new(node::BLOCKQUOTE).child(para))
+                }
+            }
             FuzzBlock::Heading { level, inlines } => {
                 let children = make_para_children(inlines);
                 if children.is_empty() {
                     return None;
                 }
-                // Clamp level to 1..=8 (Org supports up to 8 heading levels)
+                // Org has no deepest level; 8 is enough here.
                 let lvl = i64::from(*level % 8) + 1;
                 Some(
                     Node::new(node::HEADING)
@@ -265,7 +251,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to Org bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_org::emit(&doc) else {
+    let Ok(emit_result) = org_fmt::rescribe::emit(&doc) else {
         return;
     };
     let _org_for_debug = std::str::from_utf8(&emit_result.value).unwrap_or("").to_string();
@@ -274,7 +260,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(org_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_org::parse(org_str) else {
+    let Ok(parse_result) = org_fmt::rescribe::parse(org_str) else {
         return;
     };
 
@@ -294,7 +280,8 @@ fn extract_text(node: &Node) -> String {
     // TEXT nodes store content in prop::CONTENT; CODE nodes also use prop::CONTENT.
     if node.kind.as_str() == node::TEXT || node.kind.as_str() == node::CODE {
         if let Some(content) = node.props.get_str(prop::CONTENT) {
-            text.push_str(content);
+            // The writer puts zero-width spaces between markup and text that touch.
+            text.push_str(&content.replace('\u{200b}', ""));
         }
     }
     for child in &node.children {

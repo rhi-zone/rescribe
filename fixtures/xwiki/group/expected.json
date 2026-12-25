@@ -1,0 +1,11 @@
+{
+  "description": "Group of blocks",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Inside" } },
+    { "path": "/0/1", "kind": "list" }
+  ]
+}

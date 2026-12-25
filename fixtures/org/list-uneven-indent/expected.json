@@ -1,0 +1,12 @@
+{
+  "description": "Items are one list only at the same indentation, so b and c are in two lists inside a",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "list", "props": { "org:indent": 4 }, "children_count": 1 },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/0/2", "kind": "list", "props": { "org:indent": null }, "children_count": 1 },
+    { "path": "/0/0/2/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

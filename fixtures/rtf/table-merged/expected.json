@@ -1,0 +1,13 @@
+{
+  "description": "Header rows and cells merged across and down",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "props": { "rtf:covered": [{ "index": 1 }] }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_header", "props": { "colspan": 2, "rowspan": null } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/1", "kind": "table_header", "props": { "colspan": null, "rowspan": 2 } },
+    { "path": "/0/1", "kind": "table_row", "props": { "rtf:covered": [{ "align": "left", "index": 2, "para-props": "" }] }, "children_count": 2 },
+    { "path": "/0/1/1", "kind": "table_cell" },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "d" } }
+  ]
+}

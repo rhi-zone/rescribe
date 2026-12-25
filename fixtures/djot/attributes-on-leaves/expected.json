@@ -1,0 +1,13 @@
+{
+  "description": "Attributes on inline elements without content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "math_inline", "props": { "html:class": "m" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "html", "html:class": "r" } },
+    { "path": "/0/4", "kind": "code", "props": { "html:class": "v" } },
+    { "path": "/0/6", "kind": "footnote_ref", "props": { "html:class": "f" } },
+    { "path": "/0/8", "kind": "text", "props": { "djot:symbol": "s", "html:class": "y" } },
+    { "path": "/0/10", "kind": "link", "props": { "url": "http://u", "html:class": "l" } }
+  ]
+}

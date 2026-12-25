@@ -1,0 +1,9 @@
+{
+  "description": "Every \\par ends a paragraph, also an empty one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/", "children_count": 3 },
+    { "path": "/1", "kind": "paragraph", "children_count": 0 },
+    { "path": "/2/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

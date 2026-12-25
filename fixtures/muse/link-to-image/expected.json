@@ -1,0 +1,7 @@
+{
+  "description": "URL: makes an image target a link",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "a.png" } }
+  ]
+}

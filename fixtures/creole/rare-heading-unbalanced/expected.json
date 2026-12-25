@@ -1,0 +1,10 @@
+{
+  "description": "Closing equal signs are optional and leading whitespace is allowed",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 3 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Also level 3" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Level 2" } }
+  ]
+}

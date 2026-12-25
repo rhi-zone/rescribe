@@ -1,8 +1,8 @@
 {
-  "description": "<history>/<date date-type=\"...\"> (received/accepted dates, no dedicated semantic mapping) is raw-preserved verbatim (history_raw, keeping the date-type attributes) alongside a flattened text summary, exercising the general <article-meta> front-matter fallback",
+  "description": "the text of <history> is flat metadata, with a space between its parts; the elements are kept as XML with the rest of <article-meta>",
   "metadata": {
     "title": "Sample",
-    "history": "112026172026"
+    "history": "1 1 2026 1 7 2026"
   },
   "assertions": [
     { "path": "/0",   "kind": "div" },

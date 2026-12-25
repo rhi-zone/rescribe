@@ -1,0 +1,7 @@
+{
+  "description": "Space-indented text allows inline markup",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"code_block","props":{"content":"a b\nc","mediawiki:raw":" a '''b'''\n c"}}
+  ]
+}

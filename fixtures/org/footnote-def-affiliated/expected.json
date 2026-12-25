@@ -1,0 +1,8 @@
+{
+  "description": "Affiliated keywords above a footnote definition belong to it and end the definition before",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "footnote_def", "props": { "label": "1", "org:name": null }, "children_count": 1 },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "2", "org:name": "x" } }
+  ]
+}

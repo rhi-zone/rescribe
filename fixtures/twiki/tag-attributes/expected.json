@@ -1,0 +1,8 @@
+{
+  "description": "Tags may have attributes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "x", "html:attrs": " class=\"c\"" } },
+    { "path": "/1", "kind": "blockquote", "props": { "html:attrs": " class=\"d\"" } }
+  ]
+}

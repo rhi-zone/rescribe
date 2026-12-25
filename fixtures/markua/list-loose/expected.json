@@ -1,0 +1,7 @@
+{
+  "description": "A blank line between items makes the list loose",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "tight": false }, "children_count": 2 }
+  ]
+}

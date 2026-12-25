@@ -12,23 +12,17 @@
 //! AST tests whether the emitter faithfully encodes every construct and whether
 //! the parser faithfully recovers it.
 //!
-//! "Canonical form" means inlines are structured exactly as the parser
-//! produces them: a flat list of single-leaf formatting wrappers in the fixed
-//! order strikethrough → underline → italic → bold → superscript|subscript →
-//! font_size → color, with Color outermost (matching `make_inline`'s wrapping
-//! order).  Non-canonical nesting (e.g. Italic outer, Bold inner) would
-//! trivially fail because the parser always re-wraps in canonical order.
+//! Canonical form is what `RtfDoc::normalize` gives: it nests formatting in a
+//! fixed order and merges what continues, as the parser does.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit as _, Parse as _};
-use rtf_fmt::{Align, Block, Inline, RtfDoc, Span};
+use rtf_fmt::{Align, Block, Inline, RtfDoc, Span, UnderlineKind};
 
 // ── Char-level layout properties ──────────────────────────────────────────────
 
-/// A single RTF character-layout property that produces a raw `char_props` string
-/// identical to what the parser accumulates.  Only words handled by the parser's
-/// char-props accumulator are represented here to guarantee roundtrip stability.
+/// A character property without a node of its own, which ends up in `char_props`.
 #[derive(Arbitrary, Debug)]
 enum FuzzCharProp {
     Dn(u8),    // \dn<n>  (baseline down, half-points; 0 = off → skip)
@@ -38,8 +32,7 @@ enum FuzzCharProp {
 }
 
 impl FuzzCharProp {
-    /// Returns the raw char_props string the parser would accumulate, or `None`
-    /// if the value represents an "off" state (param == 0) that the parser skips.
+    /// The property as RTF, or `None` for the values that turn it off.
     fn to_char_props(&self) -> Option<String> {
         match self {
             FuzzCharProp::Dn(0) | FuzzCharProp::Up(0) | FuzzCharProp::Expnd(0) => None,
@@ -84,7 +77,7 @@ impl FuzzAlign {
     }
 }
 
-/// One inline element in canonical parser-output form.
+/// One inline element: a line break, or text with formatting.
 #[derive(Arbitrary, Debug)]
 enum FuzzInline {
     LineBreak,
@@ -113,7 +106,7 @@ struct FuzzPara {
 
 /// Convert a fuzz inline to an `Inline`, returning `None` for empty text
 /// (the parser drops empty text runs so they would cause spurious failures).
-fn to_inline(fi: &FuzzInline, color_table: &[(u8, u8, u8)]) -> Option<Inline> {
+fn to_inline(fi: &FuzzInline) -> Option<Inline> {
     match fi {
         FuzzInline::LineBreak => Some(Inline::LineBreak { span: Span::NONE }),
         FuzzInline::Leaf {
@@ -130,21 +123,20 @@ fn to_inline(fi: &FuzzInline, color_table: &[(u8, u8, u8)]) -> Option<Inline> {
             if text.is_empty() {
                 return None;
             }
-            // Build in the same order as `make_inline` so the roundtrip is
-            // stable: innermost first, then each wrapper applied in sequence,
-            // Color second-to-last, CharSpan outermost.
             let mut inline = Inline::Text {
                 text: text.clone(),
                 span: Span::NONE,
             };
             if *strikethrough {
                 inline = Inline::Strikethrough {
+                    double: false,
                     children: vec![inline],
                     span: Span::NONE,
                 };
             }
             if *underline {
                 inline = Inline::Underline {
+                    kind: UnderlineKind::Single,
                     children: vec![inline],
                     span: Span::NONE,
                 };
@@ -176,27 +168,23 @@ fn to_inline(fi: &FuzzInline, color_table: &[(u8, u8, u8)]) -> Option<Inline> {
                 }
                 VertPos::Neither => {}
             }
-            // font_size = 0 means "not set"; clamp to non-zero values only
+            // 0 stands for no size of its own.
             if *font_size != 0 {
                 inline = Inline::FontSize {
-                    size: (*font_size).max(1),
+                    size: *font_size,
                     children: vec![inline],
                     span: Span::NONE,
                 };
             }
             if let Some((r, g, b)) = color {
-                // Only emit color if it's in the color_table (at index 1+)
-                if color_table.contains(&(*r, *g, *b)) {
-                    inline = Inline::Color {
-                        r: *r,
-                        g: *g,
-                        b: *b,
-                        children: vec![inline],
-                        span: Span::NONE,
-                    };
-                }
+                inline = Inline::Color {
+                    r: *r,
+                    g: *g,
+                    b: *b,
+                    children: vec![inline],
+                    span: Span::NONE,
+                };
             }
-            // CharSpan is outermost (matching make_inline's wrapping order).
             if let Some(cp_str) = char_prop.as_ref().and_then(FuzzCharProp::to_char_props) {
                 inline = Inline::CharSpan {
                     char_props: cp_str,
@@ -212,26 +200,6 @@ fn to_inline(fi: &FuzzInline, color_table: &[(u8, u8, u8)]) -> Option<Inline> {
 // ── Fuzz target ───────────────────────────────────────────────────────────────
 
 fuzz_target!(|paras: Vec<FuzzPara>| {
-    // Collect unique colors only from leaves whose text is non-empty — those
-    // are the only ones that will actually produce Color inlines (empty-text
-    // leaves are dropped by to_inline).  This keeps doc.color_table equal to
-    // what the emitter's collect_colors() will derive from the inline tree.
-    let mut color_table: Vec<(u8, u8, u8)> = Vec::new();
-    for para in &paras {
-        for fi in &para.inlines {
-            if let FuzzInline::Leaf {
-                color: Some(rgb),
-                text,
-                ..
-            } = fi
-            {
-                if !text.is_empty() && !color_table.contains(rgb) {
-                    color_table.push(*rgb);
-                }
-            }
-        }
-    }
-
     // Build a document from the fuzz input.
     let blocks: Vec<Block> = paras
         .iter()
@@ -239,10 +207,10 @@ fuzz_target!(|paras: Vec<FuzzPara>| {
             let inlines: Vec<Inline> = fuzz_para
                 .inlines
                 .iter()
-                .filter_map(|fi| to_inline(fi, &color_table))
+                .filter_map(to_inline)
                 .collect();
             if inlines.is_empty() {
-                None // parser skips empty paragraphs; skip here too
+                None
             } else {
                 Some(Block::Paragraph {
                     inlines,
@@ -258,13 +226,10 @@ fuzz_target!(|paras: Vec<FuzzPara>| {
         return;
     }
 
-    // normalize() merges adjacent Text siblings, putting the doc into the
-    // canonical form the parser always produces.  Without this, two adjacent
-    // Text nodes would emit as one continuous run and re-parse as one node.
+    // The tables are completed from what the text uses.
     let doc = RtfDoc {
         blocks,
-        color_table,
-        span: Span::NONE,
+        ..RtfDoc::default()
     }
     .normalize();
     let emitted = doc.emit();

@@ -1,0 +1,10 @@
+{
+  "description": "Input ending within a record's tag line",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "bibliography", "children_count": 1 },
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Smi" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "ris:field": "TI" }, "children_count": 0 }
+  ]
+}

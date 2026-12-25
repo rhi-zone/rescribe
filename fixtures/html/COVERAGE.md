@@ -33,6 +33,7 @@ spec.
 - [x] table with `<tfoot>` — `table-foot`
 - [x] table with `<colgroup>`/`<col>` — `table-colgroup`
 - [x] table with colspan/rowspan — `table-colspan-rowspan`
+- [x] table with `<caption>` — `table-caption`
 - [x] horizontal rule — `horizontal-rule`
 - [x] figure (`<figure>`) — `figure`
 - [x] definition list (`<dl>/<dt>/<dd>`) — `rare-definition-list`
@@ -67,9 +68,20 @@ spec.
 - [x] inserted text (`<ins>`) — `ins`
 - [x] footnote (no native HTML construct; `<a>` anchor convention) — `footnote`
 - [x] inline math (`<math>` MathML) — `inline-math-mathml`
+- [x] MathML with HTML in `<annotation-xml>` — `mathml-html-annotation`
+- [x] inline SVG (`<svg>`) — `svg`
+- [x] `<noscript>` — `noscript`
+- [x] `<template>` — `template`
+- [ ] `<ruby>`, `<rt>`, `<rp>` — (missing)
+- [ ] `<data>`, `<time>`, `<dfn>`, `<bdi>`, `<bdo>`, `<wbr>` — (missing)
+- [ ] forms (`<form>`, `<input>`, `<button>`, `<select>`, `<textarea>`, `<label>`, `<fieldset>`) — (missing)
+- [ ] embedded content (`<iframe>`, `<embed>`, `<object>`, `<picture>`, `<video>`, `<audio>`, `<canvas>`, `<map>`) — (missing)
+- [x] comments — `comment`
 
 ## Properties / Metadata
 - [x] metadata title (`<title>`) — `metadata-title`
+- [x] `<title>` inside SVG is not the document title — `metadata-title-svg`
+- [x] doctype with public and system identifiers — `metadata-doctype`
 - [x] metadata `<meta>` tags — `metadata-meta`
 - [x] lang attribute — `attr-lang`
 - [x] dir attribute (bidi) — `attr-dir`
@@ -80,6 +92,7 @@ spec.
 - [x] `<base href>` — `attr-base-href`
 - [x] Open Graph meta tags — `attr-og-meta`
 - [x] charset declaration — `attr-charset`
+- [x] other attributes (`data-*`, `rel`, …) — `attr-other`
 
 ## Composition (integration)
 - [x] nested blockquote — `comp-nested-blockquote`
@@ -90,9 +103,18 @@ spec.
 - [x] link wrapping image — `comp-link-wrapping-image`
 - [x] definition list term with multiple descriptions — `comp-definition-list-multi`
 - [x] deeply nested inline formatting (bold inside italic inside link) — `comp-deep-inline`
+- [x] white space between inline elements — `inline-whitespace`
+- [x] white space as the only content of an element — `whitespace-only-element`
+- [x] inline markup and leading newline in `<pre>` — `pre-inline-markup`
 
 ## Adversarial
+- [x] misnested inline formatting — `adv-misnested-inline`
+- [x] misnested formatting around a block — `adv-misnested-block`
+- [x] text directly in a table — `adv-table-stray-text`
+- [x] repeated `<body>` tags — `adv-repeated-body`
+- [x] CRLF and CR line endings — `adv-crlf`
 - [x] unclosed tags — `adv-unclosed-tags`
+- [x] input ending inside a tag — `adv-eof-in-tag`
 - [x] script/style stripped — `adv-script-stripped`
 - [x] empty document — `adv-empty`
 - [x] deeply nested elements — `adv-deeply-nested`

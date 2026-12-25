@@ -1,4 +1,4 @@
 {
-  "description": "A definition list emits with ; term / : desc syntax",
-  "output_contains": ["; Term", ": Definition"]
+  "description": "A definition list emits as term:: definition",
+  "output_contains": ["Term:: Definition"]
 }

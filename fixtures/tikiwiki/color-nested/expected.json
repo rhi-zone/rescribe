@@ -1,0 +1,10 @@
+{
+  "description": "Colored text in colored text, and text with a colon after some",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "red" }, "children_count": 3 },
+    { "path": "/0/0/1", "kind": "span", "props": { "style:color": "blue" } },
+    { "path": "/0/2", "kind": "span", "props": { "style:color": "red" }, "children_count": 1 },
+    { "path": "/0/3", "kind": "text", "props": { "content": " e: f" } }
+  ]
+}

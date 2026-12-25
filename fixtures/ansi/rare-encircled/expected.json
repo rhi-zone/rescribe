@@ -1,0 +1,9 @@
+{
+  "description": "Encircled via SGR 52",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "span", "props": { "ansi:frame": "encircled" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

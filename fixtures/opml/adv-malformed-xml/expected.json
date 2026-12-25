@@ -1,5 +1,9 @@
 {
-  "description": "Unclosed <outline> tag: malformed XML must not panic; recovered structure is best-effort",
+  "description": "An <outline> without an end tag is closed by the end of its parent",
   "category": "adversarial",
-  "expect_error": true
+  "metadata": { "title": "Broken" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Unclosed" } }
+  ]
 }

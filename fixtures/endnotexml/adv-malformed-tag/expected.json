@@ -1,0 +1,9 @@
+{
+  "description": "A < that starts no tag, and an end tag without a start tag, are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a < b" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "x</b> y" } }
+  ]
+}

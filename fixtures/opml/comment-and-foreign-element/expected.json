@@ -1,0 +1,12 @@
+{
+  "description": "Comments and elements from other namespaces inside <body> are raw blocks at the place where they occurred",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "opml", "content": "<!-- first -->" } },
+    { "path": "/1", "kind": "list" },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "Parent" } },
+    { "path": "/1/0/1/0/0", "kind": "raw_block", "props": { "format": "opml", "content": "<app:note>kept</app:note>" } },
+    { "path": "/1/0/1/1/0/0", "kind": "text", "props": { "content": "Child" } }
+  ]
+}

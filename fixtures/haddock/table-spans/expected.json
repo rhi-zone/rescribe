@@ -1,0 +1,10 @@
+{
+  "description": "Cells can span columns and rows",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_body", "children_count": 3 },
+    { "path": "/0/0/0/0", "kind": "table_cell", "props": { "colspan": 2 } },
+    { "path": "/0/0/1/0", "kind": "table_cell", "props": { "rowspan": 2 } },
+    { "path": "/0/0/2", "children_count": 1 }
+  ]
+}

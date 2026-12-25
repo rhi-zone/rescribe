@@ -1,0 +1,9 @@
+{
+  "description": "A footnote reference directly after a superscript mark",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/1", "kind": "superscript", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "footnote_ref", "props": { "label": "n" } }
+  ]
+}

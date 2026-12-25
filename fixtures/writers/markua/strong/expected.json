@@ -1,0 +1,4 @@
+{
+  "description": "Strong text is written in double asterisks",
+  "output_contains": ["**bold**"]
+}

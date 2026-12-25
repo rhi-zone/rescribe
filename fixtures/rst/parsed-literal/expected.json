@@ -1,0 +1,15 @@
+{
+  "description": "A parsed literal has inline markup, and keeps its spaces and line endings",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "rst:directive": "parsed-literal" }, "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a " } },
+    { "path": "/0/0/1", "kind": "emphasis" },
+    { "path": "/0/0/2", "kind": "line_break" },
+    { "path": "/0/0/3", "kind": "text", "props": { "content": "  c" } },
+    { "path": "/0/0/4", "kind": "line_break" },
+    { "path": "/0/0/5", "kind": "line_break" },
+    { "path": "/0/0/6", "kind": "text", "props": { "content": "d" } }
+  ]
+}

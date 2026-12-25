@@ -1,0 +1,6 @@
+{
+  "description": "a CDATA section is text, taken literally",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a < b && c" } }
+  ]
+}

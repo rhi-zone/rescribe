@@ -1,63 +1,64 @@
-//! VimWiki AST types with span information.
-
-// -- Span / Diagnostic -------------------------------------------------------
-//
-// `Span`, `Diagnostic`, and `Severity` are re-exported from the shared
-// `rescribe-format-api` crate rather than declared locally — see that
-// crate's docs for the canonical definitions. This crate's parser never
-// actually produces diagnostics (`parse()` always returns an empty
-// `Vec<Diagnostic>`), so the former local `Diagnostic::warning`/`::error`
-// convenience constructors had no call sites and are dropped rather than
-// ported (they can't be inherent methods on a foreign re-exported type
-// anyway — that would violate the orphan rule).
+//! VimWiki AST types.
+//!
+//! Every node carries the byte range of its full construct, delimiters included, in the
+//! original input. [`VimwikiDoc::strip_spans`] resets them for structural comparison.
 
 pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-// -- AST ----------------------------------------------------------------------
-
 /// A parsed VimWiki document.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VimwikiDoc {
     pub blocks: Vec<Block>,
     pub span: Span,
 }
 
-impl VimwikiDoc {
-    pub fn strip_spans(self) -> Self {
-        VimwikiDoc {
-            blocks: self.blocks.into_iter().map(Block::strip_spans).collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
 /// Block-level element.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Paragraph {
         inlines: Vec<Inline>,
         span: Span,
     },
     Heading {
+        /// 1 to 6.
         level: usize,
+        /// The heading line is indented, which vimwiki renders centered.
+        centered: bool,
         inlines: Vec<Inline>,
         span: Span,
     },
+    /// `{{{attributes` ... `}}}`
     CodeBlock {
-        language: Option<String>,
+        /// Verbatim text after `{{{`: a language name, or HTML attributes such as
+        /// `class="brush: python"`.
+        attributes: Option<String>,
+        /// Every line is terminated by `\n`, so an empty block (`""`) and a block holding one
+        /// blank line (`"\n"`) differ.
+        content: String,
+        span: Span,
+    },
+    /// `{{$%environment%` ... `}}$`
+    MathBlock {
+        environment: Option<String>,
+        /// Every line is terminated by `\n`, as in `CodeBlock`.
         content: String,
         span: Span,
     },
     Blockquote {
-        inlines: Vec<Inline>,
+        style: QuoteStyle,
+        blocks: Vec<Block>,
         span: Span,
     },
     List {
         ordered: bool,
+        /// Column of the item markers; a tab counts as 8.
+        indent: usize,
         items: Vec<ListItem>,
         span: Span,
     },
     Table {
+        /// The table is indented, which vimwiki renders centered.
+        centered: bool,
         rows: Vec<TableRow>,
         span: Span,
     },
@@ -68,166 +69,337 @@ pub enum Block {
         items: Vec<DefinitionItem>,
         span: Span,
     },
+    /// `%title`, `%date`, `%template` or `%nohtml`. A line of its own, which does not interrupt the block
+    /// around it: in a paragraph or table it is an `Inline` or `TableRow` instead.
+    Placeholder {
+        kind: PlaceholderKind,
+        value: Option<String>,
+        span: Span,
+    },
+    /// `%plainhtml`: the rest of the line goes to the HTML output unchanged.
+    PlainHtml {
+        html: String,
+        span: Span,
+    },
+    /// A comment outside a paragraph or table. Never `CommentStyle::Inline`.
+    Comment {
+        style: CommentStyle,
+        text: String,
+        span: Span,
+    },
 }
 
-impl Block {
-    pub fn strip_spans(self) -> Self {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteStyle {
+    /// Lines prefixed with `>`; can nest and hold several paragraphs.
+    Arrow,
+    /// Lines indented by four or more blanks; holds a single paragraph.
+    Indented,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceholderKind {
+    Title,
+    Date,
+    Template,
+    NoHtml,
+}
+
+impl PlaceholderKind {
+    /// The directive's name, without the `%`.
+    pub fn name(self) -> &'static str {
         match self {
-            Block::Paragraph { inlines, .. } => Block::Paragraph {
-                inlines: inlines.into_iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Heading { level, inlines, .. } => Block::Heading {
-                level,
-                inlines: inlines.into_iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::CodeBlock {
-                language, content, ..
-            } => Block::CodeBlock {
-                language,
-                content,
-                span: Span::NONE,
-            },
-            Block::Blockquote { inlines, .. } => Block::Blockquote {
-                inlines: inlines.into_iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::List { ordered, items, .. } => Block::List {
-                ordered,
-                items: items.into_iter().map(ListItem::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Table { rows, .. } => Block::Table {
-                rows: rows.into_iter().map(TableRow::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::HorizontalRule { .. } => Block::HorizontalRule { span: Span::NONE },
-            Block::DefinitionList { items, .. } => Block::DefinitionList {
-                items: items.into_iter().map(DefinitionItem::strip_spans).collect(),
-                span: Span::NONE,
-            },
+            PlaceholderKind::Title => "title",
+            PlaceholderKind::Date => "date",
+            PlaceholderKind::Template => "template",
+            PlaceholderKind::NoHtml => "nohtml",
         }
     }
 }
 
-/// A definition list item.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentStyle {
+    /// `%% text`, a whole line.
+    Line,
+    /// `%%+ text +%%` on a line of its own, or continuing over several from the end of a construct
+    /// that cannot hold it, such as a heading.
+    Block,
+    /// `%%+ text +%%` among the inlines of its line.
+    Inline,
+}
+
+/// `term:: definition`, or a term followed by `:: definition` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinitionItem {
+    /// Empty when the list starts with a definition that has no term.
     pub term: Vec<Inline>,
-    pub desc: Vec<Inline>,
+    pub definitions: Vec<Definition>,
     pub span: Span,
 }
 
-impl DefinitionItem {
-    pub fn strip_spans(self) -> Self {
-        DefinitionItem {
-            term: self.term.into_iter().map(Inline::strip_spans).collect(),
-            desc: self.desc.into_iter().map(Inline::strip_spans).collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
-/// A list item.
-#[derive(Debug, Clone)]
-pub struct ListItem {
-    pub checked: Option<bool>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Definition {
+    /// Written on the term's own line rather than on a following `::` line.
+    pub on_term_line: bool,
     pub inlines: Vec<Inline>,
     pub span: Span,
 }
 
-impl ListItem {
-    pub fn strip_spans(self) -> Self {
-        ListItem {
-            checked: self.checked,
-            inlines: self.inlines.into_iter().map(Inline::strip_spans).collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
-/// A table row.
-#[derive(Debug, Clone)]
-pub struct TableRow {
-    pub cells: Vec<Vec<Inline>>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    /// Marker as written: `*`, `-`, `#`, `1.`, `1)`, `iv)`, `B)`. When empty, the emitter picks
+    /// `*` or the item's number.
+    pub marker: String,
+    /// Character between the checkbox brackets; see [`ListItem::checked`].
+    pub checkbox: Option<char>,
+    pub blocks: Vec<Block>,
     pub span: Span,
 }
 
-impl TableRow {
-    pub fn strip_spans(self) -> Self {
-        TableRow {
-            cells: self
-                .cells
-                .into_iter()
-                .map(|c| c.into_iter().map(Inline::strip_spans).collect())
-                .collect(),
-            span: Span::NONE,
-        }
+impl ListItem {
+    /// Whether the item's task is complete. `None` without a checkbox. Partial progress
+    /// (`.`, `o`, `O`) and rejection (`-`) count as not complete.
+    pub fn checked(&self) -> Option<bool> {
+        self.checkbox.map(|c| matches!(c, 'X' | 'x'))
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableRow {
+    Cells {
+        cells: Vec<TableCell>,
+        span: Span,
+    },
+    /// `|---|:--:|`. The rows above the last separator are the table's header.
+    Separator {
+        columns: Vec<ColumnAlign>,
+        span: Span,
+    },
+    /// A comment line between rows. Never `CommentStyle::Inline`.
+    Comment {
+        style: CommentStyle,
+        text: String,
+        span: Span,
+    },
+    Placeholder {
+        kind: PlaceholderKind,
+        value: Option<String>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell {
+    pub kind: CellKind,
+    /// Only comments unless `kind` is `Normal`.
+    pub inlines: Vec<Inline>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellKind {
+    Normal,
+    /// `>`: the cell to the left spans this one.
+    SpanLeft,
+    /// `\/`: the cell above spans this one.
+    SpanUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnAlign {
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeDelimiter {
+    Backtick,
+    /// `{{{code}}}` within a line.
+    Braces,
+}
+
 /// Inline element.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
     Text(String, Span),
+    /// Line break in the source, with no meaning of its own.
+    SoftBreak(Span),
     Bold(Vec<Inline>, Span),
     Italic(Vec<Inline>, Span),
     Strikethrough(Vec<Inline>, Span),
     Superscript(Vec<Inline>, Span),
     Subscript(Vec<Inline>, Span),
-    Code(String, Span),
+    Code(String, CodeDelimiter, Span),
+    Math(String, Span),
     Link {
         url: String,
-        label: String,
+        /// `None` for `[[url]]`, which displays the target itself.
+        description: Option<Vec<Inline>>,
         span: Span,
     },
+    /// `{{url|alt|style}}`
     Image {
         url: String,
         alt: Option<String>,
+        /// Everything after the second `|`, verbatim, e.g. `style="width:150px"`.
         style: Option<String>,
+        span: Span,
+    },
+    /// A raw URL in running text.
+    Url(String, Span),
+    /// `:one:two:`
+    Tags(Vec<String>, Span),
+    /// An HTML tag that vimwiki passes on to its output, such as `<br>`, `<sub>` or `</sub>`; see
+    /// [`html_tag`].
+    Html(String, Span),
+    /// `TODO`, `DONE`, `STARTED`, `FIXME`, `FIXED` or `XXX` as a word.
+    Keyword(String, Span),
+    Comment {
+        style: CommentStyle,
+        text: String,
+        span: Span,
+    },
+    /// A placeholder on a line of its own within a paragraph.
+    Placeholder {
+        kind: PlaceholderKind,
+        value: Option<String>,
         span: Span,
     },
 }
 
-impl Inline {
-    pub fn strip_spans(self) -> Self {
+/// Name of an HTML tag without attributes, and whether it is a closing tag.
+pub fn html_tag(source: &str) -> Option<(&str, bool)> {
+    let inner = source.strip_prefix('<')?.strip_suffix('>')?;
+    let (name, closing) = match inner.strip_prefix('/') {
+        Some(name) => (name, true),
+        None => (inner, false),
+    };
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())).then_some((name, closing))
+}
+
+impl VimwikiDoc {
+    pub fn strip_spans(mut self) -> Self {
+        self.span = Span::NONE;
+        strip_blocks(&mut self.blocks);
+        self
+    }
+}
+
+impl Block {
+    /// Language of a code block, unless it has HTML attributes instead.
+    pub fn language(&self) -> Option<&str> {
         match self {
-            Inline::Text(s, _) => Inline::Text(s, Span::NONE),
-            Inline::Bold(children, _) => Inline::Bold(
-                children.into_iter().map(Inline::strip_spans).collect(),
-                Span::NONE,
-            ),
-            Inline::Italic(children, _) => Inline::Italic(
-                children.into_iter().map(Inline::strip_spans).collect(),
-                Span::NONE,
-            ),
-            Inline::Strikethrough(children, _) => Inline::Strikethrough(
-                children.into_iter().map(Inline::strip_spans).collect(),
-                Span::NONE,
-            ),
-            Inline::Superscript(children, _) => Inline::Superscript(
-                children.into_iter().map(Inline::strip_spans).collect(),
-                Span::NONE,
-            ),
-            Inline::Subscript(children, _) => Inline::Subscript(
-                children.into_iter().map(Inline::strip_spans).collect(),
-                Span::NONE,
-            ),
-            Inline::Code(s, _) => Inline::Code(s, Span::NONE),
-            Inline::Link { url, label, .. } => Inline::Link {
-                url,
-                label,
-                span: Span::NONE,
-            },
-            Inline::Image {
-                url, alt, style, ..
-            } => Inline::Image {
-                url,
-                alt,
-                style,
-                span: Span::NONE,
-            },
+            Block::CodeBlock {
+                attributes: Some(attributes),
+                ..
+            } if !attributes.contains(['=', ' ', '\t']) => Some(attributes),
+            _ => None,
+        }
+    }
+
+    pub fn strip_spans(mut self) -> Self {
+        strip_blocks(std::slice::from_mut(&mut self));
+        self
+    }
+}
+
+impl Inline {
+    pub fn strip_spans(mut self) -> Self {
+        strip_inlines(std::slice::from_mut(&mut self));
+        self
+    }
+}
+
+fn strip_blocks(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Paragraph { inlines, span } | Block::Heading { inlines, span, .. } => {
+                *span = Span::NONE;
+                strip_inlines(inlines);
+            }
+            Block::Blockquote { blocks, span, .. } => {
+                *span = Span::NONE;
+                strip_blocks(blocks);
+            }
+            Block::List { items, span, .. } => {
+                *span = Span::NONE;
+                for item in items {
+                    item.span = Span::NONE;
+                    strip_blocks(&mut item.blocks);
+                }
+            }
+            Block::Table { rows, span, .. } => {
+                *span = Span::NONE;
+                for row in rows {
+                    match row {
+                        TableRow::Cells { cells, span } => {
+                            *span = Span::NONE;
+                            for cell in cells {
+                                cell.span = Span::NONE;
+                                strip_inlines(&mut cell.inlines);
+                            }
+                        }
+                        TableRow::Separator { span, .. }
+                        | TableRow::Comment { span, .. }
+                        | TableRow::Placeholder { span, .. } => {
+                            *span = Span::NONE;
+                        }
+                    }
+                }
+            }
+            Block::DefinitionList { items, span } => {
+                *span = Span::NONE;
+                for item in items {
+                    item.span = Span::NONE;
+                    strip_inlines(&mut item.term);
+                    for definition in &mut item.definitions {
+                        definition.span = Span::NONE;
+                        strip_inlines(&mut definition.inlines);
+                    }
+                }
+            }
+            Block::CodeBlock { span, .. }
+            | Block::MathBlock { span, .. }
+            | Block::HorizontalRule { span }
+            | Block::Placeholder { span, .. }
+            | Block::PlainHtml { span, .. }
+            | Block::Comment { span, .. } => *span = Span::NONE,
+        }
+    }
+}
+
+fn strip_inlines(inlines: &mut [Inline]) {
+    for inline in inlines {
+        match inline {
+            Inline::Bold(children, span)
+            | Inline::Italic(children, span)
+            | Inline::Strikethrough(children, span)
+            | Inline::Superscript(children, span)
+            | Inline::Subscript(children, span) => {
+                *span = Span::NONE;
+                strip_inlines(children);
+            }
+            Inline::Link {
+                description, span, ..
+            } => {
+                *span = Span::NONE;
+                if let Some(description) = description {
+                    strip_inlines(description);
+                }
+            }
+            Inline::Text(_, span)
+            | Inline::SoftBreak(span)
+            | Inline::Code(_, _, span)
+            | Inline::Math(_, span)
+            | Inline::Image { span, .. }
+            | Inline::Url(_, span)
+            | Inline::Tags(_, span)
+            | Inline::Html(_, span)
+            | Inline::Keyword(_, span)
+            | Inline::Placeholder { span, .. }
+            | Inline::Comment { span, .. } => *span = Span::NONE,
         }
     }
 }

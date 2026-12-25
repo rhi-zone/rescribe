@@ -1,0 +1,7 @@
+{
+  "description": "vBulletin video tag with provider and id",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://youtu.be/abc", "bbcode:tag": "video", "bbcode:attributes": "=youtube;abc" } }
+  ]
+}

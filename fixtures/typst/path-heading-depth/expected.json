@@ -1,0 +1,7 @@
+{
+  "description": "Typst has no deepest heading level",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 50 } }
+  ]
+}

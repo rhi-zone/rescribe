@@ -1,0 +1,9 @@
+{
+  "description": "Highlighted and shaded text has a background color and keeps its control word",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "rtf:char-props": "\\highlight1", "style:bg_color": "#ffff00" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "span", "props": { "rtf:char-props": "\\chcbpat2", "style:bg_color": "#0000ff" } }
+  ]
+}

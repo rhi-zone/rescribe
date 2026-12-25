@@ -1,7 +1,9 @@
 {
-  "description": "Long list with many items (stress test)",
+  "description": "List nested eight levels deep",
   "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "list" }
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "children_count": 1 },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/0/0", "kind": "text", "props": { "content": "level 8" } }
   ]
 }

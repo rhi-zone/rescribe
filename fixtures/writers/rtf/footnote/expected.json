@@ -1,0 +1,4 @@
+{
+  "description": "A note is written where it is anchored",
+  "output_contains": ["y{\\footnote", "note"]
+}

@@ -4,6 +4,8 @@
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
     { "path": "/0/0", "kind": "strong" },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } }
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/12", "kind": "subscript" },
+    { "path": "/0/12/0", "kind": "text", "props": { "content": "g" } }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "description": "Attributes and spaces after a link target, quoted or not",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://example.com", "title": "t" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://example.com" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "http://example.com" } }
+  ]
+}

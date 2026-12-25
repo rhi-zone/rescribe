@@ -1,0 +1,13 @@
+{
+  "description": "Every kind of numbered marker makes an ordered list",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true } },
+    { "path": "/0/0", "kind": "list_item", "props": { "vimwiki:marker": "a)" } },
+    { "path": "/0/0/1/0", "kind": "list_item", "props": { "vimwiki:marker": "I)" } },
+    { "path": "/0/0/1/0/1/0", "kind": "list_item", "props": { "vimwiki:marker": "1)" } },
+    { "path": "/0/0/1/0/1/0/1", "kind": "list", "props": { "ordered": true } },
+    { "path": "/0/0/1/0/1/0/1/0", "kind": "list_item", "props": { "vimwiki:marker": "#" } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0", "kind": "list_item", "props": { "vimwiki:marker": "A)" } }
+  ]
+}

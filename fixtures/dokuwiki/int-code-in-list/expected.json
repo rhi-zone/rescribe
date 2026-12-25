@@ -1,0 +1,9 @@
+{
+  "description": "A code block inside a list item",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "x" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": " b" } }
+  ]
+}

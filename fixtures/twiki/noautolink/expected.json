@@ -1,0 +1,10 @@
+{
+  "description": "WikiWords between noautolink tags are not linked",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "twiki", "content": "<noautolink>" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "RedHat and SuSE" } },
+    { "path": "/0/2", "kind": "raw_inline" },
+    { "path": "/0/4", "kind": "link", "props": { "url": "RedHat" } }
+  ]
+}

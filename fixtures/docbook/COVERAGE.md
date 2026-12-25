@@ -34,7 +34,8 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
   assumption disagreed, so any `<variablelist>` with more than one
   `<varlistentry>` wrote back corrupted (entries bled together); see
   `write_definition_list` in `rescribe-write-docbook`)
-- [x] table — `table` (`<informaltable>` with `<thead>` / `<tbody>`)
+- [x] table — `table` (`<informaltable>` with `<thead>` / `<tbody>`),
+  `table-thead-entry` (`<entry>` in `<thead>` is a header cell)
 - [x] figure — `figure` (`<figure>` with `<caption>` and `<mediaobject>`)
 - [x] note admonition — `note` (`<note>`)
 - [x] tip admonition — `tip` (`<tip>`)
@@ -57,12 +58,8 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
   structurally a numbered list of instructions — mapped to the standard
   ordered `list`/`list_item` nodes, tagged so the writer restores the
   original element names)
-- [x] nested section — `nested-section` (`<section>` inside `<section>`, 2+
-  levels deep; reader output is correct — a writer bug independent of this
-  fixture, where a `DIV` containing a `HEADING` plus following siblings
-  doesn't reassemble them into one shared `<sectN>` on emit, is disclosed in
-  TODO.md, not fixed this session — it needs the writer's section-boundary
-  detection redesigned, a real design decision, not a lookup)
+- [x] nested section — `nested-section`, `section-levels` (heading levels from
+  recursive `<section>`s and from `<sect1>`...`<sect5>`)
 - [x] sidebar — `adv-unknown-block-element` (unrecognized block-level element,
   raw-preserved as a tagged `div` rather than silently dropped)
 - [x] abstract — `abstract` (mapped to a `div` tagged `html:class=abstract`;
@@ -103,11 +100,8 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
   `rescribe-write-docbook` — and the top-level `emit()` entry point, which
   previously always hardcoded an `<article>` XML root regardless of what
   `doc.content` actually held)
-- [ ] front-matter/back-matter division elements — (missing;
-  `<preface>`, `<colophon>`, `<dedication>`, `<glossary>`, `<index>` —
-  missing-but-handled: raw-preserved via the generic-div catch-all
-  (`docbook:tag` round-trips correctly), just not enumerated or
-  fixture-tested. Full-schema audit, see TODO.md)
+- [x] front-matter/back-matter division elements — `division-titles`
+  (`<preface>`, `<colophon>`, `<dedication>`, `<glossary>`, `<index>`)
 - [x] reference/refentry structure — `refentry-structure` (`<refentry>`,
   `<refsect1>`/`<refsect2>`/`<refsect3>` were already handled via the
   generic-div catch-all; the real gap — `<refnamediv>`, `<refsynopsisdiv>`,
@@ -192,10 +186,8 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
   than flattened text, `<mediaobject>` kept as a plain child `image` node;
   previously mis-classified as a genuine design fork — see TODO.md's "MathML
   resolved" entry)
-- [x] mediaobject (block image) — `mediaobject-block` (`<mediaobject>` as a
-  direct block child, not inside `<figure>`, passes through to a standard
-  `image` node; the writer already had a dedicated block-position IMAGE ->
-  `<mediaobject>` arm, so this just adds the missing fixture)
+- [x] mediaobject (block image) — `mediaobject-block` (a standard `image` node),
+  `mediaobject-caption` (with other content, a container)
 - [x] programlistingco (callout listing) — `programlistingco-areaspec`
   (`<programlistingco>` — content model `areaspec?, programlisting` per the
   DocBook 5.2 reference — maps to a `div` tagged `docbook:tag =
@@ -235,15 +227,17 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
 - [x] replaceable — `inline-replaceable`
 - [x] systemitem / envar / prompt — `inline-systemitem-envar-prompt`
 - [x] citetitle — `inline-citetitle`
-- [x] personname — `personname` (outside `<info>`, `<personname>`/`<firstname>`/
-  `<surname>` have no dedicated node — their text passes through in place)
-- [x] quote — `adv-unknown-inline-element` (unrecognized inline element,
-  raw-preserved as a tagged `span` in place rather than silently dropped)
+- [x] personname — `personname` (it and its parts are tagged spans; parts with
+  nothing between them are separated by a space)
+- [x] quote — `inline-quote` (the standard `quoted` node)
 - [x] phrase — `inline-phrase`
 - [x] token — `inline-token`
 - [x] markup — `inline-markup`
 - [x] tag — `inline-tag`
 - [x] uri — `inline-uri`
+- [x] whitespace between inline elements — `inline-whitespace`
+- [x] CDATA section — `cdata`
+- [x] comment and processing instruction — `comment-and-pi` (raw nodes in place)
 - [x] inlineequation (inline math) — `inlineequation-mathml` (`<inlineequation>`
   maps to `math_inline`; same content-model handling as `equation` above, using
   `<inlinemediaobject>` in place of `<mediaobject>` for the image alternative —
@@ -301,9 +295,15 @@ DocBook 5 reference: https://tdg.docbook.org/tdg/5.2/
   structured `docbook:colspec` child carrying `docbook:colname`/`docbook:colwidth`/
   `align`, kept out of the row list)
 - [x] table spanning cells — `table-spanning-cells` (`morerows` maps to the
-  standard `rowspan` property; `namest`/`nameend` raw-preserved verbatim since
-  resolving a column-name span to a column count needs sibling-colspec lookup
-  context the per-entry conversion doesn't have)
+  standard `rowspan` property, and `namest`/`nameend` to `colspan` by way of
+  the `colspec`s; the names are kept too)
+- [x] table of HTML's elements — `table-html` (`<tr>`, `<th>`, `<td>`,
+  `colspan`, `rowspan`)
+- [x] table with several `<tgroup>`s — `table-two-tgroups`
+- [x] attributes of `<info>` and its title — `info-attributes`
+- [x] attributes of `<co>` — `co-attributes`
+- [x] attributes without a property of their own — `prop-unmodeled-attribute`
+  (`docbook:attr:{name}`)
 - [x] xml:lang — `prop-xml-lang` (standard `language` property, applied
   uniformly to every element via `attach_generic_attrs`, not just `<para>`)
 - [x] revision / revhistory — `header-revhistory` (raw-preserved verbatim via
@@ -397,11 +397,10 @@ namespace. This section covers the DocBook side only.
 ## Adversarial
 
 - [x] empty document — `adv-empty`
-- [x] malformed XML (unclosed tag) — `adv-malformed-xml` (recovers best-effort,
-  reports diagnostics, never panics)
+- [x] malformed XML (unclosed tag) — `adv-malformed-xml` (the element ends with
+  the one around it)
 - [x] stray closing tag with no matching open tag at all — `adv-unmatched-end-tag`
-  (reported as a diagnostic, not silently accepted; exercised across `parse()`,
-  `events()`, and `StreamingParser` — all three now reject it identically)
+  (kept as text and reported as a diagnostic)
 - [x] unknown DocBook element — `adv-unknown-block-element` (block-shaped,
   raw-preserved as a tagged `div`), `adv-unknown-inline-element`
   (inline-shaped, raw-preserved as a tagged `span` in place) — neither is
@@ -416,6 +415,15 @@ namespace. This section covers the DocBook side only.
   DOCTYPE present — `rare-named-entity-standard-table`
 - [x] named entity unresolvable by either layer, still raw-preserved as
   `raw_inline` — `adv-unresolvable-entity`
+- [x] entity whose replacement text has markup — `dtd-entity-with-markup`
+- [x] entity whose value has escaped markup — `dtd-entity-escaped-markup`
+- [x] external entity, and an undeclared one in an attribute —
+  `dtd-external-entity`
+- [x] input in ISO-8859-1 and UTF-16 — `encoding-latin1`, `encoding-utf16`
+- [x] markup in a verbatim element — `verbatim-markup`
+- [x] stray `&` and `<` — `adv-stray-markup-characters`
+- [x] single-quoted and unquoted attribute values — `adv-attribute-quoting`
+- [x] prefix bound to the DocBook namespace — `rare-namespace-prefix`
 - [x] deeply nested sections (6+ levels) — `adv-deeply-nested-sections`
 - [x] empty para — `adv-empty-para` (`<para/>`)
 - [x] para with only whitespace — `adv-whitespace-para`

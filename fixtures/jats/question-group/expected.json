@@ -1,0 +1,10 @@
+{
+  "description": "a group of questions with a shared preamble, and a set of answers",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": {"jats:tag": "question-wrap-group"}, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "div", "props": {"jats:tag": "question-preamble"} },
+    { "path": "/0/0/1", "kind": "div", "props": {"jats:tag": "question-wrap"}, "children_count": 2 },
+    { "path": "/0/0/1/1", "kind": "div", "props": {"jats:tag": "answer-set"}, "children_count": 2 },
+    { "path": "/0/0/1/1/1", "kind": "div", "props": {"jats:tag": "answer"} }
+  ]
+}

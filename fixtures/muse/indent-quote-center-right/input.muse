@@ -1,0 +1,6 @@
+  A quote
+  goes on.
+
+      Centered
+
+                    Right

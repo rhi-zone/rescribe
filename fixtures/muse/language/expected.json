@@ -1,0 +1,10 @@
+{
+  "description": "Language blocks and spans",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "html:lang": "it" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/1/1", "kind": "span", "props": { "html:lang": "fr" } },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "oui" } }
+  ]
+}

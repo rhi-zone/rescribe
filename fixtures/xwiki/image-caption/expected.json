@@ -1,0 +1,11 @@
+{
+  "description": "Image with a caption",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "figure", "children_count": 2 },
+    { "path": "/0/0", "kind": "image", "props": { "url": "photo.png" } },
+    { "path": "/0/1", "kind": "caption" },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "A caption" } }
+  ]
+}

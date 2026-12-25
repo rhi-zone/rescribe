@@ -1,0 +1,10 @@
+{
+  "description": "[>abbr] refers to an abbreviation, and [>abbr]: defines it",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/1","kind":"mmd:abbreviation_ref"},
+    {"path":"/0/1/0","kind":"text","props":{"content":"MMD"}},
+    {"path":"/1","kind":"mmd:abbreviation_def","props":{"id":"MMD"}},
+    {"path":"/1/0","kind":"text","props":{"content":"MultiMarkdown"}}
+  ]
+}

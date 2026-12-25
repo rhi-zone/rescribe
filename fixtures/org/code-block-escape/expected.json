@@ -1,0 +1,7 @@
+{
+  "description": "One protective comma before * or #+ is removed from block content",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "language": "org", "content": "* Not a heading\n#+END_SRC\n,* Comma kept" } }
+  ]
+}

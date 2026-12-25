@@ -1,0 +1,10 @@
+{
+  "description": "A code block directly after a list item belongs to that item",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "code" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Next" } }
+  ]
+}

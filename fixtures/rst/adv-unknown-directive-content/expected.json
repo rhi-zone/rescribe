@@ -1,0 +1,8 @@
+{
+  "description": "The content of an unknown directive is kept verbatim, not parsed",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "rst:directive": "plantuml", "content": "a *-- b\nif x\n  y" } }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "description": "A whole page",
+  "category": "e2e",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 8 },
+    { "path": "/0", "kind": "heading" },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/5", "kind": "link", "props": { "url": "Watering" } },
+    { "path": "/1/7", "kind": "link", "props": { "url": "http://example.org/garden" } },
+    { "path": "/3/0/1", "kind": "list" },
+    { "path": "/4", "kind": "table" },
+    { "path": "/5", "kind": "code_block", "props": { "content": "raw ** text\n" } },
+    { "path": "/6", "kind": "horizontal_rule" },
+    { "path": "/7/1", "kind": "line_break" }
+  ]
+}

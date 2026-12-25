@@ -3,17 +3,12 @@
 //! Djot roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with Djot-compatible constructs,
-//! emits them to Djot text via rescribe-write-djot, parses them back via
-//! rescribe-read-djot, and asserts that text content is preserved.
+//! emits them to Djot text and parses them back via `djot_fmt::rescribe`, and
+//! asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
-//! Why restricted character set: Djot inline markup (`*strong*`, `_emphasis_`,
-//! `` `code` ``, `^super^`, `~sub~`, `[span]{}`, `{-del-}`, `{+ins+}`) is
-//! context-sensitive. Plain text containing these characters may be re-parsed
-//! as markup on the return trip. The sanitiser strips them so the corpus
-//! exercises structural variations rather than inline-markup edge cases.
-//!
+//! Text is arbitrary: whatever looks like markup has to come back as text.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
@@ -27,10 +22,7 @@ enum FuzzInlineKind {
     Plain,
     Bold,
     Italic,
-    // Code excluded: adjacent code spans (`a``b`) produce double-backtick
-    // delimiters that jotdown parses as a 2-backtick verbatim span, breaking
-    // the roundtrip. This is a known writer bug (TODO: fix writer to space-
-    // separate adjacent code spans). Inline code is covered by the reader fuzz.
+    Code,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -51,118 +43,25 @@ enum FuzzBlock {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Sanitise text: strip ASCII control characters and Djot inline markup
-/// delimiters that would be re-interpreted on parse-back.
-/// Returns None for empty results.
-fn sanitise(s: &str) -> Option<String> {
+/// Drop control characters, and characters Unicode counts as white space but
+/// Djot does not. Returns `None` if only blanks are left.
+fn sanitize(s: &str) -> Option<String> {
     let out: String = s
         .chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                // All ASCII control chars 0x00–0x1f
-                '\x00'..='\x1f'
-                    // Djot inline markup delimiters
-                    | '*' | '_' | '`' | '^' | '~' | '[' | ']' | '{' | '}' | '\\'
-                    // Math / raw-inline
-                    | '$' | '<' | '>'
-                    // Smart-quote inputs (jotdown converts to curly quotes on roundtrip)
-                    | '\'' | '"'
-                    // Table column separator
-                    | '|'
-                    // Heading marker: '#' is a heading start even inside list items
-                    // (djot allows inline headings in some contexts, and jotdown
-                    // strips unrecognised block starters)
-                    | '#'
-                    // '-' can form "---" thematic break sequence, stripping content
-                    | '-'
-                    // '.' and ')' can form ordered list markers ("1.", "a.", "1)", "a)")
-                    // even in paragraph context — jotdown treats "9)" as a list marker
-                    | '.' | ')'
-                    // '+' is a bullet list marker
-                    | '+'
-            )
-        })
+        .filter(|c| !c.is_control() && (*c == ' ' || !c.is_whitespace()))
         .collect();
-    // Normalize: trim + strip structural markers until stable.
-    let mut out = out.trim().to_string();
-    loop {
-        let prev = out.clone();
-        out = out.trim().to_string();
-
-        // Djot heading markers: leading '#' chars followed by space
-        while out.starts_with("# ") || out.starts_with("## ") {
-            let stripped = out.trim_start_matches('#').trim_start().to_string();
-            out = stripped;
-        }
-        // More heading markers: any leading '#' run
-        while out.starts_with('#') && out.chars().nth(1).map(|c| c == ' ' || c == '#').unwrap_or(false) {
-            out = out.trim_start_matches('#').trim_start().to_string();
-        }
-
-        // Djot bullet list markers: "- ", "* ", "+ "
-        while out.starts_with("- ") || out.starts_with("* ") || out.starts_with("+ ") {
-            out = out[2..].trim().to_string();
-        }
-
-        // Djot ordered list: "N. "
-        loop {
-            let trimmed = out
-                .trim_start_matches(|c: char| c.is_ascii_digit())
-                .to_string();
-            if trimmed.starts_with(". ") {
-                let cut = out.len() - trimmed.len() + 2;
-                out = out[cut..].trim().to_string();
-            } else {
-                break;
-            }
-        }
-
-        // Djot div: "::: "
-        while out.starts_with("::: ") {
-            out = out[4..].trim().to_string();
-        }
-
-        // Djot blockquote: "> "
-        while out.starts_with("> ") {
-            out = out[2..].trim().to_string();
-        }
-
-        // Definition list marker: leading ': ' (Djot description list term)
-        while out.starts_with(": ") {
-            out = out[2..].trim().to_string();
-        }
-
-        // Trailing ':' prevents attribute-list syntax
-        while out.ends_with(':') {
-            out.pop();
-        }
-        // Trailing '.' or ')' prevents ordered-list marker matching
-        // ("c.", "1.", "9)", etc. are list markers in Djot)
-        while out.ends_with('.') || out.ends_with(')') {
-            out.pop();
-        }
-        out = out.trim().to_string();
-
-        if out == prev {
-            break;
-        }
-    }
-    let out = out.trim().to_string();
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    let out = out.trim();
+    (!out.is_empty()).then(|| out.to_string())
 }
 
 fn make_inline(fi: &FuzzInline) -> Option<Node> {
-    let text = sanitise(&fi.text)?;
+    let text = sanitize(&fi.text)?;
     let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text.clone());
     Some(match fi.kind {
         FuzzInlineKind::Plain => leaf,
         FuzzInlineKind::Bold => Node::new(node::STRONG).child(leaf),
         FuzzInlineKind::Italic => Node::new(node::EMPHASIS).child(leaf),
+        FuzzInlineKind::Code => Node::new(node::CODE).prop(prop::CONTENT, text),
     })
 }
 
@@ -200,10 +99,15 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
                 }
                 // Djot headings use '#' through '######' (levels 1–6).
                 let lvl = i64::from(*level % 6) + 1;
-                Some(Node::new(node::HEADING).prop(prop::LEVEL, lvl).children(children))
+                Some(
+                    Node::new(node::HEADING)
+                        .prop(prop::LEVEL, lvl)
+                        .children(children),
+                )
             }
             FuzzBlock::BulletList { items } => {
-                let list_items: Vec<Node> = items.iter().filter_map(|i| make_list_item(i)).collect();
+                let list_items: Vec<Node> =
+                    items.iter().filter_map(|i| make_list_item(i)).collect();
                 if list_items.is_empty() {
                     None
                 } else {
@@ -215,7 +119,8 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
                 }
             }
             FuzzBlock::OrderedList { items } => {
-                let list_items: Vec<Node> = items.iter().filter_map(|i| make_list_item(i)).collect();
+                let list_items: Vec<Node> =
+                    items.iter().filter_map(|i| make_list_item(i)).collect();
                 if list_items.is_empty() {
                     None
                 } else {
@@ -236,16 +141,18 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to Djot bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_djot::emit(&doc) else {
+    let Ok(emit_result) = djot_fmt::rescribe::emit(&doc) else {
         return;
     };
-    let _djot_for_debug = std::str::from_utf8(&emit_result.value).unwrap_or("").to_string();
+    let _djot_for_debug = std::str::from_utf8(&emit_result.value)
+        .unwrap_or("")
+        .to_string();
 
     // Parse back — must not panic.
     let Ok(djot_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_djot::parse(djot_str) else {
+    let Ok(parse_result) = djot_fmt::rescribe::parse(djot_str) else {
         return;
     };
 
@@ -258,8 +165,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let norm_after: String = text_after.split_whitespace().collect::<Vec<_>>().join(" ");
 
     assert_eq!(
-        norm_before,
-        norm_after,
+        norm_before, norm_after,
         "Djot roundtrip lost text content\n  before: {norm_before:?}\n  after:  {norm_after:?}\n  djot: {_djot_for_debug:?}"
     );
 });

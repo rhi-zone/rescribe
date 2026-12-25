@@ -1,4 +1,15 @@
-{ "description": "Definition list content inside a blockquote tag", "category": "composition", "assertions": [
-  { "path": "/0", "kind": "blockquote" },
-  { "path": "/0/0", "kind": "paragraph" }
-]}
+{
+  "description": "Definition list inside a quote",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote" },
+    { "path": "/0/0", "kind": "definition_list" },
+    { "path": "/0/0/0", "kind": "definition_term" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Term" } },
+    { "path": "/0/0/1", "kind": "definition_desc" },
+    { "path": "/0/0/1/0", "kind": "paragraph" },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "Definition text" } },
+    { "path": "/0/0/2", "kind": "definition_term" },
+    { "path": "/0/0/3", "kind": "definition_desc" }
+  ]
+}

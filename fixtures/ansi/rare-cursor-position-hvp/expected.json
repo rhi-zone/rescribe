@@ -1,0 +1,8 @@
+{
+  "description": "Cursor position via HVP, with the row omitted",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "ansi:type": "cursor-position", "ansi:row": 1, "ansi:col": 5, "ansi:form": "hvp" } }
+  ]
+}

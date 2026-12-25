@@ -1,5 +1,6 @@
 {
   "description": "Very long paragraph does not cause parser failure",
+  "category": "pathological",
   "assertions": [
     { "path": "/0", "kind": "paragraph" }
   ]

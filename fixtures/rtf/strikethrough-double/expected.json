@@ -1,0 +1,9 @@
+{
+  "description": "Double strikethrough, switched on and off by its parameter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "strikeout", "props": { "rtf:double": true } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "gone" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " here" } }
+  ]
+}

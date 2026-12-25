@@ -1,0 +1,9 @@
+{
+  "description": "List items that fold what is below them",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "list_item", "props": { "tikiwiki:fold": "open" } },
+    { "path": "/0/1", "kind": "list_item", "props": { "tikiwiki:fold": "closed" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

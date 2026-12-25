@@ -1,0 +1,9 @@
+{
+  "description": "List in a table cell, by means of a group",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_cell", "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "div" },
+    { "path": "/0/0/0/0/0", "kind": "list" }
+  ]
+}

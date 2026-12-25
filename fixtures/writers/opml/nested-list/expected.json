@@ -1,0 +1,4 @@
+{
+  "description": "A list nested in an item becomes outlines inside the item's outline",
+  "output_contains": ["<outline text=\"Parent\">\n      <outline text=\"Child\"/>\n    </outline>"]
+}

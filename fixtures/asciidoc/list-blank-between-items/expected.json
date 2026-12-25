@@ -1,0 +1,8 @@
+{
+  "description": "Blank lines between items don't end a list",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "list", "children_count": 3 }
+  ]
+}

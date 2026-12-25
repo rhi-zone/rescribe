@@ -1,0 +1,9 @@
+{
+  "description": "A DA with another year than PY does not complete it and stays a field",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "date": { "year": 2020 }, "ris:full-date": null }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "ris:field": "DA" }, "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "2021/03/15" } }
+  ]
+}

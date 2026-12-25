@@ -6,24 +6,13 @@
 //! into that single binary — so any module needing a memory-shape test must
 //! share one definition rather than each declaring their own.
 //!
-//! current/peak bytes are tracked per-thread (`thread_local!`, not a shared
-//! `AtomicUsize`): `cargo test` runs this binary's tests on multiple threads
-//! sharing one process-wide allocator, and a shared counter would let an
-//! unrelated concurrently-running test's allocations inflate this test's
-//! peak — a confirmed real flake pattern in sibling `-fmt` crates (see
-//! `muse-fmt`/`pod-fmt`'s own `alloc_probe.rs`: a spurious multi-hundred-x
-//! ratio under full-workspace `cargo test -q`, passing cleanly under
-//! `--test-threads=1`). Thread-local counters make the measurement immune to
-//! what other threads in the same binary do.
+//! The counters are per thread because `cargo test` runs the binary's tests on
+//! several threads: what other tests allocate at the same time must not count.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::AtomicUsize;
 
 pub(crate) struct TrackingAlloc;
-
-/// Running allocation *count*, for linearity regression guards.
-pub(crate) static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// Current live bytes on this thread.
@@ -34,7 +23,6 @@ thread_local! {
 
 unsafe impl GlobalAlloc for TrackingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let cur = CURRENT_BYTES.with(|c| {
             let v = c.get() + layout.size();
             c.set(v);

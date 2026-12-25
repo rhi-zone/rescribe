@@ -1,0 +1,9 @@
+{
+  "description": "comments and processing instructions in the text are raw content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0",   "kind": "raw_block", "props": { "format": "tei", "content": "<!-- a -->" } },
+    { "path": "/1/1", "kind": "raw_inline", "props": { "format": "tei", "content": "<!-- c -->" } },
+    { "path": "/1/2", "kind": "raw_inline", "props": { "format": "tei", "content": "<?d e?>" } }
+  ]
+}

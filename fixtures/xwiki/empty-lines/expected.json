@@ -1,0 +1,9 @@
+{
+  "description": "Blank lines beyond the one that separates blocks",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 3 },
+    { "path": "/1", "kind": "div", "props": { "xwiki:empty-lines": 2 } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

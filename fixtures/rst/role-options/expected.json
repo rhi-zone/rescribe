@@ -1,9 +1,9 @@
 {
-  "description": ".. role:: directive with :language: option becomes a div with rst:directive=role; usage of the role produces a span with rst:role property",
+  "description": "A role based on code takes its content verbatim, in the language that the role directive sets",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "role" } },
+    { "path": "/0", "kind": "div", "props": { "rst:directive": "role", "rst:options": { "language": "python" } } },
     { "path": "/1", "kind": "paragraph" },
-    { "path": "/1/0", "kind": "span", "props": { "rst:role": "mycode" } }
+    { "path": "/1/0", "kind": "code", "props": { "rst:role": "mycode", "language": "python", "content": "print('hello')" } }
   ]
 }

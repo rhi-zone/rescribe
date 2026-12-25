@@ -1,0 +1,12 @@
+{
+  "description": "A blank line between .SH or .TP and its text makes no difference",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Head" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "body" } },
+    { "path": "/2/0", "kind": "definition_term" },
+    { "path": "/2/0/0", "kind": "text", "props": { "content": "tag" } },
+    { "path": "/2/1/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

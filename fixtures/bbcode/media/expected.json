@@ -1,0 +1,8 @@
+{
+  "description": "Video tag",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "bbcode:tag": "youtube" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "dQw4w9WgXcQ" } }
+  ]
+}

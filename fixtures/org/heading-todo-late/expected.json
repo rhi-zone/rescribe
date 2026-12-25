@@ -1,0 +1,8 @@
+{
+  "description": "#+TODO: applies to the whole file, headings above it included",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "org:todo": "WAIT" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "x" } },
+    { "path": "/1", "kind": "raw_block" }
+  ]
+}

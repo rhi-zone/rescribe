@@ -1,0 +1,8 @@
+{
+  "description": "Block attributes accumulate and can continue on indented lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "blockquote", "props": { "id": "water", "html:class": "important large" } }
+  ]
+}

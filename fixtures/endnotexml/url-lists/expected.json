@@ -1,0 +1,15 @@
+{
+  "description": "Each list below urls keeps its own path, and each url in it is an identifier",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 4 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "urls/web-urls/url" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "https://a.example/?x=1&y=2" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "urls/web-urls/url" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "https://b.example/" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "urls/text-urls/url" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "internal-text://c.txt" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "urls/image-urls/url" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "internal-image://d.png" } }
+  ]
+}

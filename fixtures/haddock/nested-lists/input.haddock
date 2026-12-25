@@ -1,2 +1,4 @@
-* outer 1
-* outer 2
+* outer
+
+    * inner 1
+    * inner 2

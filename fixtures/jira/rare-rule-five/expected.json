@@ -1,0 +1,7 @@
+{
+  "description": "Five dashes are a horizontal rule, too",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "horizontal_rule" }
+  ]
+}

@@ -1,10 +1,8 @@
 {
-  "description": "Inline code inside table cell (closest approximation of verbatim in table)",
+  "description": "<verbatim> in a table cell: its content neither ends the cell nor is markup",
   "category": "composition",
   "assertions": [
-    { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/0/0", "kind": "table_header" },
-    { "path": "/0/0/1", "kind": "table_cell" }
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/1/0", "kind": "code", "props": { "content": "x | *y*" } }
   ]
 }

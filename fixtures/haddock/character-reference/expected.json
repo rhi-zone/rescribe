@@ -1,0 +1,8 @@
+{
+  "description": "Numeric character references are decoded",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "λ is λ" } }
+  ]
+}

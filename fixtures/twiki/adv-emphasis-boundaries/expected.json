@@ -1,0 +1,11 @@
+{
+  "description": "Emphasis indicators next to a space, inside a word or on different lines are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "_not this _ nor a*b*c" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "_this fails" } },
+    { "path": "/1/1", "kind": "soft_break" },
+    { "path": "/1/2", "kind": "text", "props": { "content": "too_" } }
+  ]
+}

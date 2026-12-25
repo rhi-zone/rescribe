@@ -1,0 +1,8 @@
+{
+  "description": "A template spans blank lines and nests",
+  "category": "happy",
+  "assertions": [
+    {"path":"","kind":"document","children_count":1},
+    {"path":"/0/0","kind":"raw_inline","props":{"format":"mediawiki","content":"{{Infobox\n| a = 1\n\n| b = {{c}}\n}}"}}
+  ]
+}

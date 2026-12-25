@@ -1,0 +1,8 @@
+{
+  "description": "table. signature with attributes and a summary",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "props": { "classes": "prices", "textile:summary": "What things cost" }, "children_count": 1 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 }
+  ]
+}

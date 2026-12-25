@@ -1,0 +1,10 @@
+{
+  "description": "A footer is a row that is marked as such",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0", "kind": "table_row", "props": { "typst:row": null } },
+    { "path": "/0/1", "kind": "table_row", "props": { "typst:row": "footer" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "B" } }
+  ]
+}

@@ -2,6 +2,7 @@
   "description": "Code block inside a blockquote",
   "category": "integration",
   "assertions": [
-    { "path": "/0", "kind": "blockquote" }
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0", "kind": "code_block", "props": { "content": "x = 1" } }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "description": "Journal article with volume, issue, pages and DOI",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:type": "JOUR" }, "children_count": 7 },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "volume" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "issue" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "page_first" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "page_last" } },
+    { "path": "/0/0/6", "kind": "bibliography_field", "props": { "field:role": "identifier", "field:scheme": "doi" } }
+  ]
+}

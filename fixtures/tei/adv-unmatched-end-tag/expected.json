@@ -1,5 +1,11 @@
 {
-  "description": "a stray closing tag with no corresponding open tag at all (</p> after the document's own root has already closed) does not panic the parser; it reports a diagnostic rather than being silently accepted",
+  "description": "a stray closing tag with no corresponding open tag (</p> after the root element has closed) is kept as text and diagnosed, rather than dropped. XML leaves recovery to the parser: this asserts this suite's rule that malformed markup is text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "",     "kind": "document", "children_count": 2 },
+    { "path": "/0",   "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Hello" } },
+    { "path": "/1",   "kind": "paragraph", "children_count": 1 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "</p>\n" } }
+  ]
 }

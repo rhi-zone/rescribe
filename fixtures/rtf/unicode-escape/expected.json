@@ -1,0 +1,8 @@
+{
+  "description": "\\u takes a signed 16-bit value, pairs of surrogates make one character, and \\uc sets the length of the fallback",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u20ac\ud83d\ude00\u00e9\u03c0!" } }
+  ]
+}

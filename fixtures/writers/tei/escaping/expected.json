@@ -1,0 +1,4 @@
+{
+  "description": "Markup characters in text are escaped",
+  "output_contains": ["<p>a&lt;b&amp;c</p>"]
+}

@@ -1,82 +1,65 @@
 //! DocBook (and generic XML) parser, AST, and emitter.
 //!
-//! A standalone crate wrapping `quick-xml` with **no rescribe dependency by
-//! default** — usable as a general Rust DocBook/XML library. The optional
-//! `rescribe` feature (default off) adds `crate::rescribe::{parse, emit}`,
-//! a thin adapter that translates `docbook_fmt::Node` to and from
-//! rescribe's `Document` IR; DocBook-specific *meaning* (which element
-//! names map to which document semantics) lives in that adapter, not here
-//! — this crate only knows XML structure by default.
+//! The crate knows XML structure. What the element names mean is only known to
+//! the optional `rescribe` feature (default off), whose
+//! `rescribe::{parse, emit}` translate between this crate's AST and rescribe's
+//! `Document`.
 //!
-//! # API layers
+//! `DocBookDoc` implements the shared `rescribe-format-api` traits:
 //!
-//! `DocBookDoc` implements the five shared `rescribe-format-api` traits —
-//! no parallel free functions exist alongside them:
+//! ```
+//! use docbook_fmt::{DocBookDoc, Emit, Events, OwnedEvent, Parse, StreamingParse, StreamingWrite};
 //!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, Parse, StreamingParse, StreamingWrite};
+//! let input = b"<article><para>Hello</para></article>";
 //!
-//! // AST reader
-//! let (doc, diags): (DocBookDoc, Vec<Diagnostic>) = DocBookDoc::parse(input);
+//! // The whole tree.
+//! let (doc, diagnostics) = DocBookDoc::parse(input);
+//! assert!(diagnostics.is_empty());
+//! assert_eq!(doc.emit(), input);
 //!
-//! // Streaming reader — true SAX-style pull iterator, no tree built
-//! let it: EventIter = DocBookDoc::events(input);
+//! // Events pulled from input in memory, written one at a time.
+//! let mut writer = DocBookDoc::writer(Vec::new());
+//! for event in DocBookDoc::events(input) {
+//!     writer.write_event(event);
+//! }
+//! assert_eq!(writer.finish(), input);
 //!
-//! // Batch reader — chunk-driven, dispatches events as soon as provably complete
-//! let mut p = DocBookDoc::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
-//!
-//! // Builder writer — emit from AST
-//! let bytes: Vec<u8> = doc.emit();
-//!
-//! // Streaming writer — emit from events
-//! let mut w = DocBookDoc::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish(); // flushes to sink
+//! // Events pushed as chunks of input arrive.
+//! let mut count = 0;
+//! let mut parser = DocBookDoc::streaming_parser(|_: OwnedEvent| count += 1);
+//! parser.feed(&input[..10]);
+//! parser.feed(&input[10..]);
+//! parser.finish();
+//! assert_eq!(count, 5);
 //! ```
 //!
-//! `emit_fragment` (emits a `Node` subtree rather than a whole `DocBookDoc`)
-//! stays as a separate, documented entry point alongside `Emit::emit` — a
-//! materially different contract (different input type), not a redundant
-//! duplicate.
-//!
-//! # Why XML can stream where HTML can't
-//!
-//! `html-fmt`'s three reader APIs all build the full DOM internally because
-//! HTML5 tree construction is allowed to rearrange previously-seen nodes
-//! (foster parenting, adoption agency). XML has no such rule — it is
-//! well-nested by construction — so `events()` and `StreamingParser` here
-//! are genuinely independent, incremental implementations that never
-//! materialize a `DocBookDoc`. See `events.rs` and `batch.rs` module docs
-//! for the chunk-boundary handling this requires (mainly: plain text is the
-//! one token quick-xml doesn't distinguish from "still coming" vs "done").
+//! The readers accept any input. Markup that isn't well-formed is kept as text
+//! and reported as a [`Diagnostic`]. Input is UTF-8 unless it begins like
+//! UTF-16 or the XML declaration names a single-byte encoding. Input that is
+//! already a string goes to [`parse_str`].
 
 pub mod ast;
 pub mod batch;
+mod chars;
+mod charset;
 pub mod emit;
+mod entities;
 pub mod events;
 pub mod parse;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
+mod scan;
+mod sink;
+mod utf16;
 pub mod writer;
 
-// ── Public re-exports ─────────────────────────────────────────────────────────
-
-pub use ast::{Diagnostic, DocBookDoc, Node, Severity, Span, XmlDecl};
+pub use ast::{AttrStyle, Attribute, Diagnostic, DocBookDoc, Node, Severity, Span, XmlDecl};
 pub use batch::{BatchParser, StreamingParser};
-pub use emit::emit_fragment;
+pub use emit::{emit_checked, emit_fragment};
 pub use events::{Event, EventIter, OwnedEvent};
+pub use parse::parse_str;
 pub use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
 pub use writer::Writer;
-
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `DocBookDoc` implements the shared API-mode traits directly — no
-// parallel free functions (`docbook_fmt::parse(..)`, `docbook_fmt::emit(..)`,
-// `docbook_fmt::events(..)`, ...) exist alongside them. `emit_fragment`
-// stays public (materially different contract: `&[Node]`, not
-// `&DocBookDoc`).
 
 impl Parse for DocBookDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {

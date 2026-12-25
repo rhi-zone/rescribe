@@ -1,0 +1,7 @@
+{
+  "description": "The ID tag is the citation key, in place of a generated one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:key": "k1" } }
+  ]
+}

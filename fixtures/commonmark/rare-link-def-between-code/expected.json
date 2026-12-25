@@ -1,0 +1,8 @@
+{
+  "description": "A link definition between two indented code blocks keeps them apart",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "code_block", "props": {"content": "a\n"}},
+    {"path": "/1", "kind": "code_block", "props": {"content": "b\n"}}
+  ]
+}

@@ -1,195 +1,106 @@
 #![no_main]
 
-//! DokuWiki roundtrip fuzz target.
-//!
-//! Generates arbitrary rescribe Documents with DokuWiki-compatible constructs,
-//! emits them to DokuWiki text via rescribe-write-dokuwiki, parses them back
-//! via rescribe-read-dokuwiki, and asserts that text content is preserved.
-//!
-//! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
-//!
-//! DokuWiki uses:
-//! - `**bold**`, `//italic//`, `__underline__` for inline markup
-//! - `====== Heading ======` (inverted depth) for headings
-//! - `*` / `-` for unordered/ordered list items (indented with spaces)
-//! - `[[url|text]]` for links
-//!
-//! Characters stripped from text: all ASCII control chars, `*`, `/`, `=`,
-//! `_`, `[`, `]`, `{`, `}`, `|`, `#`, `!`, `\\`, `<`, `>`, `-`, `+`.
-//! Ordered list patterns stripped to avoid re-parse ambiguity.
+//! Trees of arbitrary literal text keep their text and structure when emitted and parsed.
 
 use arbitrary::Arbitrary;
+use dokuwiki::{Block, DokuwikiDoc, Emit, Inline, Parse, Span};
 use libfuzzer_sys::fuzz_target;
-use rescribe_core::{Document, Node};
-use rescribe_std::{node, prop};
 
 #[derive(Arbitrary, Debug)]
-enum FuzzInlineKind {
-    Plain,
+enum FuzzInline {
+    Text(String),
+    Bold(Vec<FuzzInline>),
+    Italic(Vec<FuzzInline>),
+    Underline(Vec<FuzzInline>),
+    Strikethrough(Vec<FuzzInline>),
+    Superscript(Vec<FuzzInline>),
+    Subscript(Vec<FuzzInline>),
+    Code(Vec<FuzzInline>),
+    Footnote(Vec<FuzzInline>),
 }
 
-#[derive(Arbitrary, Debug)]
-struct FuzzInline {
-    text: String,
-    kind: FuzzInlineKind,
-}
-
-#[derive(Arbitrary, Debug)]
-enum FuzzBlock {
-    Paragraph { inlines: Vec<FuzzInline> },
-    Heading { level: u8, inlines: Vec<FuzzInline> },
-    BulletList { items: Vec<Vec<FuzzInline>> },
-    OrderedList { items: Vec<Vec<FuzzInline>> },
-}
-
-/// Sanitise text: strip characters that would be re-interpreted as DokuWiki markup.
-fn sanitise(s: &str) -> Option<String> {
-    let out: String = s
-        .chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\x00'..='\x1f'
-                    | '*' | '/' | '=' | '_' | '[' | ']' | '{' | '}' | '|' | '#' | '!'
-                    | '\\' | '<' | '>' | '-' | '+' | '~' | '^' | '%' | '\'' | '@' | '`'
-                    | '.' | ',' | ':' | ';' | '(' | ')'
-            )
-        })
-        .collect();
-
-    let mut out = out.trim().to_string();
-    loop {
-        let prev = out.clone();
-        out = out.trim().to_string();
-        loop {
-            let digits_end = out.find(|c: char| !c.is_ascii_digit()).unwrap_or(out.len());
-            if digits_end == 0 {
-                break;
+/// `open` holds the enclosing formats. DokuWiki can't nest one in itself, so only its content is
+/// kept then.
+fn build(nodes: &[FuzzInline], open: &mut Vec<u8>, out: &mut Vec<Inline>) {
+    type Wrap = fn(Vec<Inline>, Span) -> Inline;
+    for node in nodes {
+        let (id, wrap, children): (u8, Wrap, _) = match node {
+            FuzzInline::Text(s) => {
+                let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+                out.extend(Inline::literal(&s, false));
+                continue;
             }
-            let rest = &out[digits_end..];
-            if rest.starts_with(". ") || rest.starts_with(") ") {
-                out = out[digits_end + 2..].trim().to_string();
-            } else if rest == "." || rest == ")" {
-                out = String::new();
-                break;
-            } else {
-                break;
-            }
+            FuzzInline::Bold(c) => (0, Inline::Bold, c),
+            FuzzInline::Italic(c) => (1, Inline::Italic, c),
+            FuzzInline::Underline(c) => (2, Inline::Underline, c),
+            FuzzInline::Strikethrough(c) => (3, Inline::Strikethrough, c),
+            FuzzInline::Superscript(c) => (4, Inline::Superscript, c),
+            FuzzInline::Subscript(c) => (5, Inline::Subscript, c),
+            FuzzInline::Code(c) => (6, Inline::Code, c),
+            FuzzInline::Footnote(c) => (7, Inline::Footnote, c),
+        };
+        if open.contains(&id) {
+            build(children, open, out);
+            continue;
         }
-        if out == prev {
-            break;
-        }
-    }
-
-    let out = out.trim().to_string();
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
+        open.push(id);
+        let mut content = Vec::new();
+        build(children, open, &mut content);
+        open.pop();
+        out.push(wrap(content, Span::NONE));
     }
 }
 
-fn make_inline(fi: &FuzzInline) -> Option<Node> {
-    let text = sanitise(&fi.text)?;
-    let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text);
-    Some(match fi.kind {
-        FuzzInlineKind::Plain => leaf,
-    })
-}
-
-fn make_para_children(inlines: &[FuzzInline]) -> Vec<Node> {
-    inlines.iter().filter_map(make_inline).collect()
-}
-
-fn make_list_item(inlines: &[FuzzInline]) -> Option<Node> {
-    let children = make_para_children(inlines);
-    if children.is_empty() {
-        return None;
+/// Joins text and literal text, which only differ in how they are protected.
+fn describe(inlines: &[Inline], out: &mut String) {
+    for inline in inlines {
+        let (name, children) = match inline {
+            Inline::Text(s, _) | Inline::Nowiki { content: s, .. } => {
+                out.push_str(s);
+                continue;
+            }
+            Inline::Bold(c, _) => ("bold", c),
+            Inline::Italic(c, _) => ("italic", c),
+            Inline::Underline(c, _) => ("underline", c),
+            Inline::Strikethrough(c, _) => ("strikethrough", c),
+            Inline::Superscript(c, _) => ("superscript", c),
+            Inline::Subscript(c, _) => ("subscript", c),
+            Inline::Code(c, _) => ("code", c),
+            Inline::Footnote(c, _) => ("footnote", c),
+            other => panic!("text became {other:?}"),
+        };
+        // Blanks are filtered from the text, so these can't come from it.
+        out.push_str(&format!(" {name}( "));
+        describe(children, out);
+        out.push_str(" ) ");
     }
-    let para = Node::new(node::PARAGRAPH).children(children);
-    Some(Node::new(node::LIST_ITEM).child(para))
 }
 
-fuzz_target!(|blocks: Vec<FuzzBlock>| {
-    let content_nodes: Vec<Node> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            FuzzBlock::Paragraph { inlines } => {
-                let children = make_para_children(inlines);
-                if children.is_empty() {
-                    None
-                } else {
-                    Some(Node::new(node::PARAGRAPH).children(children))
-                }
-            }
-            FuzzBlock::Heading { level, inlines } => {
-                let children = make_para_children(inlines);
-                if children.is_empty() {
-                    return None;
-                }
-                let lvl = i64::from(*level % 6) + 1;
-                Some(Node::new(node::HEADING).prop(prop::LEVEL, lvl).children(children))
-            }
-            FuzzBlock::BulletList { items } => {
-                let list_items: Vec<Node> =
-                    items.iter().filter_map(|i| make_list_item(i)).collect();
-                if list_items.is_empty() {
-                    None
-                } else {
-                    Some(Node::new(node::LIST).prop(prop::ORDERED, false).children(list_items))
-                }
-            }
-            FuzzBlock::OrderedList { items } => {
-                let list_items: Vec<Node> =
-                    items.iter().filter_map(|i| make_list_item(i)).collect();
-                if list_items.is_empty() {
-                    None
-                } else {
-                    Some(Node::new(node::LIST).prop(prop::ORDERED, true).children(list_items))
-                }
-            }
-        })
-        .collect();
-
-    if content_nodes.is_empty() {
+fuzz_target!(|nodes: Vec<FuzzInline>| {
+    let mut inlines = Vec::new();
+    build(&nodes, &mut Vec::new(), &mut inlines);
+    let mut before = String::new();
+    describe(&inlines, &mut before);
+    if before.is_empty() {
         return;
     }
-
-    let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
-
-    let Ok(emit_result) = rescribe_write_dokuwiki::emit(&doc) else {
-        return;
+    let doc = DokuwikiDoc {
+        blocks: vec![Block::Paragraph {
+            inlines,
+            span: Span::NONE,
+        }],
     };
-    let _dokuwiki_for_debug = std::str::from_utf8(&emit_result.value)
-        .unwrap_or("")
-        .to_string();
-
-    let Ok(dokuwiki_str) = std::str::from_utf8(&emit_result.value) else {
-        return;
-    };
-    let Ok(parse_result) = rescribe_read_dokuwiki::parse(dokuwiki_str) else {
-        return;
-    };
-
-    let text_before = extract_text(&doc.content);
-    let text_after = extract_text(&parse_result.value.content);
-
+    let emitted = doc.emit();
+    let (parsed, _) = DokuwikiDoc::parse(&emitted);
+    let mut after = String::new();
+    match parsed.blocks.as_slice() {
+        [Block::Paragraph { inlines, .. }] => describe(inlines, &mut after),
+        blocks => panic!("one paragraph became {blocks:?}"),
+    }
     assert_eq!(
-        text_before,
-        text_after,
-        "DokuWiki roundtrip lost text content\n  before: {text_before:?}\n  after:  {text_after:?}\n  dokuwiki: {_dokuwiki_for_debug:?}"
+        before,
+        after,
+        "emitted as {:?}",
+        String::from_utf8_lossy(&emitted)
     );
 });
-
-fn extract_text(node: &Node) -> String {
-    let mut text = String::new();
-    if node.kind.as_str() == node::TEXT || node.kind.as_str() == node::CODE {
-        if let Some(content) = node.props.get_str(prop::CONTENT) {
-            text.push_str(content);
-        }
-    }
-    for child in &node.children {
-        text.push_str(&extract_text(child));
-    }
-    text
-}

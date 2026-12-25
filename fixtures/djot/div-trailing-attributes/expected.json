@@ -1,0 +1,10 @@
+{
+  "description": "Attributes at the end of a div attach to nothing, and not to the block after the div",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/1", "kind": "raw_block", "props": { "format": "djot", "content": "{.k}\n" } },
+    { "path": "/1", "kind": "paragraph", "props": { "html:class": null } }
+  ]
+}

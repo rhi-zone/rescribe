@@ -1,0 +1,8 @@
+{
+  "description": "HTML character references stand for their character",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "<" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "&" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Two hyphens are an en dash",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "text", "props": { "content": "–" } }
+  ]
+}

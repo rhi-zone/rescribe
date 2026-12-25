@@ -1,0 +1,8 @@
+{
+  "description": "A directive is kept as raw Markua",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "markua", "content": "{frontmatter}" } },
+    { "path": "/1", "kind": "heading" }
+  ]
+}

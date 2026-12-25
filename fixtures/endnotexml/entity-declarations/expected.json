@@ -1,0 +1,9 @@
+{
+  "description": "References to entities declared in the document are replaced with their text; one to an undeclared entity stays as it is. The document type declaration is a raw block",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_block", "props": { "format": "endnotexml" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "By Acme & Co" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "&other; Press" } }
+  ]
+}

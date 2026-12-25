@@ -1,0 +1,15 @@
+{
+  "description": "Line block with an indented line, a continuation line and an empty line",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "line-block" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/0/0/1", "kind": "line_break" },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": "\u00a0\u00a0B is long" } },
+    { "path": "/0/0/3", "kind": "soft_break" },
+    { "path": "/0/0/4", "kind": "text", "props": { "content": "and continued" } },
+    { "path": "/0/0/5", "kind": "line_break" },
+    { "path": "/0/0/6", "kind": "line_break" },
+    { "path": "/0/0/7", "kind": "text", "props": { "content": "C" } }
+  ]
+}

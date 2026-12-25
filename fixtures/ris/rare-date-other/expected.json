@@ -1,0 +1,7 @@
+{
+  "description": "A YYYY/MM/DD/other date is structured and its text is kept",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "date": { "year": 2020, "month": 3, "day": 15 }, "ris:date": "2020/03/15/Spring" }, "children_count": 0 }
+  ]
+}

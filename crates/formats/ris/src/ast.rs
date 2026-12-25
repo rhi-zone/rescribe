@@ -1,83 +1,85 @@
-//! RIS format AST types.
+//! RIS AST types.
 
-use std::collections::HashMap;
+pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-// ── Span / Diagnostic ─────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Span {
-    pub start: usize,
-    pub end: usize,
+/// The line ending a document uses, taken from its first line. Files that mix
+/// line endings are written back with this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LineEnding {
+    #[default]
+    Lf,
+    CrLf,
+    Cr,
 }
 
-impl Span {
-    pub const NONE: Self = Self { start: 0, end: 0 };
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Severity {
-    Warning,
-    Error,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic {
-    pub message: String,
-    pub severity: Severity,
-    pub span: Span,
-}
-
-// ── Error ─────────────────────────────────────────────────────────────────────
-
-#[derive(Debug)]
-pub enum RisError {
-    Invalid(String),
-    UnsupportedFormat(String),
-    Io(std::io::Error),
-}
-
-impl std::fmt::Display for RisError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl LineEnding {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            RisError::Invalid(msg) => write!(f, "Invalid RIS: {}", msg),
-            RisError::UnsupportedFormat(msg) => write!(f, "Unsupported RIS format: {}", msg),
-            RisError::Io(e) => write!(f, "IO error: {}", e),
+            LineEnding::Lf => "\n",
+            LineEnding::CrLf => "\r\n",
+            LineEnding::Cr => "\r",
         }
     }
 }
 
-impl std::error::Error for RisError {}
-
-impl From<std::io::Error> for RisError {
-    fn from(err: std::io::Error) -> Self {
-        RisError::Io(err)
-    }
-}
-
-// ── AST ───────────────────────────────────────────────────────────────────────
-
-/// A parsed RIS document containing bibliography records.
+/// A parsed RIS document.
+///
+/// Blank lines are only kept inside field values.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RisDoc {
     pub entries: Vec<RisEntry>,
+    /// Lines after the last entry that belong to none.
+    pub trailing: Vec<StrayLine>,
+    /// Whether the input starts with a UTF-8 byte order mark.
+    pub bom: bool,
+    pub line_ending: LineEnding,
     pub span: Span,
 }
 
 impl RisDoc {
-    /// Recursively reset all spans to [`Span::NONE`].
-    pub fn strip_spans(&mut self) {
+    /// Reset all spans to [`Span::NONE`].
+    pub fn strip_spans(mut self) -> Self {
         self.span = Span::NONE;
         for entry in &mut self.entries {
-            entry.strip_spans();
+            *entry = std::mem::take(entry).strip_spans();
         }
+        for line in &mut self.trailing {
+            line.span = Span::NONE;
+        }
+        self
     }
 }
 
-/// A single RIS bibliographic entry.
-#[derive(Debug, Clone, PartialEq)]
+/// A non-blank line outside any entry, such as a database's export banner.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StrayLine {
+    pub text: String,
+    pub span: Span,
+}
+
+/// A single RIS bibliographic entry, from `TY` to `ER`.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RisEntry {
+    /// Lines between the previous entry and this one that belong to neither.
+    pub leading: Vec<StrayLine>,
+    /// The value of the `TY` tag.
     pub entry_type: String,
-    pub fields: HashMap<String, Vec<String>>,
+    /// All other fields, in source order.
+    pub fields: Vec<RisField>,
+    /// From the `TY` line to the `ER` line, or to the last field if there is
+    /// no `ER`.
+    pub span: Span,
+}
+
+/// A tag and its value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RisField {
+    /// `[A-Z][A-Z0-9]` other than `TY` and `ER`, or empty for untagged text directly after the `TY`
+    /// line.
+    pub tag: String,
+    /// The text after `XX  - `, verbatim. Following lines that carry no tag
+    /// continue the value, joined with `\n`.
+    pub value: String,
     pub span: Span,
 }
 
@@ -85,147 +87,69 @@ impl RisEntry {
     pub fn new(entry_type: &str) -> Self {
         Self {
             entry_type: entry_type.to_string(),
-            fields: HashMap::new(),
-            span: Span::NONE,
+            ..Self::default()
         }
     }
 
-    /// Recursively reset all spans to [`Span::NONE`].
-    pub fn strip_spans(&mut self) {
+    /// Reset all spans to [`Span::NONE`].
+    pub fn strip_spans(mut self) -> Self {
         self.span = Span::NONE;
+        for line in &mut self.leading {
+            line.span = Span::NONE;
+        }
+        for field in &mut self.fields {
+            field.span = Span::NONE;
+        }
+        self
     }
 
     pub fn add_field(&mut self, tag: &str, value: &str) {
-        self.fields
-            .entry(tag.to_string())
-            .or_default()
-            .push(value.to_string());
+        self.fields.push(RisField {
+            tag: tag.to_string(),
+            value: value.to_string(),
+            span: Span::NONE,
+        });
     }
 
     pub fn get_first(&self, tag: &str) -> Option<&str> {
-        self.fields
-            .get(tag)
-            .and_then(|v| v.first().map(|s| s.as_str()))
+        self.values(tag).next()
     }
 
     pub fn get_all(&self, tag: &str) -> Vec<&str> {
-        self.fields
-            .get(tag)
-            .map(|v| v.iter().map(|s| s.as_str()).collect())
-            .unwrap_or_default()
+        self.values(tag).collect()
     }
 
-    /// Generate a citation key from author and year.
+    fn values(&self, tag: &str) -> impl Iterator<Item = &str> {
+        self.fields
+            .iter()
+            .filter(move |f| f.tag == tag)
+            .map(|f| f.value.as_str())
+    }
+
+    /// The `ID` field, or else a key made of the first author and the year.
     pub fn generate_cite_key(&self) -> String {
-        let author_part = self
-            .get_first("AU")
-            .map(|a| {
-                // Get last name (before comma) and take first 8 chars
-                a.split(',')
-                    .next()
-                    .unwrap_or(a)
+        if let Some(id) = self
+            .get_first("ID")
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            return id.to_string();
+        }
+        let author = self.get_first("AU").or_else(|| self.get_first("A1"));
+        let author = author.map_or_else(
+            || "unknown".to_string(),
+            |author| {
+                let last_name = author.split(',').next().unwrap_or(author);
+                last_name
                     .chars()
                     .filter(|c| c.is_alphanumeric())
                     .take(8)
                     .collect::<String>()
                     .to_lowercase()
-            })
-            .unwrap_or_else(|| "unknown".to_string());
-
-        let year_part = self
-            .get_first("PY")
-            .or_else(|| self.get_first("Y1"))
-            .map(|y| y.split('/').next().unwrap_or(y).to_string())
-            .unwrap_or_default();
-
-        format!("{}{}", author_part, year_part)
-    }
-}
-
-// ── Helper Functions ──────────────────────────────────────────────────────────
-
-/// Map RIS reference types to BibTeX types.
-pub fn ris_type_to_bibtex(ris_type: &str) -> &'static str {
-    match ris_type {
-        "JOUR" => "article",
-        "BOOK" => "book",
-        "CHAP" | "SECT" => "incollection",
-        "CONF" | "CPAPER" => "inproceedings",
-        "THES" => "phdthesis",
-        "RPRT" => "techreport",
-        "MGZN" | "NEWS" => "article",
-        "ELEC" | "WEB" => "online",
-        "COMP" => "software",
-        "DATA" => "dataset",
-        "ABST" | "INPR" | "JFULL" => "article",
-        "EDBOOK" => "book",
-        "GEN" | "CTLG" | "ENCYC" | "DICT" => "misc",
-        "MANSCPT" | "UNPB" => "unpublished",
-        "PAMP" => "booklet",
-        "PAT" => "misc",
-        "SER" => "book",
-        "SLIDE" | "VIDEO" | "SOUND" | "MAP" | "ADVS" | "ART" => "misc",
-        _ => "misc",
-    }
-}
-
-/// Map BibTeX reference types to RIS types.
-pub fn bibtex_type_to_ris(bibtex: &str) -> &'static str {
-    match bibtex.to_lowercase().as_str() {
-        "article" => "JOUR",
-        "book" => "BOOK",
-        "incollection" | "inbook" => "CHAP",
-        "inproceedings" | "conference" => "CONF",
-        "phdthesis" => "THES",
-        "mastersthesis" => "THES",
-        "techreport" => "RPRT",
-        "online" => "ELEC",
-        "software" => "COMP",
-        "dataset" => "DATA",
-        "unpublished" => "UNPB",
-        "booklet" => "PAMP",
-        "proceedings" => "CONF",
-        "manual" => "BOOK",
-        _ => "GEN",
-    }
-}
-
-/// Map BibTeX field names to RIS tags.
-pub fn bibtex_field_to_ris(field: &str) -> Option<&'static str> {
-    match field {
-        "author" => Some("AU"),
-        "title" => Some("TI"),
-        "journal" => Some("JO"),
-        "booktitle" => Some("T2"),
-        "year" => Some("PY"),
-        "volume" => Some("VL"),
-        "number" => Some("IS"),
-        "publisher" => Some("PB"),
-        "address" => Some("CY"),
-        "doi" => Some("DO"),
-        "url" => Some("UR"),
-        "abstract" => Some("AB"),
-        "keywords" => Some("KW"),
-        "isbn" | "issn" => Some("SN"),
-        "edition" => Some("ET"),
-        "note" => Some("N1"),
-        "type" | "key" => None,
-        _ => None,
-    }
-}
-
-/// Map CSL JSON types to RIS types.
-pub fn csl_type_to_ris(csl: &str) -> &'static str {
-    match csl {
-        "article-journal" | "article-magazine" | "article-newspaper" => "JOUR",
-        "book" => "BOOK",
-        "chapter" => "CHAP",
-        "paper-conference" => "CONF",
-        "thesis" => "THES",
-        "report" => "RPRT",
-        "webpage" | "post-weblog" => "ELEC",
-        "software" => "COMP",
-        "dataset" => "DATA",
-        _ => "GEN",
+            },
+        );
+        let date = self.get_first("PY").or_else(|| self.get_first("Y1"));
+        let year = date.and_then(|d| d.split('/').next()).unwrap_or_default();
+        format!("{author}{}", year.trim())
     }
 }

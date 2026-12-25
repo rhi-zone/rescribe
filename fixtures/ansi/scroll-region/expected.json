@@ -1,0 +1,8 @@
+{
+  "description": "Set the scroll region",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "ansi:type": "scroll-region", "ansi:top": 2, "ansi:bottom": 20 } }
+  ]
+}

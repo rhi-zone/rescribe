@@ -1,6 +1,9 @@
 {
-  "description": "Many list items do not cause parser failure",
+  "description": "Ten levels of nested lists",
+  "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "unordered_list" }
+    { "path": "", "children_count": 1 },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "children_count": 1 },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/0/0", "kind": "text", "props": { "content": "level 9" } }
   ]
 }

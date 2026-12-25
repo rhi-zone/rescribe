@@ -1,8 +1,8 @@
 {
-  "description": "Macro with too many arguments does not panic; extra arguments are ignored",
+  "description": "Arguments of .TH past the fifth don't disturb the metadata",
   "category": "adversarial",
-  "metadata": { "title": "MYAPP", "section": "1" },
+  "metadata": { "title": "MYAPP", "section": "1", "date": "2024-01-01", "source": "Source", "manual": "Manual" },
   "assertions": [
-    { "path": "/0", "kind": "heading", "props": { "level": 1 } }
+    { "path": "", "kind": "document", "children_count": 0 }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "description": "<subtitle> in <title-group> converts to HEADING the same as <article-title> but is tagged jats:subtitle so it lands in its own \"subtitle\" metadata key instead of overwriting/merging into \"title\"",
+  "description": "<subtitle> is metadata of its own rather than part of the title",
   "metadata": {
     "title": "Main Title",
     "subtitle": "A Clarifying Subtitle"

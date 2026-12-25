@@ -1,206 +1,257 @@
-//! Streaming-API cross-checks for markua. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! `events()`, `StreamingParser` and the streaming writer of markua against
+//! its tree.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use crate::common::{find_input, fixtures_root};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rescribe_format_api::Emit;
 
-// ---------------------------------------------------------------------------
-// markua: events() is parse()+eager-tree-build-then-walk. `EventIter::new`
-// (re-exported from parse.rs, not events.rs) runs the full recursive-descent
-// `Parser::parse()` before any event is returned (parse.rs:969-985); only the
-// subsequent `Iterator::next()` pull over `expand_block`/`expand_inline` is
-// lazy. So this is the same narrower "Wired" claim as asciidoc/zimwiki: the
-// check validates the AST->event expansion layer.
-// ---------------------------------------------------------------------------
 mod markua_events_check {
     use super::{find_input, fixtures_root};
-    use markua::{Block, Inline, MarkuaDoc, OwnedMarkuaEvent};
-    use std::borrow::Cow;
+    use markua::ast::ListItem;
+    use markua::{Block, Inline, MarkuaDoc, OwnedMarkuaEvent as E};
 
-    /// Reconstruct the exact [`markua::OwnedMarkuaEvent`] sequence `events()`
-    /// must produce for `doc`.
-    ///
-    /// `Block::Figure`/`Inline::FootnoteRef` etc. are handled for
-    /// completeness (an exhaustive match, so a new AST variant breaks the
-    /// build), but `Block::Figure` is never constructed by `parse()` —
-    /// confirmed by reading `crates/formats/markua/src/parse.rs` and
-    /// `emit.rs`, neither of which has any code path building a `Figure`
-    /// from Markua syntax — so it is unreachable via any fixture in this
-    /// check and its ordering (caption before body, settled from
-    /// `expand_block`'s `Block::Figure` arm, parse.rs:1071-1082) is untested
-    /// here.
-    fn markua_ast_to_events(doc: &MarkuaDoc) -> Vec<OwnedMarkuaEvent> {
+    /// The events `events()` must produce for `doc`.
+    fn markua_ast_to_events(doc: &MarkuaDoc) -> Vec<E> {
         let mut out = Vec::new();
-        for b in &doc.blocks {
-            markua_block_events(b, &mut out);
-        }
+        block_events(&doc.blocks, &mut out);
         out
     }
 
-    fn markua_block_events(b: &Block, out: &mut Vec<OwnedMarkuaEvent>) {
-        match b {
-            Block::Paragraph { inlines, .. } => {
-                out.push(OwnedMarkuaEvent::StartParagraph);
-                markua_inline_events(inlines, out);
-                out.push(OwnedMarkuaEvent::EndParagraph);
-            }
-            Block::Heading { level, inlines, .. } => {
-                out.push(OwnedMarkuaEvent::StartHeading { level: *level });
-                markua_inline_events(inlines, out);
-                out.push(OwnedMarkuaEvent::EndHeading);
-            }
-            Block::CodeBlock {
-                content, language, ..
-            } => out.push(OwnedMarkuaEvent::CodeBlock {
-                language: language.clone(),
-                content: Cow::Owned(content.clone()),
-            }),
-            Block::Blockquote { children, .. } => {
-                out.push(OwnedMarkuaEvent::StartBlockquote);
-                for c in children {
-                    markua_block_events(c, out);
-                }
-                out.push(OwnedMarkuaEvent::EndBlockquote);
-            }
-            Block::List { ordered, items, .. } => {
-                out.push(OwnedMarkuaEvent::StartList { ordered: *ordered });
-                for item in items {
-                    out.push(OwnedMarkuaEvent::StartListItem);
-                    for c in item {
-                        markua_block_events(c, out);
-                    }
-                    out.push(OwnedMarkuaEvent::EndListItem);
-                }
-                out.push(OwnedMarkuaEvent::EndList);
-            }
-            Block::Table { rows, .. } => {
-                out.push(OwnedMarkuaEvent::StartTable);
-                for row in rows {
-                    out.push(OwnedMarkuaEvent::StartTableRow);
-                    for cell in &row.cells {
-                        out.push(OwnedMarkuaEvent::StartTableCell);
-                        markua_inline_events(cell, out);
-                        out.push(OwnedMarkuaEvent::EndTableCell);
-                    }
-                    out.push(OwnedMarkuaEvent::EndTableRow);
-                }
-                out.push(OwnedMarkuaEvent::EndTable);
-            }
-            Block::HorizontalRule { .. } => out.push(OwnedMarkuaEvent::HorizontalRule),
-            Block::SpecialBlock {
-                block_type,
-                children,
-                ..
-            } => {
-                out.push(OwnedMarkuaEvent::StartSpecialBlock {
-                    kind: block_type.clone(),
-                });
-                for c in children {
-                    markua_block_events(c, out);
-                }
-                out.push(OwnedMarkuaEvent::EndSpecialBlock);
-            }
-            Block::DefinitionList { items, .. } => {
-                out.push(OwnedMarkuaEvent::StartDefinitionList);
-                for (term, desc) in items {
-                    out.push(OwnedMarkuaEvent::StartDefinitionTerm);
-                    markua_inline_events(term, out);
-                    out.push(OwnedMarkuaEvent::EndDefinitionTerm);
-                    out.push(OwnedMarkuaEvent::StartDefinitionDesc);
-                    for b in desc {
-                        markua_block_events(b, out);
-                    }
-                    out.push(OwnedMarkuaEvent::EndDefinitionDesc);
-                }
-                out.push(OwnedMarkuaEvent::EndDefinitionList);
-            }
-            Block::PageBreak { .. } => out.push(OwnedMarkuaEvent::PageBreak),
-            Block::Figure { caption, body, .. } => {
-                out.push(OwnedMarkuaEvent::StartFigure);
-                if !caption.is_empty() {
-                    out.push(OwnedMarkuaEvent::StartCaption);
-                    markua_inline_events(caption, out);
-                    out.push(OwnedMarkuaEvent::EndCaption);
-                }
-                markua_block_events(body, out);
-                out.push(OwnedMarkuaEvent::EndFigure);
-            }
+    fn block_events(blocks: &[Block], out: &mut Vec<E>) {
+        for block in blocks {
+            block_event(block, out);
         }
     }
 
-    fn markua_inline_events(inlines: &[Inline], out: &mut Vec<OwnedMarkuaEvent>) {
-        for i in inlines {
-            match i {
-                Inline::Text(s, _) => out.push(OwnedMarkuaEvent::Text(Cow::Owned(s.clone()))),
-                Inline::Strong(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartStrong);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndStrong);
-                }
-                Inline::Emphasis(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartEmphasis);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndEmphasis);
-                }
-                Inline::Strikethrough(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartStrikethrough);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndStrikethrough);
-                }
-                Inline::Subscript(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartSubscript);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndSubscript);
-                }
-                Inline::Superscript(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartSuperscript);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndSuperscript);
-                }
-                Inline::Underline(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartUnderline);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndUnderline);
-                }
-                Inline::SmallCaps(c, _) => {
-                    out.push(OwnedMarkuaEvent::StartSmallCaps);
-                    markua_inline_events(c, out);
-                    out.push(OwnedMarkuaEvent::EndSmallCaps);
-                }
-                Inline::Code(s, _) => out.push(OwnedMarkuaEvent::InlineCode(Cow::Owned(s.clone()))),
-                Inline::Link { url, children, .. } => {
-                    out.push(OwnedMarkuaEvent::StartLink { url: url.clone() });
-                    markua_inline_events(children, out);
-                    out.push(OwnedMarkuaEvent::EndLink);
-                }
-                Inline::Image { url, alt, .. } => out.push(OwnedMarkuaEvent::Image {
-                    url: url.clone(),
-                    alt: alt.clone(),
-                }),
-                Inline::LineBreak(_) => out.push(OwnedMarkuaEvent::LineBreak),
-                Inline::SoftBreak(_) => out.push(OwnedMarkuaEvent::SoftBreak),
-                Inline::FootnoteRef { content, .. } => {
-                    out.push(OwnedMarkuaEvent::StartFootnoteRef);
-                    markua_inline_events(content, out);
-                    out.push(OwnedMarkuaEvent::EndFootnoteRef);
-                }
-                Inline::IndexTerm { term, .. } => {
-                    out.push(OwnedMarkuaEvent::IndexTerm { term: term.clone() })
-                }
-                Inline::MathInline { content, .. } => out.push(OwnedMarkuaEvent::MathInline {
-                    content: content.clone(),
-                }),
+    fn item_events(item: &ListItem, out: &mut Vec<E>) {
+        if item.preceded_by_blank {
+            out.push(E::BlankLine);
+        }
+        out.push(E::StartListItem {
+            number: item.number,
+        });
+        for (i, child) in item.children.iter().enumerate() {
+            if item.gaps.contains(&i) {
+                out.push(E::BlankLine);
             }
+            block_event(child, out);
+        }
+        out.push(E::EndListItem);
+    }
+
+    fn block_event(block: &Block, out: &mut Vec<E>) {
+        match block.clone() {
+            Block::Paragraph { inlines, .. } => {
+                out.push(E::StartParagraph);
+                inline_events(&inlines, out);
+                out.push(E::EndParagraph);
+            }
+            Block::Heading {
+                level,
+                setext,
+                inlines,
+                ..
+            } => {
+                out.push(E::StartHeading { level, setext });
+                inline_events(&inlines, out);
+                out.push(E::EndHeading);
+            }
+            Block::CodeBlock {
+                content,
+                language,
+                meta,
+                fence,
+                ..
+            } => out.push(E::CodeBlock {
+                language,
+                meta,
+                fence,
+                content: content.into(),
+            }),
+            Block::HtmlBlock { content, .. } => out.push(E::HtmlBlock(content.into())),
+            Block::Blockquote {
+                form,
+                attributes,
+                children,
+                ..
+            } => {
+                out.push(E::StartBlockquote { form, attributes });
+                block_events(&children, out);
+                out.push(E::EndBlockquote);
+            }
+            Block::SpecialBlock {
+                block_type,
+                form,
+                attributes,
+                children,
+                ..
+            } => {
+                out.push(E::StartSpecialBlock {
+                    kind: block_type,
+                    form,
+                    attributes,
+                });
+                block_events(&children, out);
+                out.push(E::EndSpecialBlock);
+            }
+            Block::List {
+                ordered,
+                marker,
+                items,
+                ..
+            } => {
+                out.push(E::StartList { ordered, marker });
+                for item in &items {
+                    item_events(item, out);
+                }
+                out.push(E::EndList);
+            }
+            Block::DefinitionList { items, .. } => {
+                out.push(E::StartDefinitionList);
+                for item in &items {
+                    out.push(E::StartDefinitionTerm);
+                    inline_events(&item.term, out);
+                    out.push(E::EndDefinitionTerm);
+                    for definition in &item.definitions {
+                        out.push(E::StartDefinitionDesc);
+                        block_events(&definition.children, out);
+                        out.push(E::EndDefinitionDesc);
+                    }
+                }
+                out.push(E::EndDefinitionList);
+            }
+            Block::FootnoteDefinition {
+                label,
+                endnote,
+                children,
+                ..
+            } => {
+                out.push(E::StartFootnoteDefinition { label, endnote });
+                block_events(&children, out);
+                out.push(E::EndFootnoteDefinition);
+            }
+            Block::LinkDefinition {
+                label, url, title, ..
+            } => out.push(E::LinkDefinition { label, url, title }),
+            Block::Table {
+                alignments, rows, ..
+            } => {
+                out.push(E::StartTable { alignments });
+                for (i, row) in rows.iter().enumerate() {
+                    out.push(E::StartTableRow { header: i == 0 });
+                    for cell in &row.cells {
+                        out.push(E::StartTableCell);
+                        inline_events(&cell.inlines, out);
+                        out.push(E::EndTableCell);
+                    }
+                    out.push(E::EndTableRow);
+                }
+                out.push(E::EndTable);
+            }
+            Block::HorizontalRule { marker, .. } => out.push(E::HorizontalRule { marker }),
+            Block::PageBreak { .. } => out.push(E::PageBreak),
+            Block::Directive {
+                keyword, argument, ..
+            } => out.push(E::Directive { keyword, argument }),
+            Block::AttributeList {
+                attributes,
+                attached,
+                ..
+            } => out.push(E::BlockAttributes {
+                attributes,
+                attached,
+            }),
+            Block::Settings { content, .. } => out.push(E::Settings { content }),
+            Block::MalformedBraces { content, .. } => out.push(E::MalformedBraces { content }),
+            Block::QuizItem { kind, inlines, .. } => {
+                out.push(E::StartQuizItem { kind });
+                inline_events(&inlines, out);
+                out.push(E::EndQuizItem);
+            }
+            Block::QuizHint { children, .. } => {
+                out.push(E::StartQuizHint);
+                block_events(&children, out);
+                out.push(E::EndQuizHint);
+            }
+            Block::WrittenAnswer { children, .. } => {
+                out.push(E::StartWrittenAnswer);
+                block_events(&children, out);
+                out.push(E::EndWrittenAnswer);
+            }
+            Block::QuizAnswer {
+                points, content, ..
+            } => out.push(E::QuizAnswer { points, content }),
+        }
+    }
+
+    fn inline_events(inlines: &[Inline], out: &mut Vec<E>) {
+        for inline in inlines {
+            let (start, children, end) = match inline.clone() {
+                Inline::Strong {
+                    delimiter,
+                    children,
+                    ..
+                } => (E::StartStrong { delimiter }, children, E::EndStrong),
+                Inline::Emphasis {
+                    delimiter,
+                    children,
+                    ..
+                } => (E::StartEmphasis { delimiter }, children, E::EndEmphasis),
+                Inline::Underline(c, _) => (E::StartUnderline, c, E::EndUnderline),
+                Inline::Strikethrough(c, _) => (E::StartStrikethrough, c, E::EndStrikethrough),
+                Inline::Subscript(c, _) => (E::StartSubscript, c, E::EndSubscript),
+                Inline::Superscript(c, _) => (E::StartSuperscript, c, E::EndSuperscript),
+                Inline::Span(c, _) => (E::StartSpan, c, E::EndSpan),
+                Inline::Link {
+                    url,
+                    title,
+                    children,
+                    ..
+                } => (E::StartLink { url, title }, children, E::EndLink),
+                Inline::Image {
+                    url, title, alt, ..
+                } => (E::StartImage { url, title }, alt, E::EndImage),
+                Inline::Reference {
+                    label,
+                    form,
+                    image,
+                    children,
+                    ..
+                } => (
+                    E::StartReference { label, form, image },
+                    children,
+                    E::EndReference,
+                ),
+                other => {
+                    out.push(leaf_event(other));
+                    continue;
+                }
+            };
+            out.push(start);
+            inline_events(&children, out);
+            out.push(end);
+        }
+    }
+
+    fn leaf_event(inline: Inline) -> E {
+        match inline {
+            Inline::Text(text, _) => E::Text(text.into()),
+            Inline::Code(code, _) => E::InlineCode(code.into()),
+            Inline::Html(html, _) => E::InlineHtml(html.into()),
+            Inline::Math {
+                content, format, ..
+            } => E::Math { content, format },
+            Inline::Autolink { url, email, .. } => E::Autolink { url, email },
+            Inline::FootnoteRef { label, endnote, .. } => E::FootnoteRef { label, endnote },
+            Inline::AttributeList { attributes, .. } => E::InlineAttributes { attributes },
+            Inline::Emoji(name, _) => E::Emoji { name },
+            Inline::Blank { length, .. } => E::Blank { length },
+            Inline::Substitution(substitution, _) => E::Substitution(substitution),
+            Inline::LineBreak { backslash, .. } => E::LineBreak { backslash },
+            Inline::SoftBreak(_) => E::SoftBreak,
+            other => panic!("{other:?} has children"),
         }
     }
 
@@ -218,15 +269,14 @@ mod markua_events_check {
                 continue;
             };
             let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-            let (doc, _diags) = markua::parse_str(&input);
+            let (doc, _) = markua::parse_str(&input);
             let expected = markua_ast_to_events(&doc);
-            let actual: Vec<OwnedMarkuaEvent> =
-                markua::events_str(&input).map(|e| e.into_owned()).collect();
+            let actual: Vec<E> = markua::events_str(&input).map(|e| e.into_owned()).collect();
             checked += 1;
             if expected != actual {
                 let at = expected
                     .iter()
-                    .zip(actual.iter())
+                    .zip(&actual)
                     .position(|(a, b)| a != b)
                     .unwrap_or(expected.len().min(actual.len()));
                 failures.push(format!(
@@ -252,12 +302,6 @@ mod markua_events_check {
 
 /// `StreamingParser` fed a markua fixture under an adversarial chunking must
 /// deliver the same event sequence `events()` delivers over the whole input.
-/// `markua::batch::StreamingParser::feed()` is REAL incremental
-/// block-boundary segmentation (fenced-code-aware `feed_line`, batch.rs:108-
-/// 152), like xwiki's and muse-fmt's (both fixed 2026-07-31) —
-/// `emit_block()` re-parses each accumulated block via `crate::events::events()`,
-/// the same architecture (and bug class) already tracked for
-/// org/rst/asciidoc/zimwiki.
 #[test]
 fn markua_streaming_parser_matches_events_under_adversarial_chunking() {
     let root = fixtures_root().join("markua");
@@ -305,17 +349,8 @@ fn markua_streaming_parser_matches_events_under_adversarial_chunking() {
     assert_or_known_failure("markua", "streaming_parser", result);
 }
 
-/// `markua::writer::Writer::write_event()` only pushes to a `Vec`
-/// (crates/formats/markua/src/writer.rs:40-42); `finish()` reconstructs the
-/// AST via `events_to_doc`/`DocBuilder` and calls `emit::emit` once
-/// (writer.rs:45-50). Content round-trips correctly for every fixture
-/// (checked below — `MarkuaDoc::title`/`author`/`description` are always
-/// `None` regardless of path: `parse()` itself never populates them from any
-/// Markua syntax, confirmed by reading `parse.rs`'s `pub fn parse`, which
-/// hardcodes `title: None, author: None, description: None` unconditionally
-/// — so the `DocBuilder::finish` hardcoding the same is not a reachable
-/// divergence via any fixture). An incrementality probe shows zero bytes
-/// reach the sink before `finish()`.
+/// The streaming writer must write what `emit()` does, and write finished
+/// blocks before `finish()`.
 #[test]
 fn markua_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
     let root = fixtures_root().join("markua");
@@ -331,7 +366,7 @@ fn markua_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
             continue;
         };
         let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = markua::parse_str(&input);
+        let (doc, _) = markua::parse_str(&input);
         let built = String::from_utf8(doc.emit()).expect("emit output is UTF-8");
 
         let mut w = markua::Writer::new(Vec::<u8>::new());
@@ -343,7 +378,7 @@ fn markua_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
 
         if built != streamed && result.is_ok() {
             result = Err(format!(
-                "streaming Writer diverged from build() for fixture {name}:\n  build():  \
+                "streaming Writer diverged from emit() for fixture {name}:\n  emit():   \
                  {built:?}\n  streamed: {streamed:?}"
             ));
         }
@@ -356,24 +391,19 @@ fn markua_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
     if result.is_ok() {
         let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
         let mut w = markua::Writer::new(ObservableSink(observed.clone()));
-        w.write_event(markua::OwnedMarkuaEvent::StartHeading { level: 1 });
-        w.write_event(markua::OwnedMarkuaEvent::Text("Hello".to_string().into()));
+        w.write_event(markua::OwnedMarkuaEvent::StartHeading {
+            level: 1,
+            setext: false,
+        });
+        w.write_event(markua::OwnedMarkuaEvent::Text("Hello".into()));
         w.write_event(markua::OwnedMarkuaEvent::EndHeading);
         w.write_event(markua::OwnedMarkuaEvent::StartParagraph);
-        w.write_event(markua::OwnedMarkuaEvent::Text("World".to_string().into()));
+        w.write_event(markua::OwnedMarkuaEvent::Text("World".into()));
         w.write_event(markua::OwnedMarkuaEvent::EndParagraph);
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
-            result = Err(
-                "Writer wrote zero bytes to the sink after 6 complete write_event() calls (a \
-                 full heading + paragraph) and before finish() — markua::writer::Writer buffers \
-                 all events into a Vec<OwnedMarkuaEvent> and only reconstructs the AST + calls \
-                 emit::emit() inside finish() (crates/formats/markua/src/writer.rs:40-50), so it \
-                 is not a genuine incremental streaming writer despite content round-tripping \
-                 correctly"
-                    .to_string(),
-            );
+            result = Err("Writer wrote nothing before finish()".to_string());
         }
     }
     assert_or_known_failure("markua", "streaming_writer", result);

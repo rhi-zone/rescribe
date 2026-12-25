@@ -1,11 +1,7 @@
 {
-  "description": "@-delimited code block produces an at_code_block node",
+  "description": "Text between lines with only @ is a code block",
+  "category": "happy",
   "assertions": [
-    {
-      "path": "/0",
-      "kind": "at_code_block",
-      "props": { "content": "foo bar\nbaz" },
-      "children_count": 0
-    }
+    { "path": "/0", "kind": "code_block", "props": { "content": "foo bar\nbaz", "haddock:block": "fenced" }, "children_count": 0 }
   ]
 }

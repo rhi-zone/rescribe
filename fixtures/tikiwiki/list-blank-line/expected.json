@@ -1,0 +1,8 @@
+{
+  "description": "A blank line does not end a list (Tiki 27 and later)",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true }, "children_count": 2 },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

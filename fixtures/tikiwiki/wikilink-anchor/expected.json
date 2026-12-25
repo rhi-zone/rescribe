@@ -1,0 +1,8 @@
+{
+  "description": "Wiki link to an anchor",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "Page#part", "tikiwiki:anchor": "part" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "see" } }
+  ]
+}

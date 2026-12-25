@@ -1,405 +1,222 @@
-//! Chunk-driven (batch) ANSI parser.
+//! Chunk-driven parsing: feed input in pieces of any size.
 //!
-//! Feed input in arbitrarily-sized chunks with [`StreamingParser::feed`], then
-//! call [`StreamingParser::finish`] to deliver all events to the handler.
+//! Both parsers hold only the bytes of the event that isn't finished yet: text
+//! up to the next control character, or an escape sequence. That is at most the
+//! chunk just fed and about 64 KiB. Longer text and control strings are delivered
+//! in parts. Any other escape sequence that long is malformed: its first 64 KiB
+//! are a raw escape, and what follows is read as text.
 //!
-//! # Memory model
-//!
-//! ANSI escape sequences are self-contained within a few bytes, so the
-//! streaming parser only needs to buffer an incomplete escape sequence at
-//! chunk boundaries.  Memory usage is O(longest escape sequence), which is
-//! effectively O(1) for well-formed input.
-//!
-//! [`BatchParser`] buffers all input until `finish()` and is O(full input).
-//!
-//! # Example — AST style
-//! ```no_run
-//! use ansi_fmt::batch::BatchParser;
-//!
-//! let mut p = BatchParser::new();
-//! p.feed(b"\x1b[1mHello\x1b[0m");
-//! let (doc, diags) = p.finish();
 //! ```
-//!
-//! # Example — event callback style
-//! ```no_run
-//! use ansi_fmt::batch::{StreamingParser, Handler};
 //! use ansi_fmt::OwnedEvent;
+//! use ansi_fmt::batch::StreamingParser;
 //!
 //! let mut events = Vec::new();
 //! let mut p = StreamingParser::new(|ev: OwnedEvent| events.push(ev));
-//! p.feed(b"\x1b[1mHello\x1b[0m");
+//! p.feed(b"\x1b[1mHel");
+//! p.feed(b"lo\x1b[0m");
 //! p.finish();
+//! assert_eq!(events.len(), 3);
 //! ```
 
-use crate::ast::{AnsiDoc, Diagnostic, Style};
-use crate::events::OwnedEvent;
+use crate::ast::{AnsiDoc, Diagnostic};
+use crate::events::{EventSink, OwnedEvent};
+use crate::parse::AstBuilder;
+use crate::scan::Scanner;
 
-/// Chunk-driven ANSI parser that returns the full AST on finish.
-#[derive(Default)]
+pub use rescribe_format_api::Handler;
+
+/// Chunk-driven parser that returns the AST on finish.
+#[derive(Debug, Default)]
 pub struct BatchParser {
-    buf: Vec<u8>,
+    unfinished: Vec<u8>,
+    builder: AstBuilder,
 }
 
 impl BatchParser {
     pub fn new() -> Self {
-        BatchParser { buf: Vec::new() }
+        Self::default()
     }
 
-    /// Feed a chunk of input bytes.
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        self.unfinished.extend_from_slice(chunk);
+        let consumed = self.builder.advance(&self.unfinished, false);
+        self.unfinished.drain(..consumed);
     }
 
-    /// Finish parsing and return the AST.
-    pub fn finish(self) -> (AnsiDoc, Vec<Diagnostic>) {
-        crate::parse::parse(&self.buf)
+    pub fn finish(mut self) -> (AnsiDoc, Vec<Diagnostic>) {
+        self.builder.advance(&self.unfinished, true);
+        self.builder.finish()
     }
 }
 
-pub use rescribe_format_api::Handler;
-
-/// Chunked streaming ANSI parser that delivers events to a [`Handler`].
-///
-/// Memory: O(largest escape sequence) for well-formed input.
+/// Chunk-driven parser that passes each event to a [`Handler`] as soon as its
+/// end is known.
 pub struct StreamingParser<H: Handler<OwnedEvent>> {
     handler: H,
-    buf: Vec<u8>,
-    /// Running SGR style, persisted across `drain_complete()`/`finish()`
-    /// calls. `drain_complete()` builds a brand-new `EventIter` over just
-    /// the newly-safe-to-parse prefix on every call, so without carrying
-    /// this forward by hand, the running style would silently reset to
-    /// `Style::default()` on every call — losing color/bold/etc. state
-    /// across a chunk boundary that falls between an SGR sequence and the
-    /// text it colors.
-    style: Style,
-    /// Accumulates a run of adjacent `Text` events (same style) across
-    /// possibly multiple `drain_complete()` calls, flushed as one merged
-    /// `Text` event whenever a non-`Text` event is about to be dispatched,
-    /// the style changes, or at a definite end of input. Without this, a
-    /// fresh `EventIter` per `drain_complete()` call means fine-grained
-    /// chunking (e.g. single-byte) fragments what should be one text run
-    /// into one `Text` event per call — found as a second, previously
-    /// masked bug while fixing the style-persistence one above (both
-    /// reproduce on fixture adv-unknown-sgr under "single_byte" chunking,
-    /// but this one is unrelated to SGR/style at all: it reproduces even
-    /// with an unchanging empty style throughout).
-    pending_text: Option<(String, Style)>,
+    unfinished: Vec<u8>,
+    scanner: Scanner,
 }
 
 impl<H: Handler<OwnedEvent>> StreamingParser<H> {
-    /// Create a new `StreamingParser` that delivers events to `handler`.
     pub fn new(handler: H) -> Self {
         StreamingParser {
             handler,
-            buf: Vec::new(),
-            style: Style::default(),
-            pending_text: None,
+            unfinished: Vec::new(),
+            scanner: Scanner::default(),
         }
     }
 
-    /// Feed a chunk of bytes.  May call `handler.handle()` zero or more times.
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
-        self.drain_complete();
+        self.unfinished.extend_from_slice(chunk);
+        self.advance(false);
     }
 
-    /// Try to emit events for all complete sequences in `self.buf`.
-    fn drain_complete(&mut self) {
-        // Find the last position that might be the start of an incomplete
-        // escape sequence.  Everything before it is safe to parse.
-        let safe_end = find_safe_boundary(&self.buf);
-        if safe_end == 0 {
-            return;
-        }
-
-        let to_parse: Vec<u8> = self.buf.drain(..safe_end).collect();
-        let mut iter = crate::events::EventIter::new_with_style(&to_parse, self.style.clone());
-        for event in &mut iter {
-            self.dispatch(event.into_owned());
-        }
-        self.style = iter.current_style();
-    }
-
-    /// Dispatch one event, merging it into the pending text run if it's a
-    /// same-style `Text` event, or flushing that run first otherwise.
-    fn dispatch(&mut self, event: OwnedEvent) {
-        if let OwnedEvent::Text { text, style } = &event {
-            match &mut self.pending_text {
-                Some((acc, pending_style)) if *pending_style == *style => {
-                    acc.push_str(text);
-                    return;
-                }
-                _ => {
-                    self.flush_pending_text();
-                    self.pending_text = Some((text.clone().into_owned(), style.clone()));
-                    return;
-                }
-            }
-        }
-        self.flush_pending_text();
-        self.handler.handle(event);
-    }
-
-    /// Dispatch the accumulated text run (if any) as one `Text` event.
-    fn flush_pending_text(&mut self) {
-        if let Some((text, style)) = self.pending_text.take() {
-            self.handler.handle(OwnedEvent::Text {
-                text: text.into(),
-                style,
-            });
-        }
-    }
-
-    /// Flush any remaining input and deliver final events.
     pub fn finish(mut self) {
-        if !self.buf.is_empty() {
-            let remaining = std::mem::take(&mut self.buf);
-            let mut iter = crate::events::EventIter::new_with_style(&remaining, self.style.clone());
-            for event in &mut iter {
-                self.dispatch(event.into_owned());
-            }
-        }
-        self.flush_pending_text();
-    }
-}
-
-/// Find the byte offset up to which the buffer can be safely parsed.
-/// Returns 0 if the entire buffer might be an incomplete escape sequence.
-fn find_safe_boundary(buf: &[u8]) -> usize {
-    if buf.is_empty() {
-        return 0;
+        self.advance(true);
     }
 
-    // If the last byte is ESC, it might be the start of an escape sequence.
-    // Walk backwards to find the last ESC.
-    let mut naive_end = buf.len();
-    let mut i = buf.len();
-    while i > 0 {
-        i -= 1;
-        if buf[i] == 0x1b {
-            // Check if this ESC starts a potentially incomplete sequence.
-            // If there are enough bytes after it to form a complete sequence,
-            // include it.  Otherwise, this is the boundary.
-            naive_end = if is_complete_escape(&buf[i..]) {
-                buf.len()
-            } else {
-                i
-            };
-            break;
+    fn advance(&mut self, eof: bool) {
+        let mut consumed = 0;
+        while let Some((event, len)) =
+            EventSink::scan(&mut self.scanner, &self.unfinished[consumed..], eof)
+        {
+            self.handler.handle(event.into_owned());
+            consumed += len;
         }
-    }
-
-    truncate_before_unclosed_osc8_hyperlink(buf, naive_end)
-}
-
-/// `EventIter::parse_osc_event` (events.rs) treats a complete OSC 8
-/// hyperlink *opening* sequence (`ESC ] 8 ; ; <url> <BEL|ST>`, non-empty
-/// `<url>`) together with everything up to its matching closing OSC 8
-/// sequence (`ESC ] 8 ; ; <BEL|ST>` — or, per its own forward-scan, *any*
-/// later complete `ESC ]8;...` sequence, open or close) as one atomic
-/// `Hyperlink` token. `naive_end` above has no concept of that pairing: a
-/// complete opening sequence with nothing after it yet is, on its own, a
-/// complete escape sequence, so the naive last-ESC check calls it a safe
-/// boundary. Parsing just that opening sequence in isolation then makes
-/// `EventIter` scan for a close, find none within the truncated slice, and
-/// return a `Hyperlink` event with whatever (possibly empty) text it
-/// collected before hitting the slice's end — instead of buffering through
-/// to the real close.
-///
-/// This scans `buf[..naive_end]` for a complete OSC 8 opening sequence with
-/// no matching closer yet within that same prefix, and if found, moves the
-/// boundary back to that opening sequence's own `ESC` byte — deferring
-/// everything from there on until a future call (once more input,
-/// including the close, has arrived) sees the whole span at once.
-fn truncate_before_unclosed_osc8_hyperlink(buf: &[u8], naive_end: usize) -> usize {
-    let mut pos = 0;
-    let mut pending_open: Option<usize> = None;
-    while pos < naive_end {
-        if buf[pos] != 0x1b || pos + 1 >= naive_end || buf[pos + 1] != b']' {
-            pos += 1;
-            continue;
-        }
-        // Complete OSC sequence starting at `pos`: find its terminator
-        // (BEL or ST) within `buf[..naive_end]`.
-        let content_start = pos + 2;
-        let mut j = content_start;
-        let mut terminator_end = None;
-        while j < naive_end {
-            if buf[j] == 0x07 {
-                terminator_end = Some(j + 1);
-                break;
-            }
-            if buf[j] == 0x1b && j + 1 < naive_end && buf[j + 1] == b'\\' {
-                terminator_end = Some(j + 2);
-                break;
-            }
-            j += 1;
-        }
-        let Some(end) = terminator_end else {
-            // An incomplete OSC sequence within the naive-safe prefix can
-            // only happen at the very end of it (an earlier one would have
-            // been the "last ESC" naive_end itself was computed from), so
-            // there is nothing more to scan.
-            break;
-        };
-        let content = &buf[content_start..j];
-        let is_osc8 = content.starts_with(b"8;");
-        if is_osc8 {
-            if pending_open.is_some() {
-                // Any later complete OSC 8 sequence (open or close) ends
-                // the pending one's link-text scan, matching
-                // parse_osc_event's own forward-scan termination rule.
-                pending_open = None;
-            } else {
-                let has_url = content.strip_prefix(b"8;").is_some_and(|rest| {
-                    rest.iter()
-                        .position(|&b| b == b';')
-                        .is_some_and(|semi| !rest[semi + 1..].is_empty())
-                });
-                if has_url {
-                    pending_open = Some(pos);
-                }
-            }
-        }
-        pos = end;
-    }
-    pending_open.unwrap_or(naive_end)
-}
-
-/// Check if an escape sequence starting at `data[0]` is complete.
-fn is_complete_escape(data: &[u8]) -> bool {
-    if data.is_empty() || data[0] != 0x1b {
-        return true;
-    }
-    if data.len() < 2 {
-        return false;
-    }
-    match data[1] {
-        b'[' => {
-            // CSI: need digits/semicolons then an alpha terminator.
-            let mut j = 2;
-            // Skip '?' prefix.
-            if j < data.len() && data[j] == b'?' {
-                j += 1;
-            }
-            while j < data.len() && (data[j].is_ascii_digit() || data[j] == b';' || data[j] == b':')
-            {
-                j += 1;
-            }
-            // Need a terminator byte.
-            j < data.len() && data[j].is_ascii_alphabetic()
-        }
-        b']' => {
-            // OSC: need BEL or ST terminator.
-            for j in 2..data.len() {
-                if data[j] == 0x07 {
-                    return true;
-                }
-                if data[j] == 0x1b && j + 1 < data.len() && data[j + 1] == b'\\' {
-                    return true;
-                }
-            }
-            false
-        }
-        b'(' | b')' => data.len() >= 3,
-        b'7' | b'8' => true,
-        _ => true, // Unknown — treat as complete.
-    }
-}
-
-/// Chunk-driven ANSI parser that delivers events to a callback on finish.
-pub struct BatchSink<F: FnMut(OwnedEvent)> {
-    buf: Vec<u8>,
-    callback: F,
-}
-
-impl<F: FnMut(OwnedEvent)> BatchSink<F> {
-    pub fn new(callback: F) -> Self {
-        BatchSink {
-            buf: Vec::new(),
-            callback,
-        }
-    }
-
-    /// Feed a chunk of input bytes.
-    pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
-    }
-
-    /// Finish parsing and deliver all events to the callback.
-    pub fn finish(mut self) {
-        for event in crate::events::events(&self.buf) {
-            (self.callback)(event.into_owned());
-        }
+        self.unfinished.drain(..consumed);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{StringKind, StringPart};
+    use crate::events::{Event, events};
+    use crate::parse::parse;
+    use crate::scan::MAX_PENDING;
+
+    const SAMPLE: &str = "é日本\x1b[1;38:2::1:2:3mb\r\n\rc\x1b]8;;http://é\x1b\\x\x1b]8;;\x07\
+        \x1b[ q\x1b(B\x1bP1$r\x1b\\\x1b]0;unterminated\x1b[3";
 
     #[test]
-    fn test_batch_parser_basic() {
-        let mut p = BatchParser::new();
-        p.feed(b"\x1b[1mHello\x1b[0m");
-        let (doc, diags) = p.finish();
-        assert!(diags.is_empty());
-        assert!(!doc.nodes.is_empty());
-    }
-
-    #[test]
-    fn test_batch_parser_split_chunks() {
-        let mut p = BatchParser::new();
-        for b in b"\x1b[1mHello\x1b[0m" {
-            p.feed(std::slice::from_ref(b));
+    fn chunk_boundaries_do_not_show() {
+        let mut input = SAMPLE.as_bytes().to_vec();
+        input.splice(3..3, *b"\xff\xe6\x97");
+        let expected: Vec<OwnedEvent> = events(&input).map(|e| e.into_owned()).collect();
+        for size in 1..=input.len() {
+            let mut streamed = Vec::new();
+            let mut p = StreamingParser::new(|e| streamed.push(e));
+            let mut batch = BatchParser::new();
+            for chunk in input.chunks(size) {
+                p.feed(chunk);
+                batch.feed(chunk);
+            }
+            p.finish();
+            assert_eq!(streamed, expected, "chunks of {size}");
+            assert_eq!(batch.finish(), parse(&input), "chunks of {size}");
         }
-        let (doc, _) = p.finish();
-        assert!(!doc.nodes.is_empty());
     }
 
-    #[test]
-    fn test_streaming_parser_events() {
-        let mut evs = Vec::new();
-        let mut p = StreamingParser::new(|ev| evs.push(ev));
-        p.feed(b"\x1b[1mHello\x1b[0m");
-        p.finish();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::Text { text, .. } if text == "Hello"))
-        );
-    }
-
-    #[test]
-    fn test_streaming_parser_split_chunks() {
-        let mut evs: Vec<OwnedEvent> = Vec::new();
-        let mut p = StreamingParser::new(|ev| evs.push(ev));
-        for b in b"\x1b[1mHello\x1b[0m" {
-            p.feed(std::slice::from_ref(b));
+    /// Feed `prefix`, then `filler` for well past the limit, checking all along
+    /// that what the parser holds is bounded.
+    fn feed_endlessly(prefix: &str, filler: &str) {
+        let filler = filler.repeat(1000);
+        let mut input = prefix.as_bytes().to_vec();
+        let mut streamed = Vec::new();
+        let mut p = StreamingParser::new(|e| streamed.push(e));
+        let mut batch = BatchParser::new();
+        p.feed(prefix.as_bytes());
+        batch.feed(prefix.as_bytes());
+        while input.len() < 3 * MAX_PENDING {
+            input.extend_from_slice(filler.as_bytes());
+            p.feed(filler.as_bytes());
+            batch.feed(filler.as_bytes());
+            let limit = MAX_PENDING + filler.len();
+            assert!(p.unfinished.len() <= limit, "{prefix:?}");
+            assert!(batch.unfinished.len() <= limit, "{prefix:?}");
         }
         p.finish();
-        // When fed byte-by-byte, text may arrive in multiple fragments.
-        // Concatenate all text events and check the result.
-        let text: String = evs
-            .iter()
-            .filter_map(|e| match e {
-                OwnedEvent::Text { text, .. } => Some(text.as_ref()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(text, "Hello");
+        let expected: Vec<OwnedEvent> = events(&input).map(|e| e.into_owned()).collect();
+        assert!(streamed == expected, "{prefix:?}");
+        let (doc, diagnostics) = batch.finish();
+        assert!((doc.clone(), diagnostics) == parse(&input), "{prefix:?}");
+        assert!(crate::emit::emit(&doc) == input, "{prefix:?}");
     }
 
     #[test]
-    fn test_batch_sink_events() {
-        let mut events = Vec::new();
-        let mut sink = BatchSink::new(|ev| events.push(ev));
-        sink.feed(b"\x1b[1mHello\x1b[0m");
-        sink.finish();
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, OwnedEvent::Text { text, .. } if text == "Hello"))
-        );
+    fn nothing_is_held_back_without_limit() {
+        for prefix in ["\x1b]", "\x1bP", "\x1bX", "\x1b^", "\x1b_", ""] {
+            feed_endlessly(prefix, "text\n");
+            feed_endlessly(prefix, "é");
+        }
+        feed_endlessly("\x1b[", "1;");
+        feed_endlessly("\x1b[", " ");
+        feed_endlessly("\x1b", " ");
+    }
+
+    #[test]
+    fn a_stray_introducer_does_not_hide_the_text_after_it() {
+        let line = "a line of a log\n";
+        let input = format!("\x1b]{}", line.repeat(MAX_PENDING / line.len() - 1));
+        let events: Vec<_> = events(input.as_bytes()).collect();
+        assert_eq!(events[0], Event::RawEscape("\x1b]".into()));
+        assert!(matches!(&events[1], Event::Text { text, .. } if text == "a line of a log"));
+    }
+
+    #[test]
+    fn a_long_control_string_comes_in_parts() {
+        for (introducer, kind) in [
+            (']', StringKind::Osc),
+            ('P', StringKind::Dcs),
+            ('X', StringKind::Sos),
+            ('^', StringKind::Pm),
+            ('_', StringKind::Apc),
+        ] {
+            let parts = |input: &str| -> Vec<(usize, StringPart)> {
+                events(input.as_bytes())
+                    .filter_map(|e| match e {
+                        Event::ControlString {
+                            kind: found,
+                            data,
+                            part,
+                        } => {
+                            assert_eq!(found, kind);
+                            Some((data.len(), part))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let data = |len: usize| format!("\x1b{introducer}{}", "q".repeat(len - 2));
+            assert_eq!(
+                parts(&format!("{}\x1b\\", data(MAX_PENDING))),
+                [(MAX_PENDING + 2, StringPart::Whole)]
+            );
+            assert_eq!(
+                parts(&format!("{}\x1b\\", data(2 * MAX_PENDING + 1))),
+                [
+                    (MAX_PENDING, StringPart::First),
+                    (MAX_PENDING, StringPart::Middle),
+                    (3, StringPart::Last),
+                ]
+            );
+            // Cut short, by the end or by another escape sequence.
+            let expected = [(MAX_PENDING, StringPart::First), (1, StringPart::Last)];
+            assert_eq!(parts(&data(MAX_PENDING + 1)), expected);
+            assert_eq!(
+                parts(&format!("{}\x1b[0m", data(MAX_PENDING + 1))),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn events_arrive_before_finish() {
+        let count = std::cell::Cell::new(0);
+        let mut p = StreamingParser::new(|_| count.set(count.get() + 1));
+        p.feed(b"one\ntwo");
+        assert_eq!(count.get(), 2);
+        p.finish();
+        assert_eq!(count.get(), 3);
     }
 }

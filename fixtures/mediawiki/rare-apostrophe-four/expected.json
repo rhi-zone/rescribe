@@ -1,0 +1,10 @@
+{
+  "description": "Of four apostrophes the first is text",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":2},
+    {"path":"/0/0","kind":"text","props":{"content":"'"}},
+    {"path":"/0/1","kind":"strong"},
+    {"path":"/0/1/0","kind":"text","props":{"content":"x'"}}
+  ]
+}

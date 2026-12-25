@@ -1,0 +1,8 @@
+{
+  "description": "counts have no text, so they are only in the XML",
+  "metadata": {
+    "counts": null,
+    "jats:article-meta": "<article-meta><counts><fig-count count=\"2\"/><table-count count=\"1\"/><equation-count count=\"0\"/><ref-count count=\"9\"/><page-count count=\"10\"/><word-count count=\"999\"/></counts></article-meta>"
+  },
+  "assertions": []
+}

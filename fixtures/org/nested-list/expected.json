@@ -1,8 +1,11 @@
 {
-  "description": "Nested unordered list: inner items are continuation of outer item (current behavior)",
+  "description": "Items indented further than their parent form a nested list",
   "assertions": [
-    { "path": "/0", "kind": "list", "props": { "ordered": false } },
-    { "path": "/0/0", "kind": "list_item" },
-    { "path": "/0/1", "kind": "list_item" }
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "outer one" } },
+    { "path": "/0/0/1", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/1/1/0", "kind": "text", "props": { "content": "inner b" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "outer two" } }
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "description": "A table takes one caption; a second one is a paragraph",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph", "props": { "role": "caption" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "^ two" } }
+  ]
+}

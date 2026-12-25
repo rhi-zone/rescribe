@@ -1,4 +1,4 @@
 {
-  "description": "Strong text emits the literal text wrapped in SGR bold codes",
-  "output_contains": ["bold"]
+  "description": "Strong text emits in bold (SGR 1), reset afterwards",
+  "output_contains": ["\u001b[1mbold\u001b[0m"]
 }

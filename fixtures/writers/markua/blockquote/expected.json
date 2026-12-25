@@ -1,0 +1,4 @@
+{
+  "description": "A quote is written with >",
+  "output_contains": ["> quoted text"]
+}

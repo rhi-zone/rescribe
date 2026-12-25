@@ -1,0 +1,11 @@
+{
+  "description": "Markers open only after a blank or opening punctuation and close only before a blank or closing punctuation",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a*b* 2 * 3 * 4 " } },
+    { "path": "/0/1", "kind": "strong", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "c*d *e" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

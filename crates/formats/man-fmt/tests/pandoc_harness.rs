@@ -78,18 +78,32 @@ fn words_from_str(s: &str, out: &mut Vec<String>) {
     }
 }
 
-fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
+fn inline_text(inlines: &[Inline], out: &mut String) {
     for inline in inlines {
         match inline {
-            Inline::Text(s, _) => words_from_str(s, out),
+            Inline::Text(s, _) | Inline::Code(s, _) => out.push_str(s),
+            Inline::Escape { text, .. } => out.push_str(text),
             Inline::Bold(children, _)
             | Inline::Italic(children, _)
             | Inline::Superscript(children, _)
-            | Inline::Subscript(children, _) => words_from_inlines(children, out),
-            Inline::Link { children, .. } => words_from_inlines(children, out),
-            Inline::Code(s, _) => words_from_str(s, out),
+            | Inline::Subscript(children, _) => inline_text(children, out),
+            Inline::Link {
+                children, trailing, ..
+            } => {
+                inline_text(children, out);
+                inline_text(trailing, out);
+            }
+            Inline::Macro { args, .. } => args.iter().for_each(|arg| inline_text(arg, out)),
+            Inline::SoftBreak(_) | Inline::LineBreak(_) => out.push(' '),
+            Inline::LineJoin(_) | Inline::Comment { .. } | Inline::Raw { .. } => {}
         }
     }
+}
+
+fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
+    let mut text = String::new();
+    inline_text(inlines, &mut text);
+    words_from_str(&text, out);
 }
 
 fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
@@ -97,24 +111,28 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
         match block {
             Block::Paragraph { inlines, .. }
             | Block::IndentedParagraph { inlines, .. }
-            | Block::Heading { inlines, .. } => {
-                words_from_inlines(inlines, out);
-            }
-            Block::CodeBlock { content, .. } | Block::ExampleBlock { content, .. } => {
-                words_from_str(content, out);
-            }
+            | Block::Heading { inlines, .. }
+            | Block::CodeBlock { inlines, .. }
+            | Block::ExampleBlock { inlines, .. }
+            | Block::Synopsis { inlines, .. } => words_from_inlines(inlines, out),
+            Block::Inset { blocks, .. } => words_from_blocks(blocks, out),
             Block::List { items, .. } => {
                 for item in items {
-                    words_from_blocks(item, out);
+                    words_from_blocks(&item.blocks, out);
                 }
             }
             Block::DefinitionList { items, .. } => {
-                for (term, blocks) in items {
-                    words_from_inlines(term, out);
-                    words_from_blocks(blocks, out);
+                for item in items {
+                    for term in &item.terms {
+                        words_from_inlines(&term.inlines, out);
+                    }
+                    words_from_blocks(&item.blocks, out);
                 }
             }
-            Block::HorizontalRule { .. } | Block::Comment { .. } => {}
+            Block::VerticalSpace { .. }
+            | Block::HorizontalRule { .. }
+            | Block::Comment { .. }
+            | Block::Raw { .. } => {}
         }
     }
 }

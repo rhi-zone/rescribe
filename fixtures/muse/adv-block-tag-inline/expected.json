@@ -1,0 +1,8 @@
+{
+  "description": "A block tag that is not on its own line is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "<quote>a</quote>" } }
+  ]
+}

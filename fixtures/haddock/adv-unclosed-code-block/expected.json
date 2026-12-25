@@ -1,0 +1,10 @@
+{
+  "description": "An @ line without a closing @ is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "@" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

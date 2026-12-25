@@ -1,0 +1,8 @@
+{
+  "description": "The \\l switch of a HYPERLINK field names a place in the document",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "#intro" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "up" } }
+  ]
+}

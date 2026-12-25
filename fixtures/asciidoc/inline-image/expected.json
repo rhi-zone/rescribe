@@ -1,0 +1,8 @@
+{
+  "description": "Inline image",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "image", "props": { "url": "a.png", "alt": "icon" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " here." } }
+  ]
+}

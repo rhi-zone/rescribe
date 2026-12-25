@@ -1,4 +1,4 @@
 {
-  "description": "Strikeout text emits the literal text wrapped in SGR strikethrough codes",
-  "output_contains": ["gone"]
+  "description": "Strikeout text emits with SGR 9, reset afterwards",
+  "output_contains": ["\u001b[9mgone\u001b[0m"]
 }

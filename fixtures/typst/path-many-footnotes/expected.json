@@ -1,0 +1,9 @@
+{
+  "description": "300 footnotes in one paragraph",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 600 },
+    { "path": "/0/599", "kind": "footnote_def" },
+    { "path": "/0/599/0", "kind": "text", "props": { "content": "note 300" } }
+  ]
+}

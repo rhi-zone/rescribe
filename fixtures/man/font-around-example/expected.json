@@ -1,0 +1,9 @@
+{
+  "description": ".EX starts in roman and .EE goes back to the font before it",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/1", "kind": "code_block", "props": { "content": "b" } },
+    { "path": "/2/0", "kind": "strong" }
+  ]
+}

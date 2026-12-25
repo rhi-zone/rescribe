@@ -1,0 +1,8 @@
+{
+  "description": "~np~ that is not closed is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "~np~ " } },
+    { "path": "/0/1", "kind": "strong" }
+  ]
+}

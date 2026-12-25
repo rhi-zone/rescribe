@@ -1,5 +1,5 @@
 {
-  "description": "Subscript via ~~text~~ syntax",
+  "description": "Subscript via ,,text,, syntax",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },

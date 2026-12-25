@@ -1,0 +1,10 @@
+{
+  "description": "Grouped shapes and absolute tabs are kept whole",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "{\\ptabldot\\pindtabqr}", "format": "rtf" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "content": "{\\shpgrp{\\*\\shpinst\\shpleft0{\\shp{\\*\\shpinst\\shpleft0}}}}", "format": "rtf" } }
+  ]
+}

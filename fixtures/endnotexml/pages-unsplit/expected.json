@@ -1,0 +1,9 @@
+{
+  "description": "Pages that are not one number or a range of two are kept whole, as a misc field",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "pages" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "S12-S15, 20" } }
+  ]
+}

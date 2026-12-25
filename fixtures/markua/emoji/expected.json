@@ -1,0 +1,9 @@
+{
+  "description": ":name: is an emoji",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Hi " } },
+    { "path": "/0/1", "kind": "span", "props": { "markua:emoji": "smile" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": ":smile:" } }
+  ]
+}

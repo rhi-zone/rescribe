@@ -1,0 +1,8 @@
+{
+  "description": "Single quotes are marked as typographic quotes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "'", "typst:smartquote": true } }
+  ]
+}

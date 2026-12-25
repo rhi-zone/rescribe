@@ -1,0 +1,9 @@
+{
+  "description": "An expression gets parentheses where only an atom can follow the hash",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "raw_inline", "props": { "format": "typst", "content": "#(-1)" } },
+    { "path": "/0/0/1/0", "kind": "raw_inline", "props": { "format": "typst", "content": "#x" } }
+  ]
+}

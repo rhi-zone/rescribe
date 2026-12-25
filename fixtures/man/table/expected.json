@@ -1,0 +1,8 @@
+{
+  "description": "A tbl(1) table is kept verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".TS\nl l.\na\tb\n.TE" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

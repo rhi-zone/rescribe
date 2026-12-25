@@ -1,0 +1,10 @@
+{
+  "description": "template contents are kept as children of the template",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0",     "kind": "paragraph" },
+    { "path": "/1",     "props": { "html:tag": "template" } },
+    { "path": "/1/0",   "kind": "paragraph" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

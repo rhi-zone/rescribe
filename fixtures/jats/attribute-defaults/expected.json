@@ -1,0 +1,7 @@
+{
+  "description": "attributes declared in the internal subset get their default, and the white space of tokenized ones is normalized",
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph", "props": {"jats:attr:content-type": "lead"} },
+    { "path": "/0/1", "kind": "paragraph", "props": {"jats:attr:content-type": "b c"} }
+  ]
+}

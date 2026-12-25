@@ -1,0 +1,8 @@
+{
+  "description": "A font size stays in the arguments of the text call",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "span", "props": { "typst:call": "text", "typst:args": "size: 14pt" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "big" } }
+  ]
+}

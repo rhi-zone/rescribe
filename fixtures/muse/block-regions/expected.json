@@ -1,0 +1,10 @@
+{
+  "description": "<biblio>, <play> and <div>",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "classes": "biblio" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "div", "props": { "classes": "play" } },
+    { "path": "/2", "kind": "div", "props": { "html:style": "color: red", "id": "i" } }
+  ]
+}

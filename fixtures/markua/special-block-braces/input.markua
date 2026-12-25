@@ -1,0 +1,13 @@
+{aside}
+One
+
+- item
+{/aside}
+
+{blurb, class: tip}
+Two
+{/blurb}
+
+{blockquote}
+Three
+{/blockquote}

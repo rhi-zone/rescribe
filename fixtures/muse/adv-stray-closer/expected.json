@@ -1,0 +1,9 @@
+{
+  "description": "Closing tags without an opener are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "</quote>" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "a </em>" } }
+  ]
+}

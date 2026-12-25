@@ -1,94 +1,74 @@
-//! RTF (Rich Text Format) tokenizer, AST, and builder.
+//! RTF 1.9.1 reader and writer.
 //!
-//! A standalone crate with **no rescribe dependency by default** — usable as
-//! a general Rust RTF library. The optional `rescribe` feature (default off)
-//! adds `crate::rescribe::{parse, emit}`, a thin adapter that translates
-//! `rtf_fmt::RtfDoc` to and from rescribe's `Document` IR.
+//! [`RtfDoc`] implements the `rescribe-format-api` traits:
 //!
-//! # API layers
+//! ```
+//! use rescribe_format_api::{Emit, Events, Parse, StreamingParse};
+//! use rtf_fmt::{OwnedEvent, RtfDoc};
 //!
-//! `RtfDoc` implements the five shared `rescribe-format-api` traits:
+//! let input = br"{\rtf1\ansi Hello {\b world}\par}";
 //!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
+//! // The whole tree.
+//! let (doc, diagnostics) = RtfDoc::parse(input);
+//! assert!(diagnostics.is_empty());
 //!
-//! // AST reader
-//! let (doc, diags): (RtfDoc, Vec<Diagnostic>) = RtfDoc::parse(input);
+//! // One event at a time, from input in memory.
+//! let events: Vec<_> = RtfDoc::events(input).collect();
 //!
-//! // Streaming reader — iterator over owned semantic document-level events
-//! let it: SemanticEventIter = RtfDoc::events(input);
+//! // The same events, from input that arrives in chunks.
+//! let mut streamed = Vec::new();
+//! let mut parser = RtfDoc::streaming_parser(|event: OwnedEvent| streamed.push(event));
+//! input.chunks(4).for_each(|chunk| parser.feed(chunk));
+//! parser.finish();
+//! assert_eq!(events, streamed);
 //!
-//! // Batch reader — chunk-driven
-//! let mut p = RtfDoc::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
-//!
-//! // Builder writer — emit from AST
-//! let bytes: Vec<u8> = doc.emit();
-//!
-//! // Streaming writer — emit from semantic events
-//! let mut w = RtfDoc::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish(); // flushes to sink
+//! let rtf = doc.emit();
+//! # assert_eq!(RtfDoc::parse(&rtf).0.strip_spans(), doc.strip_spans());
 //! ```
 //!
-//! `parse_str`/`events_str` (take `&str`, skip the UTF-8-from-bytes step) and
-//! the low-level RTF token API (`token_events`/`token_events_str`,
-//! [`batch::BatchSink`], [`writer::Writer`]) remain as separate, non-trait
-//! entry points: they have a materially different contract from the shared
-//! traits (`&str` input; or an entirely different, lower abstraction level —
-//! raw RTF tokens rather than document-level semantic events), not redundant
-//! duplicates of them.
+//! [`sem_writer::Writer`] writes a document from its events. For tools that
+//! work on the notation rather than the document there are [`token_events`],
+//! [`batch::BatchSink`] and [`writer::Writer`].
 //!
-//! # Round-trip guarantee
+//! Nothing in the input is dropped: what has no node of its own is kept as RTF
+//! source. Parsing accepts any input; malformed parts become text or raw nodes
+//! and are reported as [`Diagnostic`]s.
 //!
-//! For any document `doc` in canonical form,
-//! `RtfDoc::parse(&doc.emit()).strip_spans() == doc.strip_spans()`.
-//! Use `RtfDoc::normalize()` to put a programmatically-built document into
-//! canonical form before round-tripping.  Verified by the fuzz round-trip
-//! harness (`fuzz_rtf_roundtrip`).
+//! The `encoding` feature, on by default, decodes Chinese, Japanese and Korean
+//! text given in a code page. The `rescribe` feature adds conversion to and
+//! from rescribe's `Document`.
 
 #[cfg(test)]
 mod alloc_probe;
 mod ast;
 pub mod batch;
+mod build;
+mod codepage;
 mod emit;
 mod events;
-mod incremental;
+mod format;
+mod lex;
+mod machine;
+mod para;
 mod parse;
+mod props;
+mod raw;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
 mod sem_events;
 pub mod sem_writer;
 mod tables;
+mod words;
 pub mod writer;
 
-// ── Public re-exports ─────────────────────────────────────────────────────────
-
-pub use ast::{Align, Block, Diagnostic, Inline, RtfDoc, Severity, Span, TableRow};
-// Semantic event API (document-level). `events()` (byte-slice) is exposed
-// through the `Events` trait impl below; `events_str` stays a separate public
-// entry point (see its doc comment for why).
-pub use sem_events::{Event, OwnedEvent, SemanticEventIter, events_str};
-// Token-level event API (raw RTF tokens) — not one of the five shared
-// `rescribe-format-api` capabilities (no document-level AST/event mapping),
-// so it stays as its own free-function API.
+pub use ast::{
+    Align, Block, Color, Diagnostic, Font, Inline, RtfDoc, Severity, Span, TableCell, TableRow,
+    UnderlineKind,
+};
 pub use events::{TokenEvent, token_events, token_events_str};
-// `parse()` (byte-slice) is exposed through the `Parse` trait impl below;
-// `parse_str` stays a separate public entry point (see its doc comment for why).
 pub use parse::parse_str;
-// Shared font/color table computation — used by both `emit()` and
-// `sem_events::events()`'s `Event::StartDocument`, and by any caller that
-// needs to replicate their exact index assignment.
-pub use tables::{build_color_map, build_font_map, collect_used_colors, collect_used_fonts};
-
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `RtfDoc` implements all five shared `rescribe-format-api` capability
-// traits. Unlike `rst-fmt`, `RtfDoc` has no lifetime parameter and `parse`/
-// `events` already match the trait signatures exactly (`&[u8]` input,
-// infallible `(Self, Vec<Diagnostic>)`/owned-event-iterator return shapes),
-// so all five traits apply cleanly — no structural mismatch to document here.
+pub use sem_events::{Event, OwnedEvent, SemanticEventIter, events_str};
+pub use tables::{Picture, collect_used_colors, collect_used_fonts, picture, picture_rtf};
 
 impl rescribe_format_api::Parse for RtfDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
@@ -103,11 +83,11 @@ impl rescribe_format_api::Emit for RtfDoc {
 }
 
 impl rescribe_format_api::Events for RtfDoc {
-    type Event<'a> = OwnedEvent;
-    type EventIter<'a> = SemanticEventIter;
+    type Event<'a> = Event<'a>;
+    type EventIter<'a> = SemanticEventIter<'a>;
 
-    fn events(input: &[u8]) -> SemanticEventIter {
-        sem_events::events(input)
+    fn events(input: &[u8]) -> SemanticEventIter<'_> {
+        SemanticEventIter::new(input)
     }
 }
 

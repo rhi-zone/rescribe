@@ -1,0 +1,10 @@
+{
+  "description": "Attributes on a list's first item are the list's; those on other items are the item's",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "classes": "first" } },
+    { "path": "/0/0", "kind": "list_item", "props": { "classes": null } },
+    { "path": "/0/1", "kind": "list_item", "props": { "style": "color:red" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Two" } }
+  ]
+}

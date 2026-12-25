@@ -1,0 +1,8 @@
+{
+  "description": "LaTeX and AsciiMath macros",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "math_inline", "props": { "math:flavor": "latexmath", "math:source": "\\alpha" } },
+    { "path": "/0/2", "kind": "math_inline", "props": { "math:flavor": "asciimath", "math:source": "sqrt 2" } }
+  ]
+}

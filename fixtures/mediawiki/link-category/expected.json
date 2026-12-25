@@ -1,0 +1,8 @@
+{
+  "description": "A leading colon links to the page",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0/0","kind":"link","props":{"url":"Category:Red_things","mediawiki:target":":Category:Red things"}},
+    {"path":"/0/0/0","kind":"text","props":{"content":"Category:Red things"}}
+  ]
+}

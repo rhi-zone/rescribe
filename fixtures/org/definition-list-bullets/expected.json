@@ -1,0 +1,8 @@
+{
+  "description": "A definition list keeps bullets other than -, and those that differ from the first",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "props": { "org:bullet": "+" } },
+    { "path": "/0/0", "kind": "definition_term", "props": { "org:bullet": null } },
+    { "path": "/0/2", "kind": "definition_term", "props": { "org:bullet": "-" } }
+  ]
+}

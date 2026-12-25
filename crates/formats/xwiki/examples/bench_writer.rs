@@ -1,21 +1,23 @@
-//! Informal throughput benchmark for the streaming `Writer`, run manually
-//! (not part of `cargo test`) to compare before/after the incremental
-//! rewrite. Input construction happens outside the timed region, and
-//! `std::hint::black_box` is applied to inputs, per
-//! `docs/format-library-design.md`'s benchmarking convention.
+//! Informal throughput measurement of the streaming `Writer`, run by hand. The
+//! input is built outside the timed region.
 
 use std::borrow::Cow;
 use std::time::Instant;
-use xwiki::events::Event;
-use xwiki::writer::Writer;
+use xwiki::Event;
+use xwiki::Writer;
+
+const NO_PARAMS: Cow<'static, [(String, String)]> = Cow::Borrowed(&[]);
 
 fn events_for(n: usize) -> Vec<Event<'static>> {
     let mut evs = Vec::new();
     for i in 0..n {
-        evs.push(Event::StartHeading { level: 2 });
+        evs.push(Event::StartHeading {
+            level: 2,
+            params: NO_PARAMS,
+        });
         evs.push(Event::Text(Cow::Owned(format!("Section {i}"))));
         evs.push(Event::EndHeading);
-        evs.push(Event::StartParagraph);
+        evs.push(Event::StartParagraph { params: NO_PARAMS });
         evs.push(Event::Text(Cow::Owned(
             "plain text before bold ".to_string(),
         )));
@@ -24,10 +26,13 @@ fn events_for(n: usize) -> Vec<Event<'static>> {
         evs.push(Event::EndBold);
         evs.push(Event::Text(Cow::Owned(" and after".to_string())));
         evs.push(Event::EndParagraph);
-        evs.push(Event::StartList { ordered: false });
+        evs.push(Event::StartList {
+            ordered: false,
+            params: NO_PARAMS,
+        });
         for j in 0..3 {
-            evs.push(Event::StartListItem);
-            evs.push(Event::StartParagraph);
+            evs.push(Event::StartListItem { params: NO_PARAMS });
+            evs.push(Event::StartParagraph { params: NO_PARAMS });
             evs.push(Event::Text(Cow::Owned(format!("item {j} text"))));
             evs.push(Event::EndParagraph);
             evs.push(Event::EndListItem);

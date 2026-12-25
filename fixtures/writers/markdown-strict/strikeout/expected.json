@@ -1,0 +1,4 @@
+{
+  "description": "Strikeout is written as HTML",
+  "output_contains": ["<del>a</del>"]
+}

@@ -10,9 +10,9 @@ description = "Creole wiki parser, AST, and builder — no rescribe dependency"
 default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
 reader-ast = []
 reader-streaming = ["reader-ast"]
-reader-batch = []
+reader-batch = ["reader-ast"]
 writer-streaming = []
-writer-builder = ["reader-ast", "writer-streaming"]
+writer-builder = ["writer-streaming"]
 # Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]

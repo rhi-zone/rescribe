@@ -1,0 +1,13 @@
+{
+  "description": "An attribute whose value is a URL can be the start of a link",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://github.com/asciidoctor/asciidoctor" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "the source" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " or " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "https://github.com/asciidoctor/asciidoctor/issues" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "the tracker" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
+  ]
+}

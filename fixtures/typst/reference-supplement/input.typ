@@ -1,0 +1,1 @@
+See @fig[Fig. *A*]

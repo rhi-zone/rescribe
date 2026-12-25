@@ -1,0 +1,7 @@
+{
+  "description": "A closer in ~np~ does not end a plugin",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "~np~{CODE}~/np~ x" } }
+  ]
+}

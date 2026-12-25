@@ -1,0 +1,11 @@
+{
+  "description": "A line break is verbatim content even when it is all there is",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "code", "props": { "content": "\n" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " char and " } },
+    { "path": "/0/3", "kind": "strong" }
+  ]
+}

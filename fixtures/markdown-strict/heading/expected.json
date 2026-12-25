@@ -1,0 +1,7 @@
+{
+  "description": "ATX and setext headings, with their levels and styles",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "md:heading_style": "atx" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2, "md:heading_style": "setext" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Braces are part of the language on a code fence",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "{r}", "content": "x\n" } },
+    { "path": "/1", "kind": "code_block", "props": { "language": "js{1,2}", "content": "y\n" } }
+  ]
+}

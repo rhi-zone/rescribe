@@ -1,0 +1,14 @@
+{
+  "description": "of a header element that is given more than once, every occurrence is kept; a title of type sub is the subtitle",
+  "metadata": {
+    "title": "Main",
+    "subtitle": "Sub",
+    "publisher": "A; B",
+    "idno": "1; 2",
+    "respStmt": "encoding; proofreading",
+    "respStmt_raw": "<respStmt><resp>encoding</resp></respStmt><respStmt><resp>proofreading</resp></respStmt>"
+  },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" }
+  ]
+}

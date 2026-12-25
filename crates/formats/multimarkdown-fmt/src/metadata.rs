@@ -1,272 +1,222 @@
-//! MultiMarkdown metadata block: `Key: value` lines at the very top of a
-//! document, ended by a blank line — the classic MMD syntax, distinct from
-//! (and predating) YAML/TOML frontmatter.
+//! The metadata block: `Key: value` lines at the very start of a document, up to
+//! the first blank line.
 //!
-//! Grammar (per the MultiMarkdown 6 syntax guide):
-//! - Keys must start with an ASCII letter or digit; subsequent characters
-//!   may be letters, digits, spaces, `-`, or `_`. Keys are matched
-//!   case-insensitively downstream (not here — this module preserves the
-//!   exact spelling written).
-//! - A value may continue onto following lines if each continuation line is
-//!   indented (this is *required* when a value itself contains a `:`, to
-//!   keep it from being mistaken for a new key).
-//! - The block ends at the first blank line.
-//! - The block may optionally be wrapped in `---` ... `---` (or `...` as the
-//!   closer, for YAML-tooling compatibility) — purely cosmetic, same
-//!   key/value grammar inside.
+//! - A key starts with an ASCII letter or digit and continues with letters,
+//!   digits, spaces, tabs, `-`, `_` or `.`.
+//! - Any other line continues the value before it.
+//! - A line of at least three dashes can come first, and can end the block early.
+//!   So can `...`, if there was such a line.
+//! - Without dashes, the first value can't be empty.
 //!
-//! This is genuinely distinct grammar from commonmark-fmt's `frontmatter`
-//! feature (which requires `---`/`+++` delimiters and captures the interior
-//! verbatim rather than parsing it) — MMD's bare, undelimited form has no
-//! commonmark-fmt equivalent, so this crate implements its own detection
-//! and parsing directly rather than routing through commonmark-fmt at all.
+//! This is what MultiMarkdown 6 accepts, except for `...`, which is from YAML.
 
-use crate::ast::{MetadataEntry, MetadataStyle};
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+use crate::options::{MetadataEntry, MetadataStyle};
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+use rescribe_format_api::Span;
 
-/// Detect and parse a leading metadata block, if any. Returns the parsed
-/// entries, which style was used, and the remaining input (with the
-/// metadata block, its delimiters, and the following blank line all
-/// stripped) to hand to `commonmark_fmt::parse::parse_str`.
-pub fn extract(input: &str) -> (Vec<MetadataEntry>, MetadataStyle, &str) {
-    if let Some(body) = strip_first_line_if(input, "---")
-        && let Some((entries, rest)) = parse_delimited(body)
-    {
-        return (entries, MetadataStyle::Delimited, rest);
-    }
-    if let Some((entries, rest)) = parse_bare(input)
-        && !entries.is_empty()
-    {
-        return (entries, MetadataStyle::Bare, rest);
-    }
-    (Vec::new(), MetadataStyle::None, input)
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+pub(crate) struct Metadata {
+    pub entries: Vec<MetadataEntry>,
+    pub style: MetadataStyle,
+    /// Where the rest of the document starts: at the line ending before the
+    /// blank line, or the one after the closing delimiter. A `---` after the
+    /// metadata is thus not at the start, where it would open front matter.
+    pub end: usize,
 }
 
-/// If `input`'s first line, trimmed of trailing whitespace, equals `marker`
-/// exactly, return the input starting at the following line.
-fn strip_first_line_if<'a>(input: &'a str, marker: &str) -> Option<&'a str> {
-    let (first, rest) = split_first_line(input);
-    if first.trim_end_matches(['\r', '\n']).trim_end() == marker {
-        Some(rest)
-    } else {
-        None
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+impl Metadata {
+    const NONE: Metadata = Metadata {
+        entries: Vec::new(),
+        style: MetadataStyle::None,
+        end: 0,
+    };
+}
+
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+pub(crate) fn extract(input: &[u8]) -> Metadata {
+    let is_dashes = |line: &[u8]| line.len() >= 3 && line.iter().all(|&b| b == b'-');
+    let mut lines = input.split_inclusive(|&b| b == b'\n');
+    let mut pos = 0;
+    let mut delimited = lines
+        .clone()
+        .next()
+        .is_some_and(|line| is_dashes(line.trim_ascii_end()));
+    if delimited {
+        pos = lines.next().map_or(0, <[u8]>::len);
     }
-}
 
-/// Split `input` into (first line including its trailing `\n`, remainder).
-/// If there is no `\n`, the whole input is the "first line" and the
-/// remainder is empty.
-fn split_first_line(input: &str) -> (&str, &str) {
-    match input.find('\n') {
-        Some(idx) => input.split_at(idx + 1),
-        None => (input, ""),
-    }
-}
-
-fn is_blank(line: &str) -> bool {
-    line.trim().is_empty()
-}
-
-/// A key:value leading line, e.g. `Title: My Document`.
-fn match_kv_line(line: &str) -> Option<(&str, &str)> {
-    let idx = line.find(':')?;
-    let key = &line[..idx];
-    if key.is_empty() {
-        return None;
-    }
-    let mut chars = key.chars();
-    let first = chars.next()?;
-    if !first.is_ascii_alphanumeric() {
-        return None;
-    }
-    if !key
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_')
-    {
-        return None;
-    }
-    let value = line[idx + 1..].trim_end_matches(['\r', '\n']).trim();
-    Some((key.trim_end(), value))
-}
-
-/// A continuation line: indented (starts with a space or tab).
-fn is_continuation_line(line: &str) -> bool {
-    matches!(line.chars().next(), Some(' ') | Some('\t'))
-}
-
-enum ScanOutcome<'a> {
-    /// A `---`/`...` closer line was found; body ends there.
-    Closer(&'a str),
-    /// End of input reached without a closer.
-    Eof,
-    /// A blank line was found (bare-form terminator).
-    Blank(&'a str),
-    /// A line that is neither kv, continuation, blank, nor (in delimited
-    /// mode) a closer — the leading run is not a valid metadata block.
-    Invalid,
-}
-
-/// Scan leading `Key: value` (+ continuation) lines from `input`, stopping
-/// per `stop`. Returns the parsed entries and, on success, the input
-/// remaining after the stop point.
-fn scan_kv_lines<'a>(mut input: &'a str, delimited: bool) -> (Vec<MetadataEntry>, ScanOutcome<'a>) {
     let mut entries: Vec<MetadataEntry> = Vec::new();
-    loop {
-        if input.is_empty() {
-            return (entries, ScanOutcome::Eof);
+    let mut end = input.len();
+    for line in lines {
+        let trimmed = line.trim_ascii_end();
+        let line_end = pos + trimmed.len();
+        if trimmed.is_empty() {
+            end = pos;
+            break;
         }
-        let (line_raw, rest) = split_first_line(input);
-        let line = line_raw.trim_end_matches(['\r', '\n']);
-
-        if delimited && (line.trim_end() == "---" || line.trim_end() == "...") {
-            return (entries, ScanOutcome::Closer(rest));
+        if !entries.is_empty() && (is_dashes(trimmed) || delimited && trimmed == b"...") {
+            delimited = true;
+            end = line_end;
+            break;
         }
-        if is_blank(line) {
-            return (entries, ScanOutcome::Blank(rest));
+        match (split_entry(line), entries.last_mut()) {
+            (Some((_, value)), None) if value.is_empty() && !delimited => return Metadata::NONE,
+            (Some((key, value)), _) => entries.push(MetadataEntry {
+                key,
+                value,
+                span: Span::new(pos, line_end),
+            }),
+            (None, Some(entry)) => {
+                entry.value.push('\n');
+                entry
+                    .value
+                    .push_str(&String::from_utf8_lossy(line.trim_ascii()));
+                entry.span.end = line_end;
+            }
+            (None, None) => return Metadata::NONE,
         }
-        if let Some((key, value)) = match_kv_line(line) {
-            entries.push(MetadataEntry {
-                key: key.to_string(),
-                value: value.to_string(),
-            });
-            input = rest;
-            continue;
-        }
-        if is_continuation_line(line)
-            && let Some(last) = entries.last_mut()
-        {
-            last.value.push('\n');
-            last.value.push_str(line.trim());
-            input = rest;
-            continue;
-        }
-        return (entries, ScanOutcome::Invalid);
+        pos += line.len();
+    }
+    if entries.is_empty() {
+        return Metadata::NONE;
+    }
+    Metadata {
+        entries,
+        style: if delimited {
+            MetadataStyle::Delimited
+        } else {
+            MetadataStyle::Bare
+        },
+        end,
     }
 }
 
-fn parse_delimited(body: &str) -> Option<(Vec<MetadataEntry>, &str)> {
-    let (entries, outcome) = scan_kv_lines(body, true);
-    match outcome {
-        ScanOutcome::Closer(rest) => {
-            // Consume one following blank line, if present.
-            let (line_raw, after_blank) = split_first_line(rest);
-            let rest = if is_blank(line_raw) {
-                after_blank
-            } else {
-                rest
-            };
-            Some((entries, rest))
-        }
-        _ => None,
+fn split_entry(line: &[u8]) -> Option<(String, String)> {
+    let colon = line.iter().position(|&b| b == b':')?;
+    let (key, value) = (&line[..colon], &line[colon + 1..]);
+    // A URL.
+    if value.starts_with(b"//") {
+        return None;
     }
+    if !is_key(key) {
+        return None;
+    }
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes.trim_ascii()).into_owned();
+    Some((text(key), text(value)))
 }
 
-fn parse_bare(input: &str) -> Option<(Vec<MetadataEntry>, &str)> {
-    let (entries, outcome) = scan_kv_lines(input, false);
-    match outcome {
-        ScanOutcome::Blank(rest) | ScanOutcome::Closer(rest) => Some((entries, rest)),
-        ScanOutcome::Eof if !entries.is_empty() => Some((entries, "")),
-        _ => None,
-    }
+pub(crate) fn is_key(key: &[u8]) -> bool {
+    key.first().is_some_and(u8::is_ascii_alphanumeric)
+        && key
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'\t' | b'-' | b'_' | b'.'))
 }
 
-/// Emit a metadata block in the given style. No-op if `entries` is empty.
-pub fn emit(entries: &[MetadataEntry], style: MetadataStyle, out: &mut String) {
-    if entries.is_empty() || style == MetadataStyle::None {
-        return;
-    }
-    if style == MetadataStyle::Delimited {
-        out.push_str("---\n");
-    }
-    for entry in entries {
-        out.push_str(&entry.key);
-        out.push_str(": ");
-        let mut lines = entry.value.split('\n');
-        if let Some(first) = lines.next() {
-            out.push_str(first);
-        }
-        out.push('\n');
-        for cont in lines {
-            out.push_str("    ");
-            out.push_str(cont);
-            out.push('\n');
-        }
-    }
-    if style == MetadataStyle::Delimited {
-        out.push_str("---\n");
+/// Whether a document without metadata would seem to have some if it started
+/// with `text`. A blank line before it prevents that.
+#[cfg(feature = "writer-streaming")]
+pub(crate) fn looks_like_metadata(text: &[u8]) -> bool {
+    let line = text.split(|&b| b == b'\n').next().unwrap_or_default();
+    split_entry(line).is_some_and(|(_, value)| !value.is_empty())
+}
+
+#[cfg(feature = "writer-streaming")]
+pub(crate) fn write_entry(key: &str, value: &str, out: &mut String) {
+    out.push_str(key);
+    out.push(':');
+    let mut lines = value.split('\n');
+    if let Some(first) = lines.next().filter(|l| !l.is_empty()) {
+        out.push(' ');
+        out.push_str(first);
     }
     out.push('\n');
+    // A blank line would end the metadata.
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        out.push_str("    ");
+        out.push_str(line);
+        out.push('\n');
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "reader-ast", feature = "reader-streaming")))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn bare_metadata() {
-        let input = "Title: My Document\nAuthor: Jane Doe\n\nBody text.\n";
-        let (entries, style, rest) = extract(input);
-        assert_eq!(style, MetadataStyle::Bare);
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].key, "Title");
-        assert_eq!(entries[0].value, "My Document");
-        assert_eq!(rest, "Body text.\n");
+    fn check(input: &str, style: MetadataStyle, entries: &[(&str, &str)], rest: &str) {
+        let found = extract(input.as_bytes());
+        assert_eq!(found.style, style, "{input:?}");
+        let pairs: Vec<_> = found
+            .entries
+            .iter()
+            .map(|e| (e.key.as_str(), e.value.as_str()))
+            .collect();
+        assert_eq!(pairs, entries, "{input:?}");
+        assert_eq!(&input[found.end..], rest, "{input:?}");
     }
 
     #[test]
-    fn delimited_metadata() {
-        let input = "---\nTitle: My Document\n---\n\nBody text.\n";
-        let (entries, style, rest) = extract(input);
-        assert_eq!(style, MetadataStyle::Delimited);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(rest, "Body text.\n");
+    fn styles() {
+        let entries = [("Title", "My Document"), ("Author", "Jane")];
+        check(
+            "Title: My Document\nAuthor: Jane\n\nBody\n",
+            MetadataStyle::Bare,
+            &entries,
+            "\nBody\n",
+        );
+        for close in ["---", "..."] {
+            check(
+                &format!("---\nTitle: My Document\r\nAuthor: Jane\n{close}\nBody\n"),
+                MetadataStyle::Delimited,
+                &entries,
+                "\nBody\n",
+            );
+        }
+        check("---\na:", MetadataStyle::Delimited, &[("a", "")], "");
+        check(
+            "---\na: b\n\nBody\n",
+            MetadataStyle::Delimited,
+            &[("a", "b")],
+            "\nBody\n",
+        );
+        check(
+            "a: b\n---\nBody\n",
+            MetadataStyle::Delimited,
+            &[("a", "b")],
+            "\nBody\n",
+        );
     }
 
     #[test]
-    fn delimited_metadata_dots_closer() {
-        let input = "---\nTitle: My Document\n...\n\nBody text.\n";
-        let (entries, style, rest) = extract(input);
-        assert_eq!(style, MetadataStyle::Delimited);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(rest, "Body text.\n");
+    fn continuation_lines() {
+        check(
+            "Note: one\n    two: three\n\nBody\n",
+            MetadataStyle::Bare,
+            &[("Note", "one\ntwo: three")],
+            "\nBody\n",
+        );
+        check(
+            "foo: bar\nfoo bar\n- # x\na.b: c\nhttp://d.e\n\nBody\n",
+            MetadataStyle::Bare,
+            &[("foo", "bar\nfoo bar\n- # x"), ("a.b", "c\nhttp://d.e")],
+            "\nBody\n",
+        );
     }
 
     #[test]
-    fn continuation_line() {
-        let input = "Note: first line\n    second line\n\nBody.\n";
-        let (entries, style, rest) = extract(input);
-        assert_eq!(style, MetadataStyle::Bare);
-        assert_eq!(entries[0].value, "first line\nsecond line");
-        assert_eq!(rest, "Body.\n");
-    }
-
-    #[test]
-    fn no_metadata_plain_document() {
-        let input = "# Heading\n\nParagraph.\n";
-        let (entries, style, rest) = extract(input);
-        assert!(entries.is_empty());
-        assert_eq!(style, MetadataStyle::None);
-        assert_eq!(rest, input);
-    }
-
-    #[test]
-    fn thematic_break_not_mistaken_for_delimiter() {
-        let input = "---\n\nParagraph.\n";
-        let (entries, style, rest) = extract(input);
-        assert!(entries.is_empty());
-        assert_eq!(style, MetadataStyle::None);
-        assert_eq!(rest, input);
-    }
-
-    #[test]
-    fn roundtrip_bare() {
-        let entries = vec![MetadataEntry {
-            key: "Title".to_string(),
-            value: "My Doc".to_string(),
-        }];
-        let mut out = String::new();
-        emit(&entries, MetadataStyle::Bare, &mut out);
-        let (parsed, style, _rest) = extract(&out);
-        assert_eq!(parsed, entries);
-        assert_eq!(style, MetadataStyle::Bare);
+    fn not_metadata() {
+        for input in [
+            "",
+            "# Heading\n",
+            "\nTitle: x\n",
+            "---\n\nParagraph\n",
+            "---\n---\n",
+            "---\n\"a\": b\n---\n",
+            "a:\nb: c\n",
+            "https://example.com\n",
+        ] {
+            check(input, MetadataStyle::None, &[], input);
+        }
     }
 }

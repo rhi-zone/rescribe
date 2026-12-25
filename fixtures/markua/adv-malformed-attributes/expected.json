@@ -1,0 +1,8 @@
+{
+  "description": "A line in braces that is neither an attribute list nor a directive is not text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "markua", "content": "{a: b, c}" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

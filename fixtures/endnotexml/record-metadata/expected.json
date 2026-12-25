@@ -1,0 +1,11 @@
+{
+  "description": "database, source-app and elements outside the schema are misc fields; the record's exact XML, with their attributes, is in endnote:raw",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 4, "props": { "endnote:raw": "<record><database name=\"Lib.enl\" path=\"/tmp/Lib.enl\">Lib.enl</database><source-app name=\"EndNote\" version=\"20.0\">EndNote</source-app><rec-number>7</rec-number><ref-source>x</ref-source><custom7>c7</custom7></record>" } },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "database" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "source-app" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "ref-source" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "c7" } }
+  ]
+}

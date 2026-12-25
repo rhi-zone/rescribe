@@ -1,0 +1,9 @@
+{
+  "description": "A block that is one HTML element which is neither inline nor a container for text, or a comment, is passed through",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<hr />" } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "html", "content": "<style>\n* a\n</style>" } },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "html", "content": "<!-- *b* -->" } }
+  ]
+}

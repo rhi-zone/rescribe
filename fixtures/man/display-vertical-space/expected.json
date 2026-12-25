@@ -1,0 +1,7 @@
+{
+  "description": ".sp in a display is a blank line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\n\nb" } }
+  ]
+}

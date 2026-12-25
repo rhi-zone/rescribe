@@ -1,0 +1,4 @@
+{
+  "description": "Without footnotes, a note is written as text",
+  "output_contains": ["a\\[^1\\]\n\n\\[^1\\]: b\n\nc\n"]
+}

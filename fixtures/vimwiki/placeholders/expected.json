@@ -1,0 +1,14 @@
+{
+  "description": "Placeholders become document metadata",
+  "category": "happy",
+  "metadata": {
+    "title": "My books",
+    "date": "2017-07-08",
+    "vimwiki:template": "plain",
+    "vimwiki:nohtml": true
+  },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" }
+  ]
+}

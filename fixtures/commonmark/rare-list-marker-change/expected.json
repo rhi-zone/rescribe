@@ -1,0 +1,14 @@
+{
+  "description": "Changing the bullet or the ordered list delimiter starts a new list",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "list", "props": {"ordered": false}},
+    {"path": "/0/1", "kind": "list_item"},
+    {"path": "/1", "kind": "list", "props": {"ordered": false}},
+    {"path": "/1/0", "kind": "list_item"},
+    {"path": "/2", "kind": "list", "props": {"ordered": true, "start": 1}},
+    {"path": "/2/0", "kind": "list_item"},
+    {"path": "/3", "kind": "list", "props": {"ordered": true, "start": 1}},
+    {"path": "/3/0", "kind": "list_item"}
+  ]
+}

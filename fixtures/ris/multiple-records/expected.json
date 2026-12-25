@@ -1,0 +1,9 @@
+{
+  "description": "Each TY starts an entry of one bibliography",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "bibliography", "children_count": 2 },
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:type": "BOOK" }, "children_count": 1 },
+    { "path": "/0/1", "kind": "bibliography_entry", "props": { "ris:type": "JOUR" }, "children_count": 1 }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "pandoc-api-version": [1, 23],
+  "meta": { "references": { "t": "MetaList", "c": [{ "t": "MetaMap", "c": {
+    "id": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "doe2019" }] },
+    "type": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "chapter" }] },
+    "title": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Chapter" }] },
+    "author": { "t": "MetaList", "c": [
+      { "t": "MetaMap", "c": { "family": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Doe" }] }, "given": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Jane" }] } } },
+      { "t": "MetaMap", "c": { "literal": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "WHO" }] } } }
+    ] },
+    "editor": { "t": "MetaList", "c": [{ "t": "MetaMap", "c": { "family": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Roe" }] }, "given": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Max" }] } } }] },
+    "container-title": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Handbook" }] },
+    "publisher-place": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Paris" }] },
+    "page": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "7" }] },
+    "ISBN": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "9780000000002" }] },
+    "URL": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "https://example.org/" }] },
+    "abstract": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Summary" }] },
+    "keyword": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "birds" }] },
+    "note": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "Reprinted" }] },
+    "medium": { "t": "MetaInlines", "c": [{ "t": "Str", "c": "microfilm" }] }
+  } }] } },
+  "blocks": []
+}

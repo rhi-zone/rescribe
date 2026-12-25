@@ -1,0 +1,4 @@
+{
+  "description": "Without tables, each row is a paragraph",
+  "output_contains": ["a | b\n\nc | d\n"]
+}

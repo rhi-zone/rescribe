@@ -1,0 +1,8 @@
+{
+  "description": "A comment within text may have blank lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "html", "content": "<!-- b\n\n| c | -->" } }
+  ]
+}

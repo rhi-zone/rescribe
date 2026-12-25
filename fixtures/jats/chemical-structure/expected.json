@@ -1,0 +1,8 @@
+{
+  "description": "a displayed chemical structure is a tagged div; the structure itself is running text",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": {"id": "c1","jats:tag": "chem-struct-wrap"}, "children_count": 2 },
+    { "path": "/0/0/1", "kind": "span", "props": {"jats:tag": "chem-struct"}, "children_count": 3 },
+    { "path": "/0/0/1/1", "kind": "subscript" }
+  ]
+}

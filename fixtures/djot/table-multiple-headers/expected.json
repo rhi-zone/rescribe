@@ -1,0 +1,11 @@
+{
+  "description": "Each separator line makes a header of the row above it",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "table_header", "props": { "style:align": "center" } },
+    { "path": "/0/1/0", "kind": "table_header", "props": { "style:align": "left" } },
+    { "path": "/0/1/1", "kind": "table_header", "props": { "style:align": "right" } },
+    { "path": "/0/2/1", "kind": "table_cell", "props": { "style:align": "right" } }
+  ]
+}

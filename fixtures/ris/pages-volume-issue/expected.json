@@ -1,0 +1,10 @@
+{
+  "description": "Volume, issue and page tags have their own roles",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "volume", "ris:field": "VL" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "issue", "ris:field": "IS" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "page_first", "ris:field": "SP" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "page_last", "ris:field": "EP" } }
+  ]
+}

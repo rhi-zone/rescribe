@@ -1,0 +1,8 @@
+{
+  "description": "Preformatted blocks, not parsed and parsed by Tiki",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\n\n__b__", "tikiwiki:preformatted": "pp" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "c", "tikiwiki:preformatted": "pre" } }
+  ]
+}

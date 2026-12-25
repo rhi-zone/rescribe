@@ -1,0 +1,9 @@
+{
+  "description": "Extended code block (bc..) keeps blank lines until the next signature",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "one\n\n  two" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "After." } }
+  ]
+}

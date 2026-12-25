@@ -1,0 +1,9 @@
+{
+  "description": "Comments: ~tc~ is not output, ~hc~ becomes an HTML comment",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "tikiwiki", "content": "~tc~b~/tc~" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "content": "~hc~c~/hc~" } }
+  ]
+}

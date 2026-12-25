@@ -1,0 +1,7 @@
+{
+  "description": "Unordered list, with its marker",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false, "md:list_marker": "*" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item" }
+  ]
+}

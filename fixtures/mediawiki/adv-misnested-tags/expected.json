@@ -1,0 +1,11 @@
+{
+  "description": "Misnested tags nest as HTML repairs them; neither tag shows as text",
+  "category": "adversarial",
+  "assertions": [
+    {"path":"/0/0","kind":"underline","children_count":2},
+    {"path":"/0/0/0","kind":"text","props":{"content":"a "}},
+    {"path":"/0/0/1","kind":"subscript"},
+    {"path":"/0/0/1/0","kind":"text","props":{"content":"b"}},
+    {"path":"/0/1","kind":"text","props":{"content":" c"}}
+  ]
+}

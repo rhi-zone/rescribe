@@ -1,0 +1,12 @@
+{
+  "description": "The number of > characters is the quote depth",
+  "category": "happy",
+  "assertions": [
+    { "path": "/", "children_count": 1 },
+    { "path": "/0", "kind": "blockquote", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1", "kind": "blockquote" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "two" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "three" } }
+  ]
+}

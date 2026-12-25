@@ -1,0 +1,8 @@
+{
+  "description": "A device control string is kept verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "content": "\u001bP$qm\u001b\\" } }
+  ]
+}

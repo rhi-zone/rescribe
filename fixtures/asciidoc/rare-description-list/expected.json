@@ -1,6 +1,6 @@
 {
-  "description": "Description list with term::definition syntax",
-  "category": "rare",
+  "description": "Description list with the descriptions on the lines of the terms",
+  "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "definition_list", "children_count": 4 },
     { "path": "/0/0", "kind": "definition_term" },

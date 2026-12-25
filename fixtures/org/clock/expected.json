@@ -1,0 +1,7 @@
+{
+  "description": "A clock line is kept as raw Org",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "org", "content": "CLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:00] =>  1:00" } }
+  ]
+}

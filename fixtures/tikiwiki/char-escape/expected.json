@@ -1,0 +1,8 @@
+{
+  "description": "ASCII characters by number are literal text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a __b__" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "table.el grids are preserved as source",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "content": "+---+---+\n| a | b |\n+---+---+", "muse:raw": "grid-table" } }
+  ]
+}

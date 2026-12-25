@@ -1,28 +1,24 @@
-//! Streaming event types and iterator for DocBook/XML documents.
-//!
-//! Unlike `html-fmt` (which must build the full tree first because HTML5
-//! tree construction can rearrange nodes already seen), XML has no such
-//! requirement: it is well-nested by construction. `EventIter` therefore
-//! wraps `quick_xml::Reader` *directly* and pulls one token at a time from
-//! the input slice — it never materializes a `DocBookDoc`. This is a true
-//! independent implementation of the reader, not a walk over `parse()`'s
-//! output, and it is genuinely `O(largest token)` memory beyond the input
-//! slice itself.
+//! Streaming events, and the pull iterator over an in-memory document.
 
 use std::borrow::Cow;
 
-use quick_xml::Reader;
-use quick_xml::events::Event as XmlEvent;
-use xml_entities::{DtdEntities, EntityResolver, Resolution};
+use crate::ast::{
+    Attribute, Diagnostic, DocBookDoc, Node, Span, Visit, XmlDecl, is_empty_tag, walk,
+};
+use crate::parse::TreeBuilder;
+use crate::scan::Scanner;
+use crate::sink::Sink;
+use crate::utf16::Utf16;
 
 /// A streaming event from a DocBook/XML document.
-#[derive(Debug, PartialEq)]
+///
+/// Every `StartElement` has its `EndElement`, including for elements whose
+/// end tag is missing in the source. Adjacent character data, character
+/// references and predefined entities form one `Text`.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event<'a> {
-    Decl {
-        version: Cow<'a, str>,
-        encoding: Option<Cow<'a, str>>,
-        standalone: Option<Cow<'a, str>>,
-    },
+    /// See [`XmlDecl`].
+    Decl(XmlDecl),
     Doctype(Cow<'a, str>),
     ProcessingInstruction {
         target: Cow<'a, str>,
@@ -30,27 +26,25 @@ pub enum Event<'a> {
     },
     StartElement {
         name: Cow<'a, str>,
-        attrs: Vec<(String, String)>,
+        attrs: Vec<Attribute>,
     },
     EndElement {
         name: Cow<'a, str>,
     },
-    /// A self-closing element (`<foo/>`) — equivalent to `StartElement`
-    /// immediately followed by `EndElement`, delivered as one event so a
-    /// streaming writer can emit `<foo/>` rather than `<foo></foo>`.
+    /// A self-closing element (`<foo/>`). It has no `EndElement`.
     EmptyElement {
         name: Cow<'a, str>,
-        attrs: Vec<(String, String)>,
+        attrs: Vec<Attribute>,
     },
     Text(Cow<'a, str>),
     Cdata(Cow<'a, str>),
     Comment(Cow<'a, str>),
-    /// An unresolvable named entity reference (`&custom;`); see
-    /// [`crate::ast::Node::EntityRef`]. Predefined XML entities and numeric
-    /// character references are resolved to a `Text` event instead.
-    EntityRef(Cow<'a, str>),
-    /// Raw XML content emitted verbatim; see [`crate::ast::Node::Raw`].
-    /// Never produced by [`EventIter`] itself.
+    /// See [`Node::EntityRef`].
+    EntityRef {
+        name: Cow<'a, str>,
+        expansion: Option<Cow<'a, str>>,
+    },
+    /// See [`Node::Raw`]. The readers never produce it.
     Raw(Cow<'a, str>),
 }
 
@@ -59,127 +53,120 @@ pub type OwnedEvent = Event<'static>;
 
 impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
+        fn own(text: Cow<'_, str>) -> Cow<'static, str> {
+            Cow::Owned(text.into_owned())
+        }
         match self {
-            Event::Decl {
-                version,
-                encoding,
-                standalone,
-            } => Event::Decl {
-                version: Cow::Owned(version.into_owned()),
-                encoding: encoding.map(|e| Cow::Owned(e.into_owned())),
-                standalone: standalone.map(|s| Cow::Owned(s.into_owned())),
-            },
-            Event::Doctype(d) => Event::Doctype(Cow::Owned(d.into_owned())),
+            Event::Decl(decl) => Event::Decl(decl),
+            Event::Doctype(content) => Event::Doctype(own(content)),
             Event::ProcessingInstruction { target, data } => Event::ProcessingInstruction {
-                target: Cow::Owned(target.into_owned()),
-                data: Cow::Owned(data.into_owned()),
+                target: own(target),
+                data: own(data),
             },
             Event::StartElement { name, attrs } => Event::StartElement {
-                name: Cow::Owned(name.into_owned()),
+                name: own(name),
                 attrs,
             },
-            Event::EndElement { name } => Event::EndElement {
-                name: Cow::Owned(name.into_owned()),
-            },
+            Event::EndElement { name } => Event::EndElement { name: own(name) },
             Event::EmptyElement { name, attrs } => Event::EmptyElement {
-                name: Cow::Owned(name.into_owned()),
+                name: own(name),
                 attrs,
             },
-            Event::Text(t) => Event::Text(Cow::Owned(t.into_owned())),
-            Event::Cdata(t) => Event::Cdata(Cow::Owned(t.into_owned())),
-            Event::Comment(t) => Event::Comment(Cow::Owned(t.into_owned())),
-            Event::EntityRef(t) => Event::EntityRef(Cow::Owned(t.into_owned())),
-            Event::Raw(t) => Event::Raw(Cow::Owned(t.into_owned())),
+            Event::Text(content) => Event::Text(own(content)),
+            Event::Cdata(content) => Event::Cdata(own(content)),
+            Event::Comment(content) => Event::Comment(own(content)),
+            Event::EntityRef { name, expansion } => Event::EntityRef {
+                name: own(name),
+                expansion: expansion.map(own),
+            },
+            Event::Raw(content) => Event::Raw(own(content)),
         }
     }
 }
 
-/// A streaming iterator over DocBook/XML events, produced by [`crate::events()`].
+/// Holds the one event that a step of the tokenizer makes.
+#[derive(Default)]
+pub(crate) struct EventSink<'a>(pub Option<(Event<'a>, Span)>);
+
+impl<'a> Sink<'a> for EventSink<'a> {
+    fn decl(&mut self, decl: XmlDecl, span: Span) {
+        self.0 = Some((Event::Decl(decl), span));
+    }
+
+    fn doctype(&mut self, content: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::Doctype(content), span));
+    }
+
+    fn instruction(&mut self, target: Cow<'a, str>, data: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::ProcessingInstruction { target, data }, span));
+    }
+
+    fn start(&mut self, name: Cow<'a, str>, attrs: Vec<Attribute>, span: Span) {
+        self.0 = Some((Event::StartElement { name, attrs }, span));
+    }
+
+    fn empty(&mut self, name: Cow<'a, str>, attrs: Vec<Attribute>, span: Span) {
+        self.0 = Some((Event::EmptyElement { name, attrs }, span));
+    }
+
+    fn end(&mut self, name: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::EndElement { name }, span));
+    }
+
+    fn text(&mut self, content: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::Text(content), span));
+    }
+
+    fn cdata(&mut self, content: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::Cdata(content), span));
+    }
+
+    fn comment(&mut self, content: Cow<'a, str>, span: Span) {
+        self.0 = Some((Event::Comment(content), span));
+    }
+
+    fn entity(&mut self, name: Cow<'a, str>, expansion: Option<Cow<'a, str>>, span: Span) {
+        self.0 = Some((Event::EntityRef { name, expansion }, span));
+    }
+}
+
+/// Pull iterator over a document's events.
 ///
-/// Holds the `quick_xml::Reader` directly: `next()` advances the reader by
-/// exactly one token per call. Diagnostics for malformed input are available
-/// via [`EventIter::diagnostics`] after iteration completes (an `Err` token
-/// stops iteration but does not panic).
+/// Each `next()` reads just far enough for one event. It holds the names of
+/// the open elements, and no tree. Text borrows from the input unless it has
+/// references or carriage returns, or the input isn't in UTF-8.
 pub struct EventIter<'a> {
-    reader: Reader<&'a [u8]>,
-    buf: Vec<u8>,
-    done: bool,
-    diagnostics: Vec<crate::ast::Diagnostic>,
-    /// Entities declared in this document's own DOCTYPE internal subset (if
-    /// any); replaced once a `Doctype` event is produced. See `parse.rs`'s
-    /// module docs for why a single forward pass is sufficient.
-    entity_resolver: EntityResolver,
-    /// Names of currently-open elements, pushed on `StartElement` and popped
-    /// on the matching `EndElement` — mirrors `parse.rs`'s `stack: Vec<
-    /// ElementFrame>`, but only the name is needed here (there is no tree to
-    /// build). `quick_xml::Reader`'s default `check_end_names = true` means
-    /// an `Ok(XmlEvent::End(..))` is only ever produced for a tag that
-    /// matches the innermost open element, so this stays in sync without
-    /// EventIter needing its own mismatch detection; a *mismatched* closing
-    /// tag surfaces as `Err` from the reader instead (see the `Eof`/`Err`
-    /// arms below). Used to synthesize the same "unclosed element" recovery
-    /// `parse()` performs at EOF/error (see parse.rs's post-loop cleanup).
-    open_stack: Vec<String>,
-    /// A FIFO of events to return before reading more input. Two producers
-    /// feed it: (1) one-token lookahead — when `next()` merges a run of
-    /// adjacent text-equivalent tokens (`Text`, resolved char/predefined/DTD
-    /// entities) into a single `Event::Text`, it inevitably reads one token
-    /// *past* the end of that run to discover the run is over, and that
-    /// token can't be "unread" from `quick_xml::Reader`, so it's queued here
-    /// instead of being read again; (2) synthetic `EndElement` events for
-    /// any names left on `open_stack` when `Eof`/`Err` is reached, matching
-    /// `parse()`'s auto-close recovery (see `finalize`).
-    pending: std::collections::VecDeque<Event<'a>>,
+    /// The input, from what is still to be converted if it is UTF-16.
+    input: &'a [u8],
+    /// The converted part that isn't read yet, if it is UTF-16.
+    converted: Option<Vec<u8>>,
+    scanner: Scanner,
+    span: Span,
 }
 
 impl<'a> EventIter<'a> {
     pub fn new(input: &'a [u8]) -> Self {
-        let mut reader = Reader::from_reader(input);
-        reader.config_mut().trim_text(false);
+        let (scanner, mark) = match Utf16::detect(input) {
+            Some((converter, mark)) => (Scanner::for_utf16(converter), Some(mark)),
+            None => (Scanner::new(), None),
+        };
         EventIter {
-            reader,
-            buf: Vec::new(),
-            done: false,
-            diagnostics: Vec::new(),
-            entity_resolver: EntityResolver::new(DtdEntities::empty()),
-            open_stack: Vec::new(),
-            pending: std::collections::VecDeque::new(),
+            input: &input[mark.unwrap_or(0)..],
+            converted: mark.map(|_| Vec::new()),
+            scanner,
+            span: Span::NONE,
         }
     }
 
-    /// Called once the reader reaches `Eof` or `Err`: closes out any
-    /// still-open elements by pushing an "unclosed element" diagnostic and a
-    /// synthetic `EndElement` event per name remaining on `open_stack`
-    /// (innermost first), exactly mirroring parse.rs's post-loop cleanup —
-    /// so `events()` produces the same recovered structure as
-    /// `events_from_doc(&parse())` for malformed/truncated input instead of
-    /// just stopping dead. `merged_text` is any in-progress text run that
-    /// was about to be flushed (matching parse()'s `flush_text!` call before
-    /// its own `break`); it is returned first, ahead of the synthetic
-    /// closes, matching parse()'s ordering (text flushed before the
-    /// post-loop cleanup runs).
-    fn finalize(&mut self, merged_text: Option<String>) -> Option<Event<'a>> {
-        self.done = true;
-        while let Some(name) = self.open_stack.pop() {
-            self.diagnostics.push(crate::ast::Diagnostic {
-                severity: crate::ast::Severity::Warning,
-                code: "",
-                message: format!("unclosed element <{name}>"),
-                span: crate::ast::Span::NONE,
-            });
-            self.pending.push_back(Event::EndElement {
-                name: Cow::Owned(name),
-            });
-        }
-        if let Some(text) = merged_text {
-            return Some(Event::Text(Cow::Owned(text)));
-        }
-        self.pending.pop_front()
+    /// The source bytes of the event returned last. Empty for the
+    /// `EndElement` of an element without an end tag.
+    pub fn span(&self) -> Span {
+        self.span
     }
 
-    /// Diagnostics accumulated so far (populated as iteration proceeds).
-    pub fn diagnostics(&self) -> &[crate::ast::Diagnostic] {
-        &self.diagnostics
+    /// Diagnostics for the input read so far.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        self.scanner.diagnostics()
     }
 }
 
@@ -187,489 +174,138 @@ impl<'a> Iterator for EventIter<'a> {
     type Item = Event<'a>;
 
     fn next(&mut self) -> Option<Event<'a>> {
-        // Queued events from a previous call (see `pending`'s doc comment —
-        // either stashed lookahead or synthetic closes from `finalize`)
-        // always take priority over reading more input, and must be drained
-        // even after `self.done` is set (that's exactly how `finalize`'s
-        // synthetic closes get delivered one per `next()` call).
-        if let Some(ev) = self.pending.pop_front() {
-            return Some(ev);
-        }
-        if self.done {
-            return None;
-        }
-
-        // Accumulates a run of adjacent text-equivalent tokens (`Text`,
-        // resolved char refs, resolved predefined/DTD entity refs) into one
-        // merged run, matching `parse()`'s `current_text` coalescing
-        // (documented in parse.rs's module doc) instead of emitting one
-        // `Text` event per resolved entity.
-        let mut merged_text: Option<String> = None;
-
-        macro_rules! push_text {
-            ($s:expr) => {
-                match &mut merged_text {
-                    Some(acc) => acc.push_str($s),
-                    None => merged_text = Some($s.to_string()),
-                }
-            };
-        }
-
-        // Return `ev` now if no text run is pending; otherwise stash `ev`
-        // as lookahead and return the merged text run first.
-        macro_rules! emit_or_stash {
-            ($ev:expr) => {{
-                let ev = $ev;
-                if let Some(text) = merged_text.take() {
-                    self.pending.push_back(ev);
-                    return Some(Event::Text(Cow::Owned(text)));
-                }
-                return Some(ev);
-            }};
-        }
-
+        const CHUNK: usize = 4096;
+        let Some(window) = &mut self.converted else {
+            let mut sink = EventSink::default();
+            self.scanner.next(self.input, true, &mut sink);
+            let (event, span) = sink.0?;
+            self.span = span;
+            return Some(event);
+        };
         loop {
-            self.buf.clear();
-            let pos = self.reader.buffer_position() as usize;
-            match self.reader.read_event_into(&mut self.buf) {
-                Ok(XmlEvent::Decl(decl)) => {
-                    let version = decl
-                        .version()
-                        .map(|v| String::from_utf8_lossy(&v).into_owned())
-                        .unwrap_or_else(|_| "1.0".to_string());
-                    let encoding = decl
-                        .encoding()
-                        .and_then(|e| e.ok())
-                        .map(|e| String::from_utf8_lossy(&e).into_owned());
-                    let standalone = decl
-                        .standalone()
-                        .and_then(|s| s.ok())
-                        .map(|s| String::from_utf8_lossy(&s).into_owned());
-                    emit_or_stash!(Event::Decl {
-                        version: Cow::Owned(version),
-                        encoding: encoding.map(Cow::Owned),
-                        standalone: standalone.map(Cow::Owned),
-                    });
-                }
-                Ok(XmlEvent::DocType(dt)) => {
-                    let content = String::from_utf8_lossy(dt.as_ref()).into_owned();
-                    let (declared, entity_diagnostics) = DtdEntities::parse_doctype(&content);
-                    for d in entity_diagnostics {
-                        self.diagnostics.push(crate::ast::Diagnostic {
-                            severity: crate::ast::Severity::Warning,
-                            code: "",
-                            message: format!("DOCTYPE internal subset: {d}"),
-                            span: crate::ast::Span {
-                                start: pos,
-                                end: pos,
-                            },
-                        });
-                    }
-                    self.entity_resolver = EntityResolver::new(declared);
-                    emit_or_stash!(Event::Doctype(Cow::Owned(content)));
-                }
-                Ok(XmlEvent::PI(pi)) => {
-                    let raw = String::from_utf8_lossy(pi.as_ref()).into_owned();
-                    let (target, data) = crate::ast::split_pi(&raw);
-                    emit_or_stash!(Event::ProcessingInstruction {
-                        target: Cow::Owned(target),
-                        data: Cow::Owned(data),
-                    });
-                }
-                Ok(XmlEvent::Start(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                    let attrs = read_attrs_owned(&e);
-                    self.open_stack.push(name.clone());
-                    emit_or_stash!(Event::StartElement {
-                        name: Cow::Owned(name),
-                        attrs,
-                    });
-                }
-                Ok(XmlEvent::Empty(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                    let attrs = read_attrs_owned(&e);
-                    emit_or_stash!(Event::EmptyElement {
-                        name: Cow::Owned(name),
-                        attrs,
-                    });
-                }
-                Ok(XmlEvent::End(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                    // `check_end_names = true` (the reader's default, set in
-                    // `new()`) guarantees quick_xml only ever hands back an
-                    // `Ok(End)` for a tag matching the innermost open
-                    // element — a genuine mismatch surfaces as `Err` instead
-                    // (see the `Err` arm below) — so this always pops the
-                    // element `Start` just pushed.
-                    self.open_stack.pop();
-                    emit_or_stash!(Event::EndElement {
-                        name: Cow::Owned(name),
-                    });
-                }
-                Ok(XmlEvent::Text(t)) => {
-                    let content = t
-                        .decode()
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|_| String::from_utf8_lossy(t.as_ref()).into_owned());
-                    if content.is_empty() {
-                        continue;
-                    }
-                    push_text!(&content);
-                }
-                Ok(XmlEvent::GeneralRef(r)) => {
-                    if let Ok(Some(ch)) = r.resolve_char_ref() {
-                        push_text!(ch.encode_utf8(&mut [0u8; 4]));
-                        continue;
-                    }
-                    let name = r
-                        .decode()
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|_| String::from_utf8_lossy(r.as_ref()).into_owned());
-                    if let Some(ch) = crate::ast::resolve_predefined_entity(&name) {
-                        push_text!(ch.encode_utf8(&mut [0u8; 4]));
-                        continue;
-                    }
-                    match self.entity_resolver.resolve(&name) {
-                        Resolution::Resolved { text, .. } => {
-                            push_text!(&text);
-                        }
-                        Resolution::ExternalUnresolved { .. } | Resolution::Unknown => {
-                            emit_or_stash!(Event::EntityRef(Cow::Owned(name)));
-                        }
-                    }
-                }
-                Ok(XmlEvent::CData(c)) => {
-                    emit_or_stash!(Event::Cdata(Cow::Owned(
-                        String::from_utf8_lossy(c.as_ref()).into_owned(),
-                    )));
-                }
-                Ok(XmlEvent::Comment(c)) => {
-                    emit_or_stash!(Event::Comment(Cow::Owned(
-                        String::from_utf8_lossy(c.as_ref()).into_owned(),
-                    )));
-                }
-                Ok(XmlEvent::Eof) => {
-                    return self.finalize(merged_text.take());
-                }
-                Err(e) => {
-                    self.diagnostics.push(crate::ast::Diagnostic {
-                        severity: crate::ast::Severity::Warning,
-                        code: "",
-                        message: format!("XML parse error: {e}"),
-                        span: crate::ast::Span {
-                            start: pos,
-                            end: pos,
-                        },
-                    });
-                    return self.finalize(merged_text.take());
-                }
+            let last = self.input.is_empty();
+            let mut sink = EventSink::default();
+            self.scanner.next(window, last, &mut sink);
+            if let Some((event, span)) = sink.0 {
+                self.span = span;
+                return Some(event.into_owned());
+            }
+            if last {
+                return None;
+            }
+            window.drain(..self.scanner.compact());
+            let (chunk, rest) = self.input.split_at(self.input.len().min(CHUNK));
+            self.input = rest;
+            self.scanner.receive(chunk, window);
+            if rest.is_empty() {
+                self.scanner.receive_end(window);
             }
         }
     }
 }
 
-/// Convert a raw `quick_xml` event into our owned [`Event`], for every
-/// variant except `Text` and `Eof` (callers that need chunk-boundary-aware
-/// text handling, like [`crate::batch::StreamingParser`], handle `Text`
-/// themselves; `Eof` carries no data). Returns `None` for those two.
-///
-/// `entity_resolver` resolves non-predefined named entities against the
-/// document's DOCTYPE-declared entities plus the standard table; this
-/// function is stateless, so it's the caller's job to notice a returned
-/// `Event::Doctype` and rebuild the resolver it passes on subsequent calls
-/// (see [`crate::batch::StreamingParser::drain`]).
-pub(crate) fn owned_event_from_xml(
-    event: XmlEvent<'_>,
-    entity_resolver: &EntityResolver,
-) -> Option<OwnedEvent> {
-    match event {
-        XmlEvent::Decl(decl) => {
-            let version = decl
-                .version()
-                .map(|v| String::from_utf8_lossy(&v).into_owned())
-                .unwrap_or_else(|_| "1.0".to_string());
-            let encoding = decl
-                .encoding()
-                .and_then(|e| e.ok())
-                .map(|e| String::from_utf8_lossy(&e).into_owned());
-            let standalone = decl
-                .standalone()
-                .and_then(|s| s.ok())
-                .map(|s| String::from_utf8_lossy(&s).into_owned());
-            Some(Event::Decl {
-                version: Cow::Owned(version),
-                encoding: encoding.map(Cow::Owned),
-                standalone: standalone.map(Cow::Owned),
-            })
-        }
-        XmlEvent::DocType(dt) => Some(Event::Doctype(Cow::Owned(
-            String::from_utf8_lossy(dt.as_ref()).into_owned(),
-        ))),
-        XmlEvent::PI(pi) => {
-            let raw = String::from_utf8_lossy(pi.as_ref()).into_owned();
-            let (target, data) = crate::ast::split_pi(&raw);
-            Some(Event::ProcessingInstruction {
-                target: Cow::Owned(target),
-                data: Cow::Owned(data),
-            })
-        }
-        XmlEvent::Start(e) => Some(Event::StartElement {
-            name: Cow::Owned(String::from_utf8_lossy(e.name().as_ref()).into_owned()),
-            attrs: read_attrs_owned(&e),
-        }),
-        XmlEvent::Empty(e) => Some(Event::EmptyElement {
-            name: Cow::Owned(String::from_utf8_lossy(e.name().as_ref()).into_owned()),
-            attrs: read_attrs_owned(&e),
-        }),
-        XmlEvent::End(e) => Some(Event::EndElement {
-            name: Cow::Owned(String::from_utf8_lossy(e.name().as_ref()).into_owned()),
-        }),
-        XmlEvent::CData(c) => Some(Event::Cdata(Cow::Owned(
-            String::from_utf8_lossy(c.as_ref()).into_owned(),
-        ))),
-        XmlEvent::Comment(c) => Some(Event::Comment(Cow::Owned(
-            String::from_utf8_lossy(c.as_ref()).into_owned(),
-        ))),
-        XmlEvent::GeneralRef(r) => {
-            if let Ok(Some(ch)) = r.resolve_char_ref() {
-                return Some(Event::Text(Cow::Owned(ch.to_string())));
-            }
-            let name = r
-                .decode()
-                .map(|c| c.into_owned())
-                .unwrap_or_else(|_| String::from_utf8_lossy(r.as_ref()).into_owned());
-            if let Some(ch) = crate::ast::resolve_predefined_entity(&name) {
-                return Some(Event::Text(Cow::Owned(ch.to_string())));
-            }
-            match entity_resolver.resolve(&name) {
-                Resolution::Resolved { text, .. } => {
-                    Some(Event::Text(Cow::Owned(text.into_owned())))
-                }
-                Resolution::ExternalUnresolved { .. } | Resolution::Unknown => {
-                    Some(Event::EntityRef(Cow::Owned(name)))
-                }
-            }
-        }
-        XmlEvent::Text(_) | XmlEvent::Eof => None,
-    }
-}
-
-fn read_attrs_owned(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, String)> {
-    let mut attrs = Vec::new();
-    for attr in e.attributes().flatten() {
-        let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-        let value = attr
-            .unescape_value()
-            .map(|v| v.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
-        attrs.push((key, value));
-    }
-    attrs
-}
-
-/// Build an owned event stream from an already-parsed [`crate::ast::DocBookDoc`].
-///
-/// Used by the builder writer and by round-trip tests; not used by
-/// [`crate::events()`] itself (which streams directly from bytes).
-pub fn events_from_doc(doc: &crate::ast::DocBookDoc) -> Vec<OwnedEvent> {
+/// The events that a document stands for. They equal what [`EventIter`]
+/// yields for the source the document was parsed from.
+pub fn events_from_doc(doc: &DocBookDoc) -> Vec<OwnedEvent> {
+    let own = |text: &String| Cow::Owned(text.clone());
     let mut events = Vec::new();
     if let Some(decl) = &doc.xml_decl {
-        events.push(Event::Decl {
-            version: Cow::Owned(decl.version.clone()),
-            encoding: decl.encoding.clone().map(Cow::Owned),
-            standalone: decl.standalone.clone().map(Cow::Owned),
+        events.push(Event::Decl(decl.clone()));
+    }
+    walk(&doc.nodes, |visit| {
+        events.push(match visit {
+            Visit::Enter(node) => match node {
+                Node::Element { name, attrs, .. } => {
+                    let (name, attrs) = (own(name), attrs.clone());
+                    if is_empty_tag(node) {
+                        Event::EmptyElement { name, attrs }
+                    } else {
+                        Event::StartElement { name, attrs }
+                    }
+                }
+                Node::Text { content, .. } => Event::Text(own(content)),
+                Node::Cdata { content, .. } => Event::Cdata(own(content)),
+                Node::Comment { content, .. } => Event::Comment(own(content)),
+                Node::ProcessingInstruction { target, data, .. } => Event::ProcessingInstruction {
+                    target: own(target),
+                    data: own(data),
+                },
+                Node::Doctype { content, .. } => Event::Doctype(own(content)),
+                Node::EntityRef {
+                    name, expansion, ..
+                } => Event::EntityRef {
+                    name: own(name),
+                    expansion: expansion.as_ref().map(own),
+                },
+                Node::Raw { content, .. } => Event::Raw(own(content)),
+            },
+            Visit::Leave(node) => Event::EndElement {
+                name: Cow::Owned(node.name().unwrap_or_default().to_string()),
+            },
         });
-    }
-    for node in &doc.nodes {
-        walk_node(node, &mut events);
-    }
+    });
     events
 }
 
-fn walk_node(node: &crate::ast::Node, events: &mut Vec<OwnedEvent>) {
-    use crate::ast::Node;
-    match node {
-        Node::Element {
-            name,
-            attrs,
-            children,
-            self_closing,
-            ..
-        } => {
-            if children.is_empty() && *self_closing {
-                events.push(Event::EmptyElement {
-                    name: Cow::Owned(name.clone()),
-                    attrs: attrs.clone(),
-                });
-            } else {
-                events.push(Event::StartElement {
-                    name: Cow::Owned(name.clone()),
-                    attrs: attrs.clone(),
-                });
-                for child in children {
-                    walk_node(child, events);
-                }
-                events.push(Event::EndElement {
-                    name: Cow::Owned(name.clone()),
-                });
-            }
-        }
-        Node::Text { content, .. } => events.push(Event::Text(Cow::Owned(content.clone()))),
-        Node::Cdata { content, .. } => events.push(Event::Cdata(Cow::Owned(content.clone()))),
-        Node::Comment { content, .. } => events.push(Event::Comment(Cow::Owned(content.clone()))),
-        Node::ProcessingInstruction { target, data, .. } => {
-            events.push(Event::ProcessingInstruction {
-                target: Cow::Owned(target.clone()),
-                data: Cow::Owned(data.clone()),
-            })
-        }
-        Node::Doctype { content, .. } => events.push(Event::Doctype(Cow::Owned(content.clone()))),
-        Node::EntityRef { name, .. } => events.push(Event::EntityRef(Cow::Owned(name.clone()))),
-        Node::Raw { content, .. } => events.push(Event::Raw(Cow::Owned(content.clone()))),
-    }
-}
-
-/// Reconstruct a `DocBookDoc` from an event stream.
-///
-/// Used by the streaming writer's AST fallback and for round-trip testing.
-/// One in-progress element on the [`collect_doc`] build stack: name,
-/// attributes, and children accumulated so far.
-type BuildFrame = (String, Vec<(String, String)>, Vec<crate::ast::Node>);
-
-pub fn collect_doc(events: impl IntoIterator<Item = OwnedEvent>) -> crate::ast::DocBookDoc {
-    use crate::ast::{Node, Span, XmlDecl};
-
-    let mut xml_decl = None;
-    let mut roots: Vec<Node> = Vec::new();
-    let mut stack: Vec<BuildFrame> = Vec::new();
-
-    fn push(node: Node, stack: &mut [BuildFrame], roots: &mut Vec<Node>) {
-        if let Some((_, _, children)) = stack.last_mut() {
-            children.push(node);
-        } else {
-            roots.push(node);
-        }
-    }
-
+/// Reconstruct a `DocBookDoc`, without spans, from an event stream. Elements
+/// still open at the end are closed.
+pub fn collect_doc<'a>(events: impl IntoIterator<Item = Event<'a>>) -> DocBookDoc {
+    let mut tree = TreeBuilder::default();
     for event in events {
         match event {
-            Event::Decl {
-                version,
-                encoding,
-                standalone,
-            } => {
-                xml_decl = Some(XmlDecl {
-                    version: version.into_owned(),
-                    encoding: encoding.map(|e| e.into_owned()),
-                    standalone: standalone.map(|s| s.into_owned()),
-                });
+            Event::Decl(decl) => tree.decl(decl, Span::NONE),
+            Event::Doctype(content) => tree.doctype(content, Span::NONE),
+            Event::ProcessingInstruction { target, data } => {
+                tree.instruction(target, data, Span::NONE);
             }
-            Event::Doctype(content) => push(
-                Node::Doctype {
-                    content: content.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::ProcessingInstruction { target, data } => push(
-                Node::ProcessingInstruction {
-                    target: target.into_owned(),
-                    data: data.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::StartElement { name, attrs } => {
-                stack.push((name.into_owned(), attrs, Vec::new()));
-            }
-            Event::EmptyElement { name, attrs } => push(
-                Node::Element {
-                    name: name.into_owned(),
-                    attrs,
-                    children: Vec::new(),
-                    self_closing: true,
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::EndElement { .. } => {
-                if let Some((name, attrs, children)) = stack.pop() {
-                    push(
-                        Node::Element {
-                            name,
-                            attrs,
-                            children,
-                            self_closing: false,
-                            span: Span::NONE,
-                        },
-                        &mut stack,
-                        &mut roots,
-                    );
-                }
-            }
-            Event::Text(t) => push(
-                Node::Text {
-                    content: t.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::Cdata(t) => push(
-                Node::Cdata {
-                    content: t.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::Comment(t) => push(
-                Node::Comment {
-                    content: t.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::EntityRef(name) => push(
-                Node::EntityRef {
-                    name: name.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
-            Event::Raw(content) => push(
-                Node::Raw {
-                    content: content.into_owned(),
-                    span: Span::NONE,
-                },
-                &mut stack,
-                &mut roots,
-            ),
+            Event::StartElement { name, attrs } => tree.start(name, attrs, Span::NONE),
+            Event::EmptyElement { name, attrs } => tree.empty(name, attrs, Span::NONE),
+            Event::EndElement { name } => tree.end(name, Span::NONE),
+            Event::Text(content) => tree.text(content, Span::NONE),
+            Event::Cdata(content) => tree.cdata(content, Span::NONE),
+            Event::Comment(content) => tree.comment(content, Span::NONE),
+            Event::EntityRef { name, expansion } => tree.entity(name, expansion, Span::NONE),
+            Event::Raw(content) => tree.attach(Node::Raw {
+                content: content.into_owned(),
+                span: Span::NONE,
+            }),
         }
     }
+    tree.finish()
+}
 
-    // Close any unclosed elements.
-    while let Some((name, attrs, children)) = stack.pop() {
-        push(
-            Node::Element {
-                name,
-                attrs,
-                children,
-                self_closing: false,
-                span: Span::NONE,
-            },
-            &mut stack,
-            &mut roots,
-        );
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrows_plain_text() {
+        let events: Vec<_> = EventIter::new(b"<a>one<b/>t&amp;o</a>").collect();
+        assert!(matches!(&events[1], Event::Text(Cow::Borrowed("one"))));
+        assert!(matches!(&events[3], Event::Text(Cow::Owned(t)) if t == "t&o"));
     }
 
-    crate::ast::DocBookDoc {
-        xml_decl,
-        nodes: roots,
+    #[test]
+    fn spans_cover_the_source() {
+        let input = "<!-- c --><a x='1'>t&e;</a>";
+        let mut iter = EventIter::new(input.as_bytes());
+        let mut covered = String::new();
+        while iter.next().is_some() {
+            covered.push_str(&input[iter.span().start..iter.span().end]);
+        }
+        assert_eq!(covered, input);
+    }
+
+    #[test]
+    fn agrees_with_the_tree() {
+        for input in [
+            "<?xml version='1.0'?>\n<a><b/>x<c></c><!--y--><?p q?><![CDATA[<]]></a>\n",
+            "<a><b>x</a></b>&",
+        ] {
+            let (doc, _) = crate::parse::parse(input.as_bytes());
+            let events: Vec<_> = EventIter::new(input.as_bytes()).collect();
+            assert_eq!(events_from_doc(&doc), events);
+            assert_eq!(collect_doc(events), doc.strip_spans());
+        }
     }
 }

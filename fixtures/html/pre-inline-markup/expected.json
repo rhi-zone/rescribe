@@ -1,0 +1,7 @@
+{
+  "description": "pre: the newline after the start tag is not content, all other white space is, also between inline elements",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\n  b" } }
+  ]
+}

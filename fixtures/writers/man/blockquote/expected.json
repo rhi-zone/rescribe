@@ -1,4 +1,4 @@
 {
-  "description": "Blockquote content is preserved (man has no native blockquote; emitted via .TP)",
-  "output_contains": [".TP", "quoted text"]
+  "description": "Block quote is an inset, .RS/.RE",
+  "output_contains": [".RS\n", "quoted text\n", ".RE\n"]
 }

@@ -1,7 +1,9 @@
 {
-  "description": "Block-level footnote definition [fn:label] content on its own line",
+  "description": "Footnote definition at the start of a line holds elements: here one paragraph",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/1", "kind": "footnote_def", "props": { "label": "1" } }
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "1" }, "children_count": 1 },
+    { "path": "/1/0", "kind": "paragraph" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "This is the footnote text." } }
   ]
 }

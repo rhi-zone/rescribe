@@ -1,0 +1,8 @@
+{
+  "description": "Attribution of a quote block",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "attribution": "Jane Doe" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Words." } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "SGR inside an OSC 8 link; the link has an id and ends with ST",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "link", "children_count": 2, "props": { "url": "http://x/", "ansi:params": "id=1", "ansi:terminator": "st" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/1", "kind": "strong" },
+    { "path": "/0/1", "kind": "text", "props": { "content": "c" } }
+  ]
+}

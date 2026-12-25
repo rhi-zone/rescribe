@@ -1,0 +1,11 @@
+{quiz}
+{lines: 10}
+? Can you have long answers?
+! You bet!
+!
+! With blank lines.
+
+? Which color?
+! red
+! blue
+{/quiz}

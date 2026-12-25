@@ -1,0 +1,8 @@
+{
+  "description": "Blank line in a heading",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 }, "children_count": 4 },
+    { "path": "/0/3", "kind": "text", "props": { "content": "b" } }
+  ]
+}

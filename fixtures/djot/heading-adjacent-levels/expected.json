@@ -1,0 +1,12 @@
+{
+  "description": "A line with another number of marks starts a new heading, one with the same number continues it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "level": 2 }, "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 3 }, "children_count": 3 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "B" } },
+    { "path": "/1/2", "kind": "text", "props": { "content": "C" } }
+  ]
+}

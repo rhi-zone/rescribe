@@ -1,0 +1,8 @@
+{
+  "description": "A backslash makes markup characters literal",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "*a* é" } }
+  ]
+}

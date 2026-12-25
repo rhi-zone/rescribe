@@ -1,18 +1,10 @@
-//! Streaming-API cross-checks for tei. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Checks that tei-fmt's streaming readers and writer agree with its tree reader and writer.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use crate::common::{find_input, fixtures_root};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rescribe_format_api::{Emit, Events, Parse};
 
 #[test]
 fn tei_events_equals_ast_projection_over_all_fixtures() {
@@ -93,8 +85,7 @@ fn tei_streaming_parser_matches_events_under_adversarial_chunking() {
             if delivered.is_empty() && result.is_ok() {
                 result = Err(format!(
                     "StreamingParser delivered zero events to the handler after feed() with \
-                     half of fixture {name} ({mid} bytes) and before finish() — expected real \
-                     incremental delivery per batch.rs's drain() design"
+                     half of fixture {name} ({mid} bytes) and before finish()"
                 ));
             }
         }
@@ -126,7 +117,7 @@ fn tei_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
 
         let mut w = tei_fmt::Writer::new(Vec::<u8>::new());
         for e in tei_fmt::TeiDoc::events(&input) {
-            w.write_event(e);
+            w.write_event(e).expect("write to a Vec");
         }
         let streamed = w.finish();
 
@@ -149,18 +140,20 @@ fn tei_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         w.write_event(tei_fmt::Event::StartElement {
             name: Cow::Borrowed("p"),
             attrs: vec![],
-        });
-        w.write_event(tei_fmt::Event::Text(Cow::Borrowed("Hello world")));
+        })
+        .expect("write to the sink");
+        w.write_event(tei_fmt::Event::Text(Cow::Borrowed("Hello world")))
+            .expect("write to the sink");
         w.write_event(tei_fmt::Event::EndElement {
             name: Cow::Borrowed("p"),
-        });
+        })
+        .expect("write to the sink");
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
             result = Err(
                 "Writer wrote zero bytes to the sink before finish() for a complete \
-                 StartElement/Text/EndElement sequence — expected genuine incremental \
-                 writing per writer.rs's direct quick_xml::Writer calls"
+                 StartElement/Text/EndElement sequence"
                     .to_string(),
             );
         }

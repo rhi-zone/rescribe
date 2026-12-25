@@ -1,0 +1,8 @@
+{
+  "description": "Wiki link without description displays its target",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "projects/Important Project 1" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "projects/Important Project 1" } }
+  ]
+}

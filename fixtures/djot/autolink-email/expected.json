@@ -1,0 +1,9 @@
+{
+  "description": "An address in angle brackets links to mailto:",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "link", "props": { "url": "mailto:me@example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "me@example.com" } }
+  ]
+}

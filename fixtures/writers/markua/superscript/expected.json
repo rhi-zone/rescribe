@@ -1,0 +1,4 @@
+{
+  "description": "A superscript is written in carets",
+  "output_contains": ["a^b^"]
+}

@@ -181,16 +181,21 @@ fn entry_type_string(entry_type: &EntryType) -> String {
     }
 }
 
+/// `csl:name-part` names each part by its CSL variable, as the CSL reader does.
 fn person_field(role: &str, person: &Person) -> Node {
     let mut children = Vec::new();
-    for part in [
-        &person.given_name,
-        &person.prefix,
-        &person.name,
-        &person.suffix,
+    for (label, part) in [
+        ("given", &person.given_name),
+        ("non-dropping-particle", &person.prefix),
+        ("family", &person.name),
+        ("suffix", &person.suffix),
     ] {
         if !part.is_empty() {
-            children.push(Node::new(node::TEXT).prop(prop::CONTENT, part.clone()));
+            children.push(
+                Node::new(node::TEXT)
+                    .prop(prop::CONTENT, part.clone())
+                    .prop("csl:name-part", label),
+            );
         }
     }
     Node::new(node::BIBLIOGRAPHY_FIELD)
@@ -255,6 +260,39 @@ fn split_page_range(text: &str) -> PageSplit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_parts_are_labeled() {
+        let input = "@book{k, author = {hooks, bell and van Gogh, Vincent and King, Jr., Martin}}";
+        let doc = parse(input).unwrap().value;
+        let entry = &doc.content.children[0].children[0];
+        let names: Vec<Vec<_>> = entry
+            .children
+            .iter()
+            .map(|field| {
+                let part = |part: &Node| {
+                    let label = part.props.get_str("csl:name-part").unwrap().to_string();
+                    let text = part.props.get_str(prop::CONTENT).unwrap().to_string();
+                    (label, text)
+                };
+                field.children.iter().map(part).collect()
+            })
+            .collect();
+        let expected = [
+            vec![("given", "bell"), ("family", "hooks")],
+            vec![
+                ("given", "Vincent"),
+                ("non-dropping-particle", "van"),
+                ("family", "Gogh"),
+            ],
+            vec![("given", "Martin"), ("family", "King"), ("suffix", "Jr.")],
+        ];
+        let owned = |(a, b): (&str, &str)| (a.to_string(), b.to_string());
+        assert_eq!(
+            names,
+            expected.map(|name| name.into_iter().map(owned).collect::<Vec<_>>())
+        );
+    }
 
     #[test]
     fn test_parse_article() {

@@ -1,0 +1,8 @@
+{
+  "description": "A link alias counts on any line of a block, also in a list",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "link", "props": { "url": "http://hobix.com/" } }
+  ]
+}

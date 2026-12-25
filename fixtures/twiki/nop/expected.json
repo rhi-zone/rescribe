@@ -1,0 +1,8 @@
+{
+  "description": "<nop> keeps the WikiWord after it from being linked",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "MyPage" } }
+  ]
+}

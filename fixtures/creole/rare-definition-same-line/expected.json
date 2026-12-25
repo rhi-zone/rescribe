@@ -1,0 +1,11 @@
+{
+  "description": "A definition on the same line as its title",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Second title" } },
+    { "path": "/0/1", "kind": "definition_desc", "props": { "creole:same-line": true } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Second definition" } },
+    { "path": "/0/1/1", "kind": "soft_break" }
+  ]
+}

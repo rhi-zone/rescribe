@@ -1,0 +1,8 @@
+{
+  "description": "A bare URL is a link; trailing punctuation is not part of it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

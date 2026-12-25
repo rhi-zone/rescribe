@@ -1,9 +1,9 @@
 {
-  "description": "RTF document with a bold heading and a paragraph — RTF bold maps to strong, not heading",
+  "description": "A paragraph with an outline level is a heading; its bold and size stay on its text",
   "category": "happy",
   "assertions": [
     { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "paragraph", "props": { "style:align": "left" } },
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "style:align": "left" } },
     { "path": "/0/0", "kind": "span", "props": { "style:size": "18pt" } },
     { "path": "/0/0/0", "kind": "strong" },
     { "path": "/0/0/0/0", "kind": "text", "props": { "content": "My Heading" } },

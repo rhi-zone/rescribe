@@ -1,0 +1,7 @@
+{
+  "description": "HTML blocks and inline HTML are kept as they are",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<div>\na\n</div>\n" } },
+    { "path": "/1/1", "kind": "raw_inline", "props": { "format": "html", "content": "<i>" } }
+  ]
+}

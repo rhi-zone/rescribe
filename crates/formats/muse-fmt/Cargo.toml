@@ -7,12 +7,12 @@ repository.workspace = true
 description = "Muse parser, AST, and builder — no rescribe dependency"
 
 [features]
-default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
+default = ["read", "write"]
 reader-ast = []
 reader-streaming = ["reader-ast"]
-reader-batch = []
+reader-batch = ["reader-ast"]
 writer-streaming = []
-writer-builder = ["reader-ast", "writer-streaming"]
+writer-builder = ["writer-streaming"]
 # Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]
@@ -27,8 +27,17 @@ rescribe-core = { workspace = true, optional = true }
 rescribe-std = { workspace = true, optional = true }
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion.workspace = true
 
 [[bench]]
 name = "muse_bench"
 harness = false
+required-features = ["read", "write"]
+
+[[test]]
+name = "memory"
+required-features = ["read", "write"]
+
+[[test]]
+name = "pandoc_harness"
+required-features = ["read"]

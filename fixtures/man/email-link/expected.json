@@ -1,0 +1,8 @@
+{
+  "description": ".MT/.ME is a mailto link; without text, the address is printed",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "mailto:a@example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a@example.com" } }
+  ]
+}

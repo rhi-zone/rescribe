@@ -1,0 +1,8 @@
+{
+  "description": "List type and start as attributes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "list_style": "lower-alpha", "start": 3 }, "children_count": 1 },
+    { "path": "/1", "kind": "list", "props": { "ordered": true }, "children_count": 1 }
+  ]
+}

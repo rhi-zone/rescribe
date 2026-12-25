@@ -1,225 +1,186 @@
-//! Streaming man page writer — converts a stream of events directly to man
-//! page text.
+//! Streaming writer: turns events into man page source as they arrive.
 //!
-//! # Memory model
+//! What it holds back is one macro argument, because whether an argument needs
+//! quotes is only known at its end, and up to a few kilobytes of output.
 //!
-//! [`Writer`] never constructs a [`crate::ast::Block`]/[`crate::ast::Inline`]
-//! value and never calls [`crate::emit::build`]. It is a second, independent
-//! emission path from the tree-based `build()` function, not a thin wrapper
-//! around it — the same shape as `t2t-fmt`'s and `fountain-fmt`'s streaming
-//! writers.
-//!
-//! # Construct classification
-//!
-//! Reading `emit.rs` end to end, almost every construct is
-//! write-straight-through into a single shared `out: String` buffer, using
-//! a frame stack of small marks/scalars (never accumulated subtree content)
-//! to know what to write at each event, mirroring `rst-fmt`/`t2t-fmt`.
-//!
-//! Two constructs need bounded buffering:
-//!
-//! - **The `.TH` title-header line** needs its five fields (title, section,
-//!   date, source, manual) before it can be written, and it must be the
-//!   very first thing in the output. `events()`'s own contract (see
-//!   `events.rs`) emits a dedicated `Event::Metadata` right after
-//!   `StartDocument` carrying exactly those five fields — O(field count)
-//!   buffering, not O(document size).
-//! - **Headings** (`.SH`/`.SS`) render their title with `extract_text()`,
-//!   *not* `build_inlines()`: `emit.rs`'s `Block::Heading` arm flattens all
-//!   inline markup (bold/italic/superscript/subscript/link wrappers and
-//!   escaping are all dropped — only raw text and code content survive,
-//!   uppercased) — a heading's own text must be assembled before the
-//!   uppercased `.SH`/`.SS` line can be written. This is O(heading text
-//!   length), i.e. one nesting frame, not O(document size).
-//!
-//! Every other block (paragraph, indented paragraph, code block, example
-//! block, list, definition list, horizontal rule, comment) and every other
-//! inline (bold, italic, code, superscript, subscript, link) writes directly
-//! into `out` as its events arrive, exactly mirroring `emit.rs`'s recursive
-//! `build_block`/`build_inline` output byte-for-byte.
-//!
-//! `emit.rs`'s `Block::List`/`Block::DefinitionList` arms give a `Paragraph`
-//! child different framing depending on its *parent's type* (not position):
-//! a `Paragraph` directly inside a list item or a definition description is
-//! written "bare" (no `.PP\n` marker, just its inlines + a single `\n`); a
-//! `Paragraph` anywhere else gets the full `.PP\n` + inlines + `\n` form.
-//! This is decided at `StartParagraph`/`EndParagraph` purely by inspecting
-//! the parent frame already on the stack — the same "known at open, applied
-//! at close" shape `t2t-fmt`'s writer uses for its own blockquote/list-item
-//! paragraph framing.
-//!
-//! Each top-level block is flushed to the sink and `out` is cleared (keeping
-//! its capacity) as soon as the frame stack empties, mirroring `rst-fmt`/
-//! `t2t-fmt`.
-//!
-//! # Example
 //! ```no_run
-//! use man_fmt::writer::Writer;
-//! use man_fmt::OwnedManEvent;
+//! use man_fmt::{ManEvent, Writer};
 //!
 //! let mut w = Writer::new(Vec::<u8>::new());
-//! w.write_event(OwnedManEvent::StartHeading { level: 2 });
-//! w.write_event(OwnedManEvent::Text("NAME".to_string().into()));
-//! w.write_event(OwnedManEvent::EndHeading);
+//! w.write_event(ManEvent::StartHeading { level: 1 });
+//! w.write_event(ManEvent::Text("NAME".into()));
+//! w.write_event(ManEvent::EndHeading);
 //! let bytes = w.finish();
 //! ```
 
-use crate::emit::escape_man;
-use crate::events::OwnedManEvent as Event;
+use std::borrow::Cow;
 use std::io::Write;
 
-/// Default capacity reserved for `Writer::out`, mirroring `rst-fmt`'s
-/// `DEFAULT_OUT_CAPACITY`.
-const DEFAULT_OUT_CAPACITY: usize = 4096;
+use crate::ast::{InlineMacro, LinkForm, TagForm};
+use crate::events::ManEvent;
+use crate::parse::{Marker, RULE};
+
+const FLUSH_AT: usize = 4096;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Style {
+    shift: i8,
+    bold: bool,
+    italic: bool,
+    code: bool,
+}
+
+impl Style {
+    fn font_escape(self) -> &'static str {
+        match (self.bold, self.italic, self.code) {
+            (false, false, false) => "\\fR",
+            (true, false, false) => "\\fB",
+            (false, true, false) => "\\fI",
+            (true, true, false) => "\\f(BI",
+            (false, false, true) => "\\f(CW",
+            (true, false, true) => "\\f(CB",
+            (false, true, true) => "\\f(CI",
+            (true, true, true) => "\\f[CBI]",
+        }
+    }
+}
+
+/// The block before the next one at the same level, as far as it matters.
+#[derive(Clone, Copy, PartialEq)]
+enum Previous {
+    Closed,
+    /// Goes on until a blank line or a macro ends it.
+    Paragraph,
+    /// Goes on until a paragraph macro, a heading or another kind of list.
+    List(Marker),
+    Definitions,
+}
+
+/// Where the output is relative to the text lines of the current block.
+/// Mirrors when the parser reports a break between lines.
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    /// At the start of a line that isn't separated from what's before: the first
+    /// one, or after `.br` or `\c`.
+    Fresh,
+    /// In a text line, even if nothing is on it yet.
+    Open,
+    /// At the start of a line, after a control line that ended a text line.
+    Ended,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leaf {
+    Fill,
+    NoFill,
+    /// A tag, which is one line.
+    Term,
+    /// The tag of `.IP`, which is an argument.
+    TermArg,
+    /// A heading of which only the macro name is written.
+    HeadingStart,
+    HeadingArg,
+    /// A heading on the line after the macro.
+    HeadingLine,
+}
+
+#[derive(Default)]
+struct Arg {
+    text: String,
+    /// Offsets of `"` to double if the argument is quoted.
+    quotes: Vec<usize>,
+}
+
+struct Link {
+    form: LinkForm,
+    /// It's in a macro argument, where only its text can be written.
+    dropped: bool,
+    in_trailing: bool,
+}
+
+struct Macro {
+    name: InlineMacro,
+    /// As for [`Link::dropped`].
+    dropped: bool,
+    args: usize,
+    /// Its argument is the macro on the next line.
+    continued: bool,
+    font_before: Style,
+}
 
 /// Streaming man page writer.
 ///
-/// Feed events with [`write_event`](Writer::write_event); each top-level
-/// block is emitted to the sink as soon as it closes. Call
-/// [`finish`](Writer::finish) to recover the sink once all events have been
-/// fed.
+/// Feed events with [`write_event`](Writer::write_event), then call
+/// [`finish`](Writer::finish) to get the sink back.
 pub struct Writer<W: Write> {
     sink: W,
-    /// The single shared output buffer. Cleared (capacity retained) after
-    /// each top-level block is flushed.
     out: String,
-    /// Frame stack for the block/inline construct currently being
-    /// assembled. Empty at top level.
-    stack: Vec<Frame>,
-    /// Whether the `.TH` line has been written yet.
-    th_written: bool,
-}
-
-/// Frames carry only a mark into the shared buffer and tiny scalars — never
-/// accumulated subtree content — except `Heading`, whose flattened text
-/// (see the module doc) is bounded by one heading's own text length.
-enum Frame {
-    Heading {
-        level: u8,
-        text: String,
-    },
-    Paragraph {
-        mark: usize,
-    },
-    IndentedParagraph {
-        mark: usize,
-    },
-    List {
-        mark: usize,
-        ordered: bool,
-        item_index: usize,
-    },
-    ListItem {
-        mark: usize,
-    },
-    DefinitionList,
-    DefinitionTerm {
-        mark: usize,
-    },
-    DefinitionDesc {
-        mark: usize,
-    },
-    /// Any inline span whose closing text is a fixed string (bold, italic,
-    /// superscript, subscript — all symmetric open/close markers).
-    Inline {
-        mark: usize,
-        close: &'static str,
-    },
-    /// `children (url)` — man-fmt writes the URL *after* any link text, so
-    /// it's carried on the frame and written at `EndLink`, not `StartLink`.
-    Link {
-        mark: usize,
-        url: String,
-    },
+    /// One for each open block level.
+    previous: Vec<Previous>,
+    first_item: bool,
+    /// A definition list item whose macro isn't written yet.
+    item: Option<(TagForm, Option<String>)>,
+    leaf: Option<Leaf>,
+    /// The heading or tag before this had no text, so the parser still waits for it.
+    unfinished: bool,
+    /// The last thing in the leaf is `\c`.
+    joined: bool,
+    /// Selected before the open `.EX`.
+    outside_example: Style,
+    line: Line,
+    /// Nothing is on the current output line.
+    column_zero: bool,
+    /// The style the output has selected.
+    current: Style,
+    /// The styles the open events add up to.
+    wanted: Vec<Style>,
+    /// A style ended that `current` may still include.
+    style_ended: bool,
+    arg: Option<Arg>,
+    macros: Vec<Macro>,
+    links: Vec<Link>,
+    /// The output line is a macro name or a link target, which a `\c` would become part of.
+    needs_space: bool,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
-        Self::with_capacity(sink, DEFAULT_OUT_CAPACITY)
-    }
-
-    /// Like [`Writer::new`], but reserves `out_capacity` bytes for the
-    /// shared output buffer up front.
-    pub fn with_capacity(sink: W, out_capacity: usize) -> Self {
         Writer {
             sink,
-            out: String::with_capacity(out_capacity),
-            stack: Vec::new(),
-            th_written: false,
+            out: String::new(),
+            previous: vec![Previous::Closed],
+            first_item: false,
+            item: None,
+            leaf: None,
+            unfinished: false,
+            joined: false,
+            outside_example: Style::default(),
+            line: Line::Fresh,
+            column_zero: true,
+            current: Style::default(),
+            wanted: Vec::new(),
+            style_ended: false,
+            arg: None,
+            macros: Vec::new(),
+            links: Vec::new(),
+            needs_space: false,
         }
     }
 
-    /// Feed one event to the writer. May write bytes to the sink immediately
-    /// if this event completes a top-level block.
-    pub fn write_event(&mut self, event: Event) {
-        match event {
-            Event::StartDocument => return,
-            Event::Metadata {
-                title,
-                section,
-                date,
-                source,
-                manual,
-            } => {
-                self.write_th(
-                    title.as_deref(),
-                    section.as_deref(),
-                    date.as_deref(),
-                    source.as_deref(),
-                    manual.as_deref(),
-                );
-                return;
-            }
-            _ => {}
-        }
-        if !self.th_written {
-            // A block event arrived before Metadata (violating events()'s
-            // documented ordering) — build()'s own .TH line is
-            // unconditional, so emit its all-defaults form before
-            // proceeding.
-            self.write_th(None, None, None, None, None);
-        }
+    /// Write one event. Errors of the sink are ignored; use a sink that records
+    /// them if they matter.
+    pub fn write_event(&mut self, event: ManEvent<'_>) {
         self.process(event);
-        self.maybe_flush();
+        if self.leaf.is_none() || self.out.len() >= FLUSH_AT {
+            self.flush();
+        }
     }
 
-    /// Recover the underlying sink. Does not write anything itself — every
-    /// completed top-level block was already flushed by `write_event`.
+    /// Write what's left and return the sink.
     pub fn finish(mut self) -> W {
-        if !self.th_written {
-            // Zero events fed (or only StartDocument): build()'s own .TH
-            // line is unconditional, so an empty document still gets one.
-            self.write_th(None, None, None, None, None);
-        }
         self.flush();
         self.sink
     }
-
-    fn write_th(
-        &mut self,
-        title: Option<&str>,
-        section: Option<&str>,
-        date: Option<&str>,
-        source: Option<&str>,
-        manual: Option<&str>,
-    ) {
-        self.out.push_str(".TH ");
-        self.out
-            .push_str(&title.unwrap_or("UNTITLED").to_uppercase());
-        self.out.push(' ');
-        self.out.push_str(section.unwrap_or("1"));
-        self.out.push_str(" \"");
-        self.out.push_str(date.unwrap_or(""));
-        self.out.push_str("\" \"");
-        self.out.push_str(source.unwrap_or(""));
-        self.out.push_str("\" \"");
-        self.out.push_str(manual.unwrap_or(""));
-        self.out.push_str("\"\n");
-        self.th_written = true;
-        self.maybe_flush();
-    }
-
-    // ── Buffer primitives ─────────────────────────────────────────────────
 
     fn flush(&mut self) {
         if !self.out.is_empty() {
@@ -228,594 +189,839 @@ impl<W: Write> Writer<W> {
         }
     }
 
-    fn maybe_flush(&mut self) {
-        if self.stack.is_empty() {
-            self.flush();
+    // ── Output ────────────────────────────────────────────────────────────────
+
+    /// Write to the current argument or text line.
+    fn put(&mut self, s: &str) {
+        if let Some(arg) = &mut self.arg {
+            arg.text.push_str(s);
+        } else if !s.is_empty() {
+            self.out.push_str(s);
+            self.column_zero = false;
         }
     }
 
-    /// Mirrors `emit.rs`'s `BuildContext::newline`: ensure `out` ends with a
-    /// newline before writing a new block's marker.
-    ///
-    /// `out` is cleared after every top-level block flushes (see
-    /// `maybe_flush`), so an *empty* buffer here doesn't mean "start of
-    /// output, no newline yet" — every top-level block's own close event
-    /// writes a trailing `\n` before the flush that empties `out` (verified
-    /// across every `EndX` arm in `process`), so an empty buffer is always
-    /// logically preceded by a newline. Treat empty the same as
-    /// already-ends-with-newline; only a genuinely non-newline-terminated
-    /// buffer needs one appended.
     fn newline(&mut self) {
-        if !self.out.is_empty() && !self.out.ends_with('\n') {
-            self.out.push('\n');
+        self.needs_space = false;
+        self.out.push('\n');
+        self.column_zero = true;
+    }
+
+    fn begin_macro(&mut self, name: &str) {
+        self.out.push('.');
+        self.out.push_str(name);
+        self.column_zero = false;
+    }
+
+    fn control(&mut self, name: &str, args: &[&str]) {
+        self.begin_macro(name);
+        for arg in args {
+            self.out.push(' ');
+            self.out.push_str(&quote(arg));
+        }
+        self.newline();
+    }
+
+    fn control_with(&mut self, name: &str, arg: Option<&str>) {
+        self.control(name, arg.as_slice());
+    }
+
+    fn comment_line(&mut self, control: char, text: &str) {
+        self.out.push(control);
+        self.comment(text);
+        self.newline();
+    }
+
+    fn comment(&mut self, text: &str) {
+        self.out.push_str("\\\"");
+        if !text.is_empty() {
+            self.out.push(' ');
+            self.out.push_str(&text.replace('\n', " "));
+        }
+        self.column_zero = false;
+    }
+
+    /// Write the current argument. If `joined`, the macro takes the rest of the
+    /// line as one argument, but reduces the spaces in it.
+    fn end_arg(&mut self, joined: bool) {
+        let Some(Arg { text, quotes }) = self.arg.take() else {
+            return;
+        };
+        let spaces = if joined {
+            text.starts_with(' ') || text.ends_with(' ') || text.contains("  ")
+        } else {
+            text.contains(' ')
+        };
+        self.out.push(' ');
+        self.column_zero = false;
+        if !(text.is_empty() || spaces || !quotes.is_empty()) {
+            self.out.push_str(&text);
+            return;
+        }
+        self.out.push('"');
+        let mut from = 0;
+        for at in quotes {
+            self.out.push_str(&text[from..=at]);
+            from = at;
+        }
+        self.out.push_str(&text[from..]);
+        self.out.push('"');
+    }
+
+    // ── Style ─────────────────────────────────────────────────────────────────
+
+    fn wanted(&self) -> Style {
+        self.wanted.last().copied().unwrap_or_default()
+    }
+
+    fn select(&mut self, style: Style) {
+        self.style_ended = false;
+        let from = std::mem::replace(&mut self.current, style);
+        for _ in from.shift..style.shift {
+            self.put("\\u");
+        }
+        for _ in style.shift..from.shift {
+            self.put("\\d");
+        }
+        if from.font_escape() != style.font_escape() {
+            self.put(style.font_escape());
         }
     }
 
-    /// Whether the top-of-stack frame accepts block children (mirrors
-    /// `emit.rs`'s implicit contract: only the document root, a list item,
-    /// or a definition description ever collect nested blocks — the same
-    /// set `collect_doc_from_events`'s `push_block` accepts).
-    fn accepts_blocks(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            None | Some(Frame::ListItem { .. } | Frame::DefinitionDesc { .. })
-        )
+    fn sync(&mut self) {
+        self.select(self.wanted());
     }
 
-    /// Whether the top-of-stack frame accepts inline children written
-    /// through the normal (non-flattened) path.
-    fn accepts_inline(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            Some(
-                Frame::Paragraph { .. }
-                    | Frame::IndentedParagraph { .. }
-                    | Frame::DefinitionTerm { .. }
-                    | Frame::Inline { .. }
-                    | Frame::Link { .. }
-            )
-        )
+    fn start_style(&mut self, change: impl FnOnce(&mut Style)) {
+        if self.style_ended {
+            // Otherwise two adjacent styles would be read as one.
+            self.sync();
+        }
+        let mut style = self.wanted();
+        change(&mut style);
+        self.wanted.push(style);
     }
 
-    /// Whether inline events should be flattened into the innermost
-    /// `Heading`'s raw text buffer instead of written normally — true
-    /// whenever the top of the stack is a `Heading` frame, since headings
-    /// never push a nested `Inline`/`Link` frame for their own inline
-    /// container children (see the module doc: `extract_text` drops all
-    /// markup, so there is nothing for those containers to write).
-    fn in_heading(&self) -> bool {
-        matches!(self.stack.last(), Some(Frame::Heading { .. }))
+    fn end_style(&mut self) {
+        self.wanted.pop();
+        self.style_ended = true;
     }
 
-    fn open_inline_span(&mut self, open: &str, close: &'static str) {
-        let mark = self.out.len();
-        self.out.push_str(open);
-        self.stack.push(Frame::Inline { mark, close });
+    /// Forget the selected style, after a macro that resets it.
+    fn reset_style(&mut self) {
+        self.current = Style::default();
+        self.style_ended = false;
     }
 
-    fn close_inline_span(&mut self) {
-        if let Some(Frame::Inline { mark, close }) = self.stack.pop() {
-            self.out.push_str(close);
-            if !self.accepts_inline() {
-                self.out.truncate(mark);
+    // ── Blocks ────────────────────────────────────────────────────────────────
+
+    /// Separate the next block from the one before, if it would otherwise
+    /// continue a paragraph or a list item.
+    fn begin_block(&mut self, continues_paragraph: bool, ends_list: bool) {
+        self.write_item_without_term();
+        self.unfinished = false;
+        let Some(previous) = self.previous.last_mut() else {
+            return;
+        };
+        match std::mem::replace(previous, Previous::Closed) {
+            Previous::Paragraph if continues_paragraph => self.newline(),
+            Previous::List(_) | Previous::Definitions if !ends_list => self.control("PP", &[]),
+            _ => {}
+        }
+    }
+
+    /// Write a line without text that ends a heading or tag that had none, for a
+    /// block whose start doesn't.
+    fn finish_leaf(&mut self) {
+        self.write_item_without_term();
+        if std::mem::take(&mut self.unfinished) {
+            self.out.push_str("\\fR");
+            self.newline();
+        }
+    }
+
+    fn set_previous(&mut self, previous: Previous) {
+        if let Some(last) = self.previous.last_mut() {
+            *last = previous;
+        }
+    }
+
+    fn begin_leaf(&mut self, leaf: Leaf) {
+        self.leaf = Some(leaf);
+        self.joined = false;
+        self.line = Line::Fresh;
+        self.wanted.clear();
+        self.style_ended = false;
+    }
+
+    fn end_leaf(&mut self) {
+        if self.line == Line::Open {
+            self.sync();
+            self.newline();
+        }
+        self.leaf = None;
+        self.current.shift = 0;
+    }
+
+    /// End a heading or a tag, which ends with the line that has its text.
+    fn end_one_line_leaf(&mut self) {
+        if self.line == Line::Open {
+            self.sync();
+            self.newline();
+        } else if self.leaf == Some(Leaf::Term) && self.joined {
+            // Otherwise the next line would belong to it.
+            self.newline();
+        } else {
+            self.unfinished = true;
+        }
+        self.leaf = None;
+        self.reset_style();
+    }
+
+    fn write_item_without_term(&mut self) {
+        if let Some((_, indent)) = self.item.take() {
+            self.control_with("TP", indent.as_deref());
+            self.unfinished = true;
+        }
+    }
+
+    fn start_term(&mut self) {
+        self.reset_style();
+        self.unfinished = false;
+        match self.item.take() {
+            Some((TagForm::Ip, indent)) => {
+                self.begin_macro("IP");
+                self.begin_leaf(Leaf::TermArg);
+                self.arg = Some(Arg::default());
+                self.item = Some((TagForm::Ip, indent));
+            }
+            item => {
+                let (form, indent) = item.unwrap_or((TagForm::Tq, None));
+                let name = if form == TagForm::Tq { "TQ" } else { "TP" };
+                self.control_with(name, indent.as_deref());
+                self.begin_leaf(Leaf::Term);
             }
         }
     }
+
+    fn end_term(&mut self) {
+        if self.leaf != Some(Leaf::TermArg) {
+            return self.end_one_line_leaf();
+        }
+        if self.arg.as_ref().is_some_and(|arg| arg.text.is_empty()) {
+            // An empty tag would make this a paragraph without one.
+            self.put("\\fR");
+        }
+        self.end_arg(false);
+        if let Some((_, Some(indent))) = self.item.take() {
+            self.out.push(' ');
+            self.out.push_str(&quote(&indent));
+        }
+        self.newline();
+        self.leaf = None;
+        self.reset_style();
+    }
+
+    fn header(&mut self, fields: [Option<Cow<'_, str>>; 5], extra: &[Cow<'_, str>]) {
+        self.begin_block(false, true);
+        self.reset_style();
+        self.begin_macro("TH");
+        let mut len = fields
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(1, |n| n + 1);
+        if !extra.is_empty() {
+            len = fields.len();
+        }
+        let fields = fields[..len].iter().map(|f| f.as_deref().unwrap_or(""));
+        for field in fields.chain(extra.iter().map(|s| &**s)) {
+            self.out.push(' ');
+            self.out.push_str(&quote(&escape_backslashes(field)));
+        }
+        self.newline();
+    }
+
+    // ── Inline content ────────────────────────────────────────────────────────
+
+    fn begin_inline(&mut self) {
+        self.joined = false;
+        if self.leaf.is_none() {
+            self.finish_leaf();
+            self.begin_block(true, false);
+            self.begin_leaf(Leaf::Fill);
+        }
+    }
+
+    /// Get ready to write text or an escape sequence.
+    fn begin_content(&mut self) {
+        self.begin_inline();
+        if self.leaf == Some(Leaf::HeadingStart) {
+            self.leaf = Some(Leaf::HeadingArg);
+            self.arg = Some(Arg::default());
+        }
+        if self.arg.is_none() {
+            self.line = Line::Open;
+        }
+    }
+
+    /// Get ready to write a control line. Returns false if that's impossible
+    /// because this is a macro argument.
+    fn begin_control(&mut self) -> bool {
+        self.begin_inline();
+        if self.leaf == Some(Leaf::HeadingStart) {
+            self.leaf = Some(Leaf::HeadingLine);
+            self.newline();
+        }
+        self.arg.is_none() && self.leaf != Some(Leaf::HeadingArg)
+    }
+
+    /// End the text line so that a control line can follow that belongs to the
+    /// style that's open.
+    fn end_text_line(&mut self) {
+        match self.line {
+            Line::Open => {
+                self.sync();
+                self.newline();
+                self.line = Line::Ended;
+            }
+            // A line with nothing but the font change prints nothing.
+            _ if self.style_ended && self.leaf == Some(Leaf::Fill) => {
+                self.sync();
+                if !self.column_zero {
+                    self.newline();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.begin_content();
+            self.sync();
+            self.write_text(text);
+        }
+    }
+
+    fn write_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let blank = text.bytes().all(|b| matches!(b, b' ' | b'\t'));
+        if self.arg.is_none()
+            && self.column_zero
+            && (text.starts_with(['.', '\'']) || blank && self.leaf != Some(Leaf::NoFill))
+        {
+            // Selecting the current font does nothing, except that the line no
+            // longer starts with a control character or is blank.
+            self.put(self.current.font_escape());
+        }
+        let mut from = 0;
+        for (i, c) in text.char_indices() {
+            if !matches!(c, '\\' | '\n' | '"') {
+                continue;
+            }
+            self.put(&text[from..i]);
+            from = i + 1;
+            match c {
+                '\\' => self.put("\\e"),
+                '\n' => self.put(" "),
+                _ => {
+                    if let Some(arg) = &mut self.arg {
+                        arg.quotes.push(arg.text.len());
+                    }
+                    self.put("\"");
+                }
+            }
+        }
+        self.put(&text[from..]);
+    }
+
+    fn code(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.begin_content();
+        if self.style_ended {
+            self.sync();
+        }
+        self.select(Style {
+            code: true,
+            ..self.wanted()
+        });
+        let mut from = 0;
+        for (i, c) in text.char_indices() {
+            let escape = match c {
+                '-' => "\\-",
+                '\'' => "\\(aq",
+                '`' => "\\(ga",
+                _ => continue,
+            };
+            self.write_text(&text[from..i]);
+            self.put(escape);
+            from = i + 1;
+        }
+        self.write_text(&text[from..]);
+        self.style_ended = true;
+    }
+
+    fn soft_break(&mut self) {
+        let one_line = matches!(
+            self.leaf,
+            Some(
+                Leaf::Term
+                    | Leaf::TermArg
+                    | Leaf::HeadingStart
+                    | Leaf::HeadingArg
+                    | Leaf::HeadingLine
+            )
+        );
+        if self.arg.is_some() || one_line && self.links.is_empty() {
+            return self.text(" ");
+        }
+        let no_fill = self.leaf == Some(Leaf::NoFill);
+        match self.line {
+            Line::Open => {
+                self.sync();
+                self.newline();
+            }
+            Line::Fresh if no_fill => self.newline(),
+            Line::Fresh => return,
+            Line::Ended => {}
+        }
+        self.line = Line::Open;
+    }
+
+    fn line_join(&mut self) {
+        if self.begin_control() {
+            self.line = Line::Open;
+            self.sync();
+            if std::mem::take(&mut self.needs_space) {
+                self.put(" ");
+            }
+            self.put("\\c");
+            self.newline();
+            self.line = Line::Fresh;
+            self.joined = true;
+        }
+    }
+
+    fn trailing_comment(&mut self, text: &str) {
+        self.begin_content();
+        match self.leaf {
+            Some(Leaf::HeadingArg) => self.end_arg(true),
+            _ if self.arg.is_some() => return,
+            _ => self.sync(),
+        }
+        self.comment(text);
+    }
+
+    fn start_macro(&mut self, name: InlineMacro) {
+        let next_line = self.arg.as_ref().is_some_and(|arg| arg.text.is_empty())
+            && self
+                .macros
+                .last()
+                .is_some_and(|outer| !outer.dropped && outer.name.joins_args());
+        if next_line {
+            self.arg = None;
+            if let Some(outer) = self.macros.last_mut() {
+                outer.continued = true;
+            }
+        }
+        let dropped = !next_line && !self.begin_control();
+        if !dropped {
+            if !self.column_zero {
+                self.newline();
+            }
+            self.current.shift = 0;
+            self.begin_macro(name.name());
+            self.line = Line::Open;
+        }
+        self.macros.push(Macro {
+            name,
+            dropped,
+            args: 0,
+            continued: false,
+            font_before: self.current,
+        });
+    }
+
+    fn start_macro_arg(&mut self) {
+        let Some(call) = self.macros.last_mut() else {
+            return;
+        };
+        let (bold, italic) = call.name.base(call.args);
+        call.args += 1;
+        if call.dropped {
+            if call.args > 1 && call.name == InlineMacro::Op {
+                self.text(" ");
+            }
+            return;
+        }
+        if call.name != InlineMacro::Sm {
+            self.current = Style {
+                bold,
+                italic,
+                ..Style::default()
+            };
+        }
+        self.style_ended = false;
+        self.wanted.push(self.wanted());
+        self.arg = Some(Arg::default());
+    }
+
+    fn end_macro_arg(&mut self) {
+        if let Some(call) = self.macros.last()
+            && !call.dropped
+        {
+            let (joined, continued) = (call.name.joins_args(), call.continued);
+            self.wanted.pop();
+            if !continued {
+                self.select(Style {
+                    shift: 0,
+                    ..self.current
+                });
+                self.end_arg(joined);
+            }
+        }
+    }
+
+    fn end_macro(&mut self) {
+        if let Some(call) = self.macros.pop().filter(|call| !call.dropped) {
+            self.reset_style();
+            if call.name.keeps_font(call.args) {
+                self.current = call.font_before;
+            }
+        }
+    }
+
+    fn start_link(&mut self, form: LinkForm, url: &str) {
+        let dropped = !self.begin_control();
+        if !dropped {
+            if !self.column_zero {
+                self.newline();
+            }
+            self.begin_macro(match form {
+                LinkForm::Ur => "UR",
+                LinkForm::Mt => "MT",
+                LinkForm::Url => "URL",
+            });
+            self.out.push(' ');
+            self.out.push_str(&quote(&escape_backslashes(url)));
+            if form == LinkForm::Url {
+                self.arg = Some(Arg::default());
+            } else {
+                self.newline();
+            }
+            self.line = Line::Fresh;
+        }
+        self.links.push(Link {
+            form,
+            dropped,
+            in_trailing: false,
+        });
+    }
+
+    fn end_link_text(&mut self, form: LinkForm) {
+        if form == LinkForm::Url {
+            return self.end_arg(false);
+        }
+        self.end_text_line();
+        self.begin_macro(if form == LinkForm::Mt { "ME" } else { "UE" });
+    }
+
+    fn start_trailing(&mut self) {
+        if let Some(link) = self.links.last_mut()
+            && !link.dropped
+        {
+            link.in_trailing = true;
+            let form = link.form;
+            self.end_link_text(form);
+            self.arg = Some(Arg::default());
+        }
+    }
+
+    fn end_link(&mut self) {
+        let Some(link) = self.links.pop().filter(|link| !link.dropped) else {
+            return;
+        };
+        if link.in_trailing {
+            self.end_arg(false);
+        } else if link.form == LinkForm::Url
+            && self.arg.as_ref().is_some_and(|arg| arg.text.is_empty())
+        {
+            self.arg = None;
+        } else {
+            self.end_link_text(link.form);
+        }
+        self.needs_space = !link.in_trailing;
+        self.line = Line::Open;
+    }
+
+    // ── Events ────────────────────────────────────────────────────────────────
 
     #[allow(clippy::too_many_lines)]
-    fn process(&mut self, event: Event) {
+    fn process(&mut self, event: ManEvent<'_>) {
+        use ManEvent as E;
         match event {
-            Event::StartDocument | Event::EndDocument => {}
-            Event::Metadata { .. } => {
-                // Only meaningful as the event right after StartDocument,
-                // handled in write_event() before reaching process(); a
-                // Metadata arriving later (violating events()'s documented
-                // ordering) has no well-defined header slot left and is
-                // dropped.
+            E::StartDocument | E::EndDocument => {}
+            E::Metadata {
+                title,
+                section,
+                date,
+                source,
+                manual,
+                extra,
+            } => self.header([title, section, date, source, manual], &extra),
+
+            E::StartHeading { level } => {
+                self.begin_block(false, true);
+                self.reset_style();
+                self.begin_macro(if level <= 1 { "SH" } else { "SS" });
+                self.begin_leaf(Leaf::HeadingStart);
+            }
+            E::EndHeading => {
+                match self.leaf {
+                    // Without an argument the next line would become the heading.
+                    Some(Leaf::HeadingStart) => self.out.push_str(" \"\""),
+                    Some(Leaf::HeadingArg) => self.end_arg(true),
+                    _ => {}
+                }
+                self.end_one_line_leaf();
+            }
+            E::StartParagraph { form, indent } => {
+                let Some(name) = form.name() else {
+                    self.finish_leaf();
+                    self.begin_block(true, false);
+                    return self.begin_leaf(Leaf::Fill);
+                };
+                self.begin_block(false, true);
+                self.reset_style();
+                self.control_with(name, indent.as_deref());
+                self.begin_leaf(Leaf::Fill);
+            }
+            E::StartIndentedParagraph { indent } => {
+                self.begin_block(false, false);
+                self.reset_style();
+                match &indent {
+                    Some(indent) => self.control("IP", &["", indent]),
+                    None => self.control("IP", &[]),
+                }
+                self.begin_leaf(Leaf::Fill);
+            }
+            E::EndParagraph | E::EndIndentedParagraph => {
+                self.end_leaf();
+                self.set_previous(Previous::Paragraph);
+            }
+            E::StartCodeBlock => {
+                self.finish_leaf();
+                self.begin_block(false, false);
+                self.control("nf", &[]);
+                self.begin_leaf(Leaf::NoFill);
+            }
+            E::EndCodeBlock => {
+                self.end_leaf();
+                self.control("fi", &[]);
+            }
+            E::StartExampleBlock => {
+                self.finish_leaf();
+                self.begin_block(false, false);
+                self.control("EX", &[]);
+                self.outside_example = std::mem::take(&mut self.current);
+                self.begin_leaf(Leaf::NoFill);
+            }
+            E::EndExampleBlock => {
+                self.end_leaf();
+                self.control("EE", &[]);
+                self.current = self.outside_example;
+            }
+            E::StartSynopsis => {
+                self.begin_block(false, false);
+                self.reset_style();
+                self.begin_leaf(Leaf::Fill);
+            }
+            E::EndSynopsis => {
+                self.end_leaf();
+                self.control("YS", &[]);
+            }
+            E::StartInset { indent } => {
+                self.begin_block(false, false);
+                self.control_with("RS", indent.as_deref());
+                self.previous.push(Previous::Closed);
+            }
+            E::EndInset => {
+                self.write_item_without_term();
+                self.previous.pop();
+                self.unfinished = false;
+                self.control("RE", &[]);
             }
 
-            // ── Block open/close ────────────────────────────────────────
-            Event::StartParagraph => {
-                let mark = self.out.len();
-                let bare = matches!(
-                    self.stack.last(),
-                    Some(Frame::ListItem { .. } | Frame::DefinitionDesc { .. })
-                );
-                if !bare {
-                    self.newline();
-                    self.out.push_str(".PP\n");
-                }
-                self.stack.push(Frame::Paragraph { mark });
+            E::StartList { .. } => {
+                self.write_item_without_term();
+                self.first_item = true;
             }
-            Event::EndParagraph => {
-                if let Some(Frame::Paragraph { mark }) = self.stack.pop() {
-                    self.out.push('\n');
-                    if !self.accepts_blocks() {
-                        self.out.truncate(mark);
-                    } else if self.stack.is_empty() {
-                        self.flush();
-                    }
+            E::EndList | E::EndDefinitionList => {}
+            E::StartListItem { marker, indent } => {
+                let parsed = Marker::new(&marker);
+                if std::mem::take(&mut self.first_item)
+                    && let Some(Previous::List(last)) = self.previous.last()
+                    && parsed.is_some_and(|marker| marker.follows(*last))
+                {
+                    self.control("PP", &[]);
                 }
+                self.set_previous(parsed.map_or(Previous::Definitions, Previous::List));
+                self.reset_style();
+                match &indent {
+                    Some(indent) => self.control("IP", &[&marker, indent]),
+                    None => self.control("IP", &[&marker]),
+                }
+                self.previous.push(Previous::Closed);
             }
-            Event::StartIndentedParagraph => {
-                let mark = self.out.len();
+            E::EndListItem => {
+                self.previous.pop();
+            }
+            E::StartDefinitionList => {
+                self.write_item_without_term();
+                if self.previous.last() == Some(&Previous::Definitions) {
+                    self.control("PP", &[]);
+                }
+                self.set_previous(Previous::Definitions);
+            }
+            E::StartDefinitionItem { form, indent } => {
+                self.previous.push(Previous::Closed);
+                self.item = Some((form, indent.map(Cow::into_owned)));
+            }
+            E::EndDefinitionItem => {
+                self.write_item_without_term();
+                self.previous.pop();
+            }
+            E::StartDefinitionTerm => self.start_term(),
+            E::EndDefinitionTerm => self.end_term(),
+
+            E::VerticalSpace { distance } => {
+                self.finish_leaf();
+                self.begin_block(false, false);
+                self.control_with("sp", distance.as_deref());
+            }
+            E::HorizontalRule => {
+                self.finish_leaf();
+                self.begin_block(false, false);
+                self.out.push_str(RULE);
                 self.newline();
-                self.out.push_str(".IP\n");
-                self.stack.push(Frame::IndentedParagraph { mark });
             }
-            Event::EndIndentedParagraph => {
-                if let Some(Frame::IndentedParagraph { mark }) = self.stack.pop() {
-                    self.out.push('\n');
-                    if !self.accepts_blocks() {
-                        self.out.truncate(mark);
-                    } else if self.stack.is_empty() {
-                        self.flush();
-                    }
-                }
+            E::Comment { text, hint } => {
+                self.finish_leaf();
+                self.begin_block(true, false);
+                self.comment_line(if hint { '\'' } else { '.' }, &text);
             }
-            Event::StartHeading { level } => {
-                self.stack.push(Frame::Heading {
-                    level,
-                    text: String::new(),
-                });
-            }
-            Event::EndHeading => {
-                if let Some(Frame::Heading { level, text }) = self.stack.pop()
-                    && self.accepts_blocks()
-                {
-                    self.newline();
-                    let macro_name = if level <= 2 { ".SH" } else { ".SS" };
-                    self.out.push_str(macro_name);
-                    self.out.push(' ');
-                    self.out.push_str(&text.to_uppercase());
-                    self.out.push('\n');
-                    if self.stack.is_empty() {
-                        self.flush();
-                    }
-                }
-                // If the parent doesn't accept blocks, nothing was ever
-                // written to `out` for this heading (its text lived only in
-                // the frame), so there's nothing to truncate.
-            }
-            Event::CodeBlock { content } => {
-                if self.accepts_blocks() {
-                    self.newline();
-                    self.out.push_str(".nf\n");
-                    for line in content.lines() {
-                        if line.starts_with('.') {
-                            self.out.push_str("\\&");
-                        }
-                        self.out.push_str(line);
-                        self.out.push('\n');
-                    }
-                    self.out.push_str(".fi\n");
-                    self.maybe_flush();
-                }
-            }
-            Event::ExampleBlock { content } => {
-                if self.accepts_blocks() {
-                    self.newline();
-                    self.out.push_str(".EX\n");
-                    for line in content.lines() {
-                        self.out.push_str(line);
-                        self.out.push('\n');
-                    }
-                    self.out.push_str(".EE\n");
-                    self.maybe_flush();
-                }
-            }
-            Event::HorizontalRule => {
-                if self.accepts_blocks() {
-                    self.newline();
-                    self.out.push_str(".sp\n");
-                    self.maybe_flush();
-                }
-            }
-            Event::Comment { text } => {
-                if self.accepts_blocks() {
-                    self.newline();
-                    self.out.push_str(".\\\" ");
-                    self.out.push_str(&text);
-                    self.out.push('\n');
-                    self.maybe_flush();
-                }
-            }
-            Event::StartList { ordered } => {
-                let mark = self.out.len();
+            E::RawBlock { source } => {
+                self.finish_leaf();
+                self.begin_block(true, false);
+                self.out.push_str(&source);
                 self.newline();
-                self.stack.push(Frame::List {
-                    mark,
-                    ordered,
-                    item_index: 0,
-                });
-            }
-            Event::EndList => {
-                if let Some(Frame::List { mark, .. }) = self.stack.pop() {
-                    if !self.accepts_blocks() {
-                        self.out.truncate(mark);
-                    } else if self.stack.is_empty() {
-                        self.flush();
-                    }
-                }
-            }
-            Event::StartListItem => {
-                let mark = self.out.len();
-                if let Some(Frame::List {
-                    ordered,
-                    item_index,
-                    ..
-                }) = self.stack.last_mut()
-                {
-                    if *ordered {
-                        *item_index += 1;
-                        self.out.push_str(&format!(".IP {item_index}.\n"));
-                    } else {
-                        self.out.push_str(".IP \\(bu\n");
-                    }
-                }
-                self.stack.push(Frame::ListItem { mark });
-            }
-            Event::EndListItem => {
-                if let Some(Frame::ListItem { mark }) = self.stack.pop()
-                    && !matches!(self.stack.last(), Some(Frame::List { .. }))
-                {
-                    self.out.truncate(mark);
-                }
-            }
-            Event::StartDefinitionList => {
-                self.stack.push(Frame::DefinitionList);
-            }
-            Event::EndDefinitionList => {
-                if let Some(Frame::DefinitionList) = self.stack.pop()
-                    && self.stack.is_empty()
-                {
-                    self.flush();
-                }
-            }
-            Event::StartDefinitionTerm => {
-                let mark = self.out.len();
-                self.newline();
-                self.out.push_str(".TP\n");
-                self.stack.push(Frame::DefinitionTerm { mark });
-            }
-            Event::EndDefinitionTerm => {
-                if let Some(Frame::DefinitionTerm { mark }) = self.stack.pop() {
-                    self.out.push('\n');
-                    if !matches!(self.stack.last(), Some(Frame::DefinitionList)) {
-                        self.out.truncate(mark);
-                    }
-                }
-            }
-            Event::StartDefinitionDesc => {
-                let mark = self.out.len();
-                self.stack.push(Frame::DefinitionDesc { mark });
-            }
-            Event::EndDefinitionDesc => {
-                if let Some(Frame::DefinitionDesc { mark }) = self.stack.pop()
-                    && !matches!(self.stack.last(), Some(Frame::DefinitionList))
-                {
-                    self.out.truncate(mark);
-                }
             }
 
-            // ── Inline events ───────────────────────────────────────────
-            Event::Text(cow) => {
-                if let Some(Frame::Heading { text, .. }) = self.stack.last_mut() {
-                    text.push_str(&cow);
-                } else if self.accepts_inline() {
-                    self.out.push_str(&escape_man(&cow));
+            E::Text(text) => self.text(&text),
+            E::Code(text) => self.code(&text),
+            E::Escape { source, .. } => {
+                self.begin_content();
+                self.sync();
+                self.put(&source);
+            }
+            E::StartBold => self.start_style(|s| s.bold = true),
+            E::StartItalic => self.start_style(|s| s.italic = true),
+            E::StartSuperscript => self.start_style(|s| s.shift = 1),
+            E::StartSubscript => self.start_style(|s| s.shift = -1),
+            E::EndBold | E::EndItalic | E::EndSuperscript | E::EndSubscript => self.end_style(),
+            E::StartLink { form, url } => self.start_link(form, &url),
+            E::StartTrailing => self.start_trailing(),
+            E::EndTrailing => {}
+            E::EndLink => self.end_link(),
+            E::StartMacro { name } => self.start_macro(name),
+            E::StartMacroArg => self.start_macro_arg(),
+            E::EndMacroArg => self.end_macro_arg(),
+            E::EndMacro => self.end_macro(),
+            E::SoftBreak => self.soft_break(),
+            E::LineBreak => {
+                if self.begin_control() {
+                    self.end_text_line();
+                    self.control("br", &[]);
+                    self.line = Line::Fresh;
+                } else {
+                    self.text(" ");
                 }
             }
-            Event::Code(cow) => {
-                if let Some(Frame::Heading { text, .. }) = self.stack.last_mut() {
-                    text.push_str(&cow);
-                } else if self.accepts_inline() {
-                    self.out.push_str("\\f(CW");
-                    self.out.push_str(&escape_man(&cow));
-                    self.out.push_str("\\fR");
+            E::LineJoin => self.line_join(),
+            E::InlineComment { text, own_line } => {
+                if !own_line {
+                    self.trailing_comment(&text);
+                } else if self.begin_control() {
+                    self.end_text_line();
+                    self.comment_line('.', &text);
                 }
             }
-            Event::StartBold => {
-                if !self.in_heading() {
-                    self.open_inline_span("\\fB", "\\fR");
-                }
-            }
-            Event::EndBold => {
-                if !self.in_heading() {
-                    self.close_inline_span();
-                }
-            }
-            Event::StartItalic => {
-                if !self.in_heading() {
-                    self.open_inline_span("\\fI", "\\fR");
-                }
-            }
-            Event::EndItalic => {
-                if !self.in_heading() {
-                    self.close_inline_span();
-                }
-            }
-            Event::StartSuperscript => {
-                if !self.in_heading() {
-                    self.open_inline_span("^{", "}");
-                }
-            }
-            Event::EndSuperscript => {
-                if !self.in_heading() {
-                    self.close_inline_span();
-                }
-            }
-            Event::StartSubscript => {
-                if !self.in_heading() {
-                    self.open_inline_span("_{", "}");
-                }
-            }
-            Event::EndSubscript => {
-                if !self.in_heading() {
-                    self.close_inline_span();
-                }
-            }
-            Event::StartLink { url } => {
-                if !self.in_heading() {
-                    let mark = self.out.len();
-                    self.stack.push(Frame::Link {
-                        mark,
-                        url: url.into_owned(),
-                    });
-                }
-                // Inside a heading, extract_text() drops the link wrapper
-                // entirely (url included) and only keeps the flattened
-                // children text — so no frame is pushed; the url is simply
-                // discarded and children flatten straight into the
-                // enclosing Heading frame's text buffer.
-            }
-            Event::EndLink => {
-                if self.in_heading() {
-                    return;
-                }
-                if let Some(Frame::Link { mark, url }) = self.stack.pop() {
-                    self.out.push_str(" (");
-                    self.out.push_str(&escape_man(&url));
-                    self.out.push(')');
-                    if !self.accepts_inline() {
-                        self.out.truncate(mark);
-                    }
+            E::RawInline { source } => {
+                if self.begin_control() {
+                    self.end_text_line();
+                    self.out.push_str(&source);
+                    self.newline();
                 }
             }
         }
     }
 }
 
+fn escape_backslashes(text: &str) -> Cow<'_, str> {
+    if text.contains('\\') {
+        text.replace('\\', "\\e").into()
+    } else {
+        text.into()
+    }
+}
+
+/// Quote a macro argument if it needs it.
+fn quote(arg: &str) -> Cow<'_, str> {
+    if arg.is_empty() || arg.contains([' ', '"', '\n']) {
+        format!("\"{}\"", arg.replace('"', "\"\"").replace('\n', " ")).into()
+    } else {
+        arg.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::OwnedManEvent;
-    use crate::test_alloc::{ALLOCS, CURRENT, PEAK};
-    use std::borrow::Cow;
-    use std::sync::atomic::Ordering;
+    use crate::ast::ParagraphForm;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    fn synthetic_source(n: usize) -> String {
-        let mut s = String::from(".TH BIGDOC 1 \"2024-01-01\" \"Source\" \"Manual\"\n");
-        for i in 0..n {
-            s.push_str(&format!(
-                ".SH SECTION {i}\n\
-                 .PP\n\
-                 Some plain text with \\fBbold\\fR and \\fIitalic\\fR markup, and a \
-                 \\f(CWcode span\\fR.\n\
-                 .IP \\(bu\n\
-                 first point {i}\n\
-                 .IP \\(bu\n\
-                 second point {i}\n\
-                 .TP\n\
-                 term {i}\n\
-                 description {i}\n"
-            ));
-        }
-        s
-    }
+    #[derive(Clone, Default)]
+    struct Shared(Rc<RefCell<Vec<u8>>>);
 
-    /// Regression guard: an incremental writer must not reintroduce
-    /// per-block subtree reconstruction. Allocation count for feeding N
-    /// events through `Writer` must stay near-linear in N.
-    #[test]
-    fn test_writer_no_subtree_reconstruction_blowup() {
-        fn run(n: usize) -> usize {
-            let input = synthetic_source(n);
-            let events: Vec<OwnedManEvent> = crate::events::events(&input).collect();
-
-            let before = ALLOCS.load(Ordering::Relaxed);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                for e in events {
-                    w.write_event(e);
-                }
-                w.finish();
-            }
-            let after = ALLOCS.load(Ordering::Relaxed);
-            std::hint::black_box(&out);
-            after - before
+    impl Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
         }
 
-        let small = run(200).max(1);
-        let large = run(2000);
-
-        let ratio = large as f64 / small as f64;
-        assert!(
-            ratio < 20.0,
-            "allocation count did not scale near-linearly: {small} allocs @200 sections -> \
-             {large} allocs @2000 sections (ratio {ratio:.2}); this suggests reintroduced \
-             per-block subtree reconstruction"
-        );
-    }
-
-    /// Reports peak memory and throughput for the streaming `Writer` versus
-    /// the tree-based `parse()` + `build()` baseline, on a large synthetic
-    /// document. `#[ignore]`d because it prints rather than asserts a
-    /// threshold — run with `cargo test -p man-fmt --release \
-    /// test_writer_peak_memory_and_throughput_report -- --ignored \
-    /// --nocapture` to see the numbers.
-    #[test]
-    #[ignore]
-    fn test_writer_peak_memory_and_throughput_report() {
-        /// Discards written bytes instead of retaining them, so peak memory
-        /// reflects the Writer's own internal state, not a `Vec<u8>` sink
-        /// re-accumulating the whole document.
-        struct DiscardSink(usize);
-        impl Write for DiscardSink {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0 += buf.len();
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let input = synthetic_source(5000);
-
-        let events: Vec<OwnedManEvent> = crate::events::events(&input).collect();
-        let (doc, _diags) = crate::parse::parse(&input);
-
-        let baseline = CURRENT.with(|c| c.get());
-        PEAK.with(|p| p.set(baseline));
-        let start = std::time::Instant::now();
-        let sink = DiscardSink(0);
-        let bytes_written = {
-            let mut w = Writer::new(sink);
-            for e in events {
-                w.write_event(e);
-            }
-            w.finish().0
-        };
-        let streaming_elapsed = start.elapsed();
-        let streaming_peak = PEAK.with(|p| p.get()).saturating_sub(baseline);
-        std::hint::black_box(bytes_written);
-
-        let baseline = CURRENT.with(|c| c.get());
-        PEAK.with(|p| p.set(baseline));
-        let start = std::time::Instant::now();
-        let built = crate::emit::build(std::hint::black_box(&doc));
-        let builder_elapsed = start.elapsed();
-        let builder_peak = PEAK.with(|p| p.get()).saturating_sub(baseline);
-        std::hint::black_box(&built);
-
-        eprintln!(
-            "man-fmt streaming Writer vs parse()+build() builder, {} bytes input, 5000 \
-             sections:\n\
-             \x20 streaming: {:>10} peak bytes, {:>10?}\n\
-             \x20 builder:   {:>10} peak bytes, {:>10?}\n\
-             \x20 peak ratio (builder/streaming): {:.2}x\n\
-             \x20 throughput ratio (streaming/builder): {:.2}x",
-            input.len(),
-            streaming_peak,
-            streaming_elapsed,
-            builder_peak,
-            builder_elapsed,
-            builder_peak as f64 / streaming_peak.max(1) as f64,
-            builder_elapsed.as_secs_f64() / streaming_elapsed.as_secs_f64().max(1e-12),
-        );
-    }
-
-    #[test]
-    fn test_writer_heading() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedManEvent::StartHeading { level: 2 });
-        w.write_event(OwnedManEvent::Text(Cow::Owned("NAME".to_string())));
-        w.write_event(OwnedManEvent::EndHeading);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains(".SH NAME"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_paragraph() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedManEvent::StartParagraph);
-        w.write_event(OwnedManEvent::Text(Cow::Owned("Hello world".to_string())));
-        w.write_event(OwnedManEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("Hello world"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_via_events() {
-        let input = ".SH NAME\ntest \\- a test program\n.SH SYNOPSIS\ntest [options]\n";
-        let evts: Vec<_> = crate::events::events(input).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
-        }
-        let bytes = w.finish();
-        let emitted_text = String::from_utf8(bytes).unwrap();
-        // The emitted text should re-parse without panicking and contain
-        // the key content.
-        let (doc_emit, _) = crate::parse::parse(&emitted_text);
-        assert!(
-            !doc_emit.blocks.is_empty(),
-            "writer roundtrip should produce blocks"
-        );
-        assert!(
-            emitted_text.contains("NAME"),
-            "emitted text should contain NAME"
-        );
-        assert!(
-            emitted_text.contains("SYNOPSIS"),
-            "emitted text should contain SYNOPSIS"
-        );
-    }
-
-    /// The streaming `Writer`'s output on `events()`-fed input must be
-    /// byte-identical to `build()`'s output on the same document — the
-    /// primary regression guard for both defects fixed here: the `.TH`
-    /// title/section/date/source/manual fields, and the buffer-then-emit
-    /// architecture.
-    #[test]
-    fn test_writer_byte_identical_to_builder() {
-        let inputs = [
-            ".TH TEST 1 \"2024-01-01\" \"Version 1.0\"\n.SH NAME\ntest\n",
-            ".SH NAME\ntest \\- a test program\n.SH SYNOPSIS\ntest [options]\n",
-            ".PP\nSome \\fBbold\\fR and \\fIitalic\\fR and \\f(CWcode\\fR text.\n",
-            ".nf\nsome code\nmore code\n.fi\n",
-            ".EX\nexample\n.EE\n",
-            ".TP\nterm one\ndescription one\n.TP\nterm two\ndescription two\n",
-            ".IP 1.\nfirst\n.IP 2.\nsecond\n",
-            ".IP \\(bu\nbullet one\n.IP \\(bu\nbullet two\n",
-            ".sp\n",
-            ".\\\" a comment\n",
-            ".IP\nan indented paragraph\n",
-            ".SH NAME with \\fBbold\\fR and a link http://x/\n",
-        ];
-        for input in inputs {
-            let (doc, _) = crate::parse::parse(input);
-            let built = crate::emit::build(&doc);
-
-            let mut w = Writer::new(Vec::<u8>::new());
-            for e in crate::events::events(input) {
-                w.write_event(e);
-            }
-            let streamed = String::from_utf8(w.finish()).unwrap();
-
-            assert_eq!(
-                built, streamed,
-                "streaming Writer diverged from build() for input:\n{input}\n\
-                 build():\n{built:?}\nWriter:\n{streamed:?}"
-            );
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
     #[test]
-    fn test_writer_th_metadata_via_events() {
-        let input = ".TH TEST 1 \"2024-01-01\" \"Version 1.0\"\n";
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in crate::events::events(input) {
-            w.write_event(e);
+    fn output_is_not_held_back() {
+        let sink = Shared::default();
+        let mut writer = Writer::new(sink.clone());
+        writer.write_event(ManEvent::StartParagraph {
+            form: ParagraphForm::Pp,
+            indent: None,
+        });
+        for n in 1..=1000 {
+            writer.write_event(ManEvent::Text("0123456789".into()));
+            assert!(sink.0.borrow().len() + 2 * FLUSH_AT > 10 * n);
         }
-        let s = String::from_utf8(w.finish()).unwrap();
-        assert!(
-            s.starts_with(".TH TEST 1 \"2024-01-01\" \"Version 1.0\" \"\"\n"),
-            "got: {s:?}"
-        );
+        writer.write_event(ManEvent::EndParagraph);
+        assert_eq!(sink.0.borrow().len(), ".PP\n\n".len() + 10_000);
     }
 }

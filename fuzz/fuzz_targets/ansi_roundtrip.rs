@@ -3,8 +3,8 @@
 //! ANSI roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents containing paragraphs with styled
-//! inlines, emits them to ANSI text via rescribe-write-ansi, parses them back
-//! via rescribe-read-ansi, and asserts that text content is preserved.
+//! inlines, emits them to ANSI text, parses them back,
+//! and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -13,7 +13,7 @@
 //! Control characters including `\n` split paragraphs.
 //!
 //! Why only paragraphs: The ANSI emitter adds visual chrome to headings
-//! (coloured `#` prefix) and lists (`• ` / `N. ` prefix) that the parser
+//! (bold `#` prefix) and lists (`• ` / `N. ` prefix) that the parser
 //! cannot strip — those prefixes become part of the recovered text. Only
 //! plain paragraphs round-trip cleanly.
 
@@ -41,18 +41,18 @@ struct FuzzInline {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Sanitise text: strip characters that would interfere with the ANSI
+/// Sanitize text: strip characters that would interfere with the ANSI
 /// round-trip.
 ///
 /// Characters stripped:
-/// - All ASCII control characters 0x00–0x1f (includes `\n`, `\r`, `\t`)
+/// - All control characters, C1 included, which the writer replaces (includes `\n`, `\r`, `\t`)
 ///   — newlines split paragraphs; the parser joins lines with space so
 ///   multi-line paragraphs collapse.
 /// - `\x1b` (ESC) — would be re-interpreted as an ANSI escape sequence.
-fn sanitise(s: &str) -> Option<String> {
+fn sanitize(s: &str) -> Option<String> {
     let out: String = s
         .chars()
-        .filter(|c| !matches!(*c, '\x00'..='\x1f' | '\x7f'))
+        .filter(|c| !c.is_control())
         .collect();
     let out = out.trim().to_string();
     if out.is_empty() {
@@ -63,7 +63,7 @@ fn sanitise(s: &str) -> Option<String> {
 }
 
 fn make_inline(fi: &FuzzInline) -> Option<Node> {
-    let text = sanitise(&fi.text)?;
+    let text = sanitize(&fi.text)?;
     let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text);
     Some(match fi.kind {
         FuzzInlineKind::Plain => leaf,
@@ -100,7 +100,7 @@ fuzz_target!(|inlines_list: Vec<Vec<FuzzInline>>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to ANSI bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_ansi::emit(&doc) else {
+    let Ok(emit_result) = ansi_fmt::rescribe::emit(&doc) else {
         return;
     };
     let _ansi_for_debug = std::str::from_utf8(&emit_result.value)
@@ -111,7 +111,7 @@ fuzz_target!(|inlines_list: Vec<Vec<FuzzInline>>| {
     let Ok(ansi_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_ansi::parse(ansi_str) else {
+    let Ok(parse_result) = ansi_fmt::rescribe::parse(ansi_str) else {
         return;
     };
 

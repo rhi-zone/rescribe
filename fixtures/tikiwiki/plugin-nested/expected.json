@@ -1,0 +1,12 @@
+{
+  "description": "A plugin ends at its own closer, not at that of one inside it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_inline", "props": { "content": "{FADE()}a {FADE()}b{FADE} c{FADE}" } },
+    { "path": "/0/2", "kind": "superscript", "children_count": 3 },
+    { "path": "/0/2/1", "kind": "subscript" },
+    { "path": "/0/2/2", "kind": "superscript" },
+    { "path": "/0/2/2/0", "kind": "text", "props": { "content": "f" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": " g" } }
+  ]
+}

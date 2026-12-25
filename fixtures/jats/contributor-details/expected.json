@@ -1,0 +1,9 @@
+{
+  "description": "the author metadata has the names only, given names first; the flat text of each element has everything in it",
+  "metadata": {
+    "author": "Dr Ada Lovelace II",
+    "author-notes": "Write to her.",
+    "contrib-group": "0000-0001 Lovelace Ada Dr II PhD Editor ada@example.org The Society"
+  },
+  "assertions": []
+}

@@ -1,0 +1,9 @@
+{
+  "description": "The drawing for readers without shapes is kept with the shape",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "positioned_container", "props": { "position:x": 914400, "position:width": 914400, "position:height": 457200, "rtf:shprslt": "{\\*\\do\\dobxpage}" } },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "In" } }
+  ]
+}

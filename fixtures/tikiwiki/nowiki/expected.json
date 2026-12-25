@@ -1,8 +1,8 @@
 {
-  "description": "Nowiki inline with ~np~...~/np~ preserves raw text",
+  "description": "Text in ~np~...~/np~ is not parsed",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "nowiki", "props": { "content": "__not bold__" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "__not bold__", "tikiwiki:nowiki": true } }
   ]
 }

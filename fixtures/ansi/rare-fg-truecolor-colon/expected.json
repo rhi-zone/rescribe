@@ -1,0 +1,9 @@
+{
+  "description": "T.416 colon form of a direct color, with an empty color space ID",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "#ff8000" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

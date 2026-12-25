@@ -5,4 +5,8 @@ edition = "2024"
 
 [dependencies]
 rescribe-core = { path = "../../rescribe-core" }
+rescribe-write-markdown.workspace = true
+
+[dev-dependencies]
 rescribe-std = { path = "../../nodes/rescribe-std" }
+rescribe-read-commonmark.workspace = true

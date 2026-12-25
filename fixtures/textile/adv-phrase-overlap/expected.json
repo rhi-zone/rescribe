@@ -1,0 +1,10 @@
+{
+  "description": "Overlapping phrases: the one that ends first counts, the other delimiter is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "strong", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a _b" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " c_" } }
+  ]
+}

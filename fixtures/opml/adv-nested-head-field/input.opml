@@ -1,0 +1,6 @@
+<opml version="2.0">
+  <head><title>before <title>inner</title> after</title></head>
+  <body>
+    <outline text="Item"/>
+  </body>
+</opml>

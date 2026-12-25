@@ -1,0 +1,8 @@
+{
+  "description": "A reference links to its label",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "#intro" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

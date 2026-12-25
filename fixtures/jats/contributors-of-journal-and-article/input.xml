@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><journal-meta><journal-id>ex</journal-id><contrib-group><contrib contrib-type="editor"><name><surname>Editor</surname><given-names>Ed</given-names></name></contrib></contrib-group></journal-meta><article-meta><title-group><article-title>Main</article-title></title-group><contrib-group><contrib><name><surname>Author</surname><given-names>An</given-names></name></contrib></contrib-group></article-meta></front>
+  <body><p>Body.</p></body>
+</article>

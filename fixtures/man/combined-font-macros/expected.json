@@ -1,0 +1,11 @@
+{
+  "description": ".B without arguments applies to the text of .SM on the next line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "span", "props": { "man:macro": "SM" } },
+    { "path": "/0/0/0", "kind": "strong" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "what" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "plain" } }
+  ]
+}

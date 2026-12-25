@@ -1,63 +1,74 @@
-//! Streaming event types for HTML documents.
+//! Streaming events for HTML documents.
 //!
-//! # Genuine incremental delivery, and why events carry `parent`/`node` ids
+//! # Positions and corrections
 //!
-//! HTML5 tree construction can retroactively rearrange nodes that were
-//! already inserted (adoption agency reparents/clones formatting elements;
-//! foster parenting decides *where* misplaced content lands, sometimes
-//! ahead of content already emitted for the element it's foster-parented
-//! around). A verified read of html5ever 0.36.1's `TreeSink` call sites
-//! (`html5ever/src/tree_builder/{mod,rules}.rs`) shows every one of these
-//! retroactive operations (`remove_from_parent`, `reparent_children`,
-//! `append_before_sibling`/`append_based_on_parent_node`) targets only
-//! nodes still on the stack of open elements or in the active-formatting
-//! list — i.e. still-open nodes. Once `TreeSink::pop()` fires for a node,
-//! html5ever never touches it again. So the correction scope is bounded by
-//! open-ancestor depth (and, for `reparent_children`, the breadth of that
-//! ancestor's own children), not the whole document.
+//! The HTML standard's tree construction does not append nodes strictly in
+//! document order. Content misplaced in a table goes before the table, whose
+//! start was already reported, and a misnested end tag such as
+//! `<b>1<p>2</b>3</p>` moves elements that are still open. So each node has a
+//! [`NodeId`], each event that adds one names its parent and, if it is not
+//! the last child, the sibling it goes before, and three events correct what
+//! was reported earlier: [`Event::NodeReparented`],
+//! [`Event::ChildrenReparented`], [`Event::NodeDetached`]. A fourth,
+//! [`Event::AttrsAdded`], is for a second `<html>` or `<body>` tag, whose
+//! attributes are added to the first. When the parser moves nodes, an event
+//! can name a parent whose own `StartElement` follows a few events later.
 //!
-//! Because corrections move whole subtrees rather than flipping one flag,
-//! events can't rely on implicit "append after the most recent StartElement"
-//! stack ordering the way a plain SAX walk would: a foster-parented node's
-//! `StartElement` can arrive *after* the `StartElement` of a sibling it must
-//! end up positioned *before* in the final tree (see `<table>foo<div>` in
-//! the crate's fixtures). So every content event carries its own stable
-//! [`NodeId`] plus an explicit `parent` (and optional `before_sibling`)
-//! rather than leaving position to arrival order, and the correction
-//! variants (`NodeReparented`, `ChildrenReparented`, `NodeDetached`) name
-//! the affected ids directly. This is the same "correction event" pattern
-//! used by `commonmark-fmt`'s `Event::ListTightnessResolved` and
-//! `rtf-fmt`'s `Event::TableOrderResolved`, generalized from a scalar
-//! correction to a structural one.
+//! Ends are reliable: every element with content gets one
+//! [`Event::EndElement`], after those of all its descendants, and nothing is
+//! added to, moved into, or moved out of an element after it.
 //!
-//! [`EventIter`] (produced by `events()`) and `StreamingParser` (in
-//! `batch.rs`) are both driven by [`crate::sink::IncrementalSink`], a
-//! custom `html5ever::TreeSink` implementation that emits events as the
-//! tokenizer/tree-builder produce them — not after a full tree walk.
+//! # Memory
 //!
-//! [`collect_doc`] is the reference consumer: it applies every event,
-//! including corrections, to reconstruct an [`HtmlDoc`] and is used to
-//! verify the incremental path produces the same tree as [`crate::parse`].
+//! The reader holds the unfinished token, the open elements, and the active
+//! formatting elements. The standard has no limit on the latter: formatting
+//! elements that are never closed stay in the list, and are repeated in each
+//! following block, until the document ends. It also requires text directly
+//! in a table to be collected until the next tag. For finished nodes nothing
+//! is kept.
+//!
+//! # Time
+//!
+//! Time is linear in the input, except where the standard, as html5ever
+//! implements it, searches all open or active formatting elements for a tag:
+//!
+//! - an end tag without a start tag searches the open elements up to the
+//!   nearest table cell or similar boundary (`TreeBuilder::in_scope`);
+//! - form controls inside a form, and nested `<form>` tags, make it search
+//!   all of them for a `template` (`in_html_elem_named`);
+//! - a formatting tag is compared with every active formatting element
+//!   (`create_formatting_element_for`), and each block repeats those that
+//!   were never closed.
+//!
+//! So thousands of such tags inside thousands of unclosed elements take
+//! quadratic time. Nesting alone does not.
+//!
+//! # Diagnostics
+//!
+//! Events carry none. To receive them, set a callback with
+//! [`EventIter::on_diagnostic`] or [`crate::StreamingParser::on_diagnostic`].
+//!
+//! [`collect_doc`] applies all events and gives the tree `parse()` returns.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+
+use rescribe_format_api::Handler;
 
 use crate::ast::*;
 pub use crate::ids::NodeId;
+use crate::sink::{Backend, Driver, Place};
+use crate::tree::Tree;
 
-/// A streaming event from an HTML document.
-///
-/// Every content-producing variant carries the [`NodeId`] assigned to the
-/// node it introduces, plus (where the node can be attached anywhere other
-/// than "last child of `parent`") an explicit `parent` and optional
-/// `before_sibling`. See the [module docs](self) for why.
-#[derive(Debug, PartialEq)]
+/// A streaming event from an HTML document. See the [module docs](self).
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event<'a> {
     Doctype {
         node: NodeId,
         name: Cow<'a, str>,
         public_id: Cow<'a, str>,
         system_id: Cow<'a, str>,
+        span: Span,
     },
     StartElement {
         node: NodeId,
@@ -65,82 +76,73 @@ pub enum Event<'a> {
         before_sibling: Option<NodeId>,
         tag: Cow<'a, str>,
         attrs: Vec<(String, String)>,
+        /// A void element: it has no content and no `EndElement`.
         self_closing: bool,
+        /// The start tag; empty if the source has none.
+        span: Span,
     },
-    /// Fired when html5ever pops `node` off its internal stack of open
-    /// elements (`TreeSink::pop`).
-    ///
-    /// **Not guaranteed for every `StartElement`.** Verified against
-    /// html5ever 0.36.1: `TreeBuilder::adoption_agency`'s "no furthest
-    /// block" branch (`tree_builder/mod.rs`, step 10 of the inner loop) and
-    /// its 13.5/13.6 stack-cleanup steps drop a node from the open-elements
-    /// stack via `Vec::truncate`/`Vec::remove` without ever calling
-    /// `sink.pop()` — and once dropped, the end-of-input drain in
-    /// `TokenSink::end()` cannot pop it either, since it is already gone
-    /// from the stack. This is reachable even without an active-formatting
-    /// clone: `<table><div>foo</div></table>` never emits `EndElement` for
-    /// either `div` or `table`, even though both are explicitly closed in
-    /// the source, because closing them while foster-parenting is active
-    /// routes through this path. The node's position in the tree is never
-    /// in doubt — it was already fixed by its `StartElement`'s `parent`/
-    /// `before_sibling` (or a later correction event) — only the "this
-    /// node will accept no more children" signal is missing for these
-    /// cases. A consumer that needs that signal cannot rely on
-    /// `EndElement`; [`collect_doc`], which builds structure purely from
-    /// parent/child links, is unaffected.
-    EndElement { node: NodeId, tag: Cow<'a, str> },
+    EndElement {
+        node: NodeId,
+        tag: Cow<'a, str>,
+        /// The whole element.
+        span: Span,
+    },
     Text {
         node: NodeId,
         parent: NodeId,
         before_sibling: Option<NodeId>,
         content: Cow<'a, str>,
+        span: Span,
     },
-    /// More text merged into the still-open run started by a prior `Text`
-    /// event at the same `node` (HTML5 merges adjacent text nodes). Bounded:
-    /// a consumer just appends `content` to the node it already knows about
-    /// — it never needs to buffer the whole run to apply this.
-    TextAppended { node: NodeId, content: Cow<'a, str> },
+    /// More text for the text node `node`.
+    TextAppended {
+        node: NodeId,
+        content: Cow<'a, str>,
+        span: Span,
+    },
     Comment {
         node: NodeId,
         parent: NodeId,
         before_sibling: Option<NodeId>,
         content: Cow<'a, str>,
+        span: Span,
     },
-    /// Raw HTML content to be emitted verbatim.
+    /// Raw HTML to be written verbatim. Never produced by the reader.
     Raw {
         node: NodeId,
         parent: NodeId,
         before_sibling: Option<NodeId>,
         content: Cow<'a, str>,
+        span: Span,
     },
-    /// Correction: `node` (already emitted, still open) is detached from
-    /// wherever it is currently attached and reattached under `new_parent`
-    /// (optionally before `before_sibling`). Mirrors the
-    /// `remove_from_parent` + `append`/`append_based_on_parent_node` pairs
-    /// html5ever's adoption agency algorithm uses to move a misnested
-    /// formatting element's already-open descendant under a fresh clone.
+    /// `node`, an open element, moves under `new_parent`.
     NodeReparented {
         node: NodeId,
         new_parent: NodeId,
         before_sibling: Option<NodeId>,
     },
-    /// Correction: every child currently attached under `from` moves, in
-    /// order, to become children of `to`. Mirrors
-    /// `TreeSink::reparent_children`, which adoption agency uses to hand a
-    /// formatting element's misnested children over to its clone.
+    /// All present children of `from` move, in order, to the end of `to`.
     ChildrenReparented { from: NodeId, to: NodeId },
-    /// Correction: `node` is detached from its current parent with no
-    /// replacement attachment. Mirrors a standalone
-    /// `TreeSink::remove_from_parent` — the one call site in html5ever
-    /// 0.36.1 is the legacy `<frameset>` reset, which discards `<body>`
-    /// outright. Rare in real documents.
+    /// `node` is taken out of the tree. If no `NodeReparented` follows, it is
+    /// gone with all its content: a `<frameset>` replaces a `<body>` that has
+    /// no visible content yet. Its elements still get their `EndElement`.
     NodeDetached { node: NodeId },
+    /// Further attributes for the `html` or `body` element, none of which it
+    /// has yet.
+    AttrsAdded {
+        node: NodeId,
+        attrs: Vec<(String, String)>,
+    },
 }
 
 /// Owned event (all `Cow` fields are `Cow::Owned`).
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
+fn own(text: Cow<'_, str>) -> Cow<'static, str> {
+    Cow::Owned(text.into_owned())
+}
+
+impl Event<'_> {
     /// Convert to an owned event.
     pub fn into_owned(self) -> OwnedEvent {
         match self {
@@ -149,11 +151,13 @@ impl<'a> Event<'a> {
                 name,
                 public_id,
                 system_id,
+                span,
             } => Event::Doctype {
                 node,
-                name: Cow::Owned(name.into_owned()),
-                public_id: Cow::Owned(public_id.into_owned()),
-                system_id: Cow::Owned(system_id.into_owned()),
+                name: own(name),
+                public_id: own(public_id),
+                system_id: own(system_id),
+                span,
             },
             Event::StartElement {
                 node,
@@ -162,54 +166,68 @@ impl<'a> Event<'a> {
                 tag,
                 attrs,
                 self_closing,
+                span,
             } => Event::StartElement {
                 node,
                 parent,
                 before_sibling,
-                tag: Cow::Owned(tag.into_owned()),
+                tag: own(tag),
                 attrs,
                 self_closing,
+                span,
             },
-            Event::EndElement { node, tag } => Event::EndElement {
+            Event::EndElement { node, tag, span } => Event::EndElement {
                 node,
-                tag: Cow::Owned(tag.into_owned()),
+                tag: own(tag),
+                span,
             },
             Event::Text {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => Event::Text {
                 node,
                 parent,
                 before_sibling,
-                content: Cow::Owned(content.into_owned()),
+                content: own(content),
+                span,
             },
-            Event::TextAppended { node, content } => Event::TextAppended {
+            Event::TextAppended {
                 node,
-                content: Cow::Owned(content.into_owned()),
+                content,
+                span,
+            } => Event::TextAppended {
+                node,
+                content: own(content),
+                span,
             },
             Event::Comment {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => Event::Comment {
                 node,
                 parent,
                 before_sibling,
-                content: Cow::Owned(content.into_owned()),
+                content: own(content),
+                span,
             },
             Event::Raw {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => Event::Raw {
                 node,
                 parent,
                 before_sibling,
-                content: Cow::Owned(content.into_owned()),
+                content: own(content),
+                span,
             },
             Event::NodeReparented {
                 node,
@@ -222,224 +240,302 @@ impl<'a> Event<'a> {
             },
             Event::ChildrenReparented { from, to } => Event::ChildrenReparented { from, to },
             Event::NodeDetached { node } => Event::NodeDetached { node },
+            Event::AttrsAdded { node, attrs } => Event::AttrsAdded { node, attrs },
         }
     }
 }
 
-/// Iterator over HTML events, produced by [`crate::events()`].
-///
-/// Genuinely incremental: this holds the html5ever tokenizer/tree-builder
-/// state directly (via [`crate::sink::IncrementalSink`]) plus a small queue
-/// of events already produced but not yet consumed. `next()` drains the
-/// queue, refilling it by feeding the next slice of input into the parser
-/// only when the queue runs dry — it does not parse the whole document up
-/// front. Memory is bounded by open-ancestor depth (and open-ancestor
-/// breadth for the rare `reparent_children` case — see the module docs),
-/// not by the size of the document.
-pub struct EventIter(crate::sink::IncrementalEventIter);
+/// Turns tree construction into events for a handler.
+pub(crate) struct EventBackend<'a, H> {
+    /// The whole input if it is in memory, to borrow text from.
+    input: Option<&'a [u8]>,
+    handler: H,
+    pub on_diagnostic: Option<Box<dyn FnMut(Diagnostic) + 'a>>,
+}
 
-impl Iterator for EventIter {
-    type Item = OwnedEvent;
+impl<'a, H> EventBackend<'a, H> {
+    pub fn new(input: Option<&'a [u8]>, handler: H) -> Self {
+        EventBackend {
+            input,
+            handler,
+            on_diagnostic: None,
+        }
+    }
 
-    fn next(&mut self) -> Option<OwnedEvent> {
-        self.0.next()
+    fn content(&self, text: &str, span: Span) -> Cow<'a, str> {
+        self.input
+            .and_then(|input| input.get(span.start..span.end))
+            .filter(|source| *source == text.as_bytes())
+            .and_then(|source| std::str::from_utf8(source).ok())
+            .map_or_else(|| Cow::Owned(text.to_owned()), Cow::Borrowed)
     }
 }
 
-/// Create an `EventIter` over `input`, driven incrementally.
-pub(crate) fn events_from_input(input: &[u8]) -> EventIter {
-    EventIter(crate::sink::IncrementalEventIter::new(input))
-}
+impl<'a, H: Handler<Event<'a>>> Backend for EventBackend<'a, H> {
+    fn insert(&mut self, id: NodeId, at: Place, node: Node) {
+        self.handler.handle(node_event(id, at, node));
+    }
 
-/// Walk a resolved `HtmlDoc` AST and produce the equivalent event sequence
-/// (assigning fresh ids and explicit parent links as it goes). A resolved
-/// tree never needs correction events — only the incremental sink emits
-/// those. Used as a cross-check: [`events_from_input`]'s output, once
-/// [`collect_doc`] applies its corrections, must reconstruct the same tree
-/// this produces from `parse()`'s own output.
-pub fn events_from_doc(doc: &HtmlDoc) -> Vec<OwnedEvent> {
-    let mut events = Vec::new();
-    let mut next_id = 1u64;
-    let mut alloc = || {
-        let id = NodeId(next_id);
-        next_id += 1;
-        id
-    };
-    walk_nodes(&doc.nodes, NodeId::DOCUMENT, &mut alloc, &mut events);
-    events
-}
+    fn text(&mut self, id: NodeId, at: Place, text: &str, span: Span) {
+        let content = self.content(text, span);
+        self.handler.handle(Event::Text {
+            node: id,
+            parent: at.parent,
+            before_sibling: at.before,
+            content,
+            span,
+        });
+    }
 
-fn walk_nodes(
-    nodes: &[Node],
-    parent: NodeId,
-    alloc: &mut impl FnMut() -> NodeId,
-    events: &mut Vec<OwnedEvent>,
-) {
-    for node in nodes {
-        walk_node(node, parent, alloc, events);
+    fn append_text(&mut self, id: NodeId, text: &str, span: Span) {
+        let content = self.content(text, span);
+        self.handler.handle(Event::TextAppended {
+            node: id,
+            content,
+            span,
+        });
+    }
+
+    fn end(&mut self, id: NodeId, tag: &str, span: Span) {
+        self.handler.handle(Event::EndElement {
+            node: id,
+            tag: Cow::Owned(tag.to_owned()),
+            span,
+        });
+    }
+
+    fn reparent(&mut self, id: NodeId, at: Place) {
+        self.handler.handle(Event::NodeReparented {
+            node: id,
+            new_parent: at.parent,
+            before_sibling: at.before,
+        });
+    }
+
+    fn reparent_children(&mut self, from: NodeId, to: NodeId) {
+        self.handler.handle(Event::ChildrenReparented { from, to });
+    }
+
+    fn detach(&mut self, id: NodeId) {
+        self.handler.handle(Event::NodeDetached { node: id });
+    }
+
+    fn add_attrs(&mut self, id: NodeId, attrs: Vec<(String, String)>) {
+        self.handler.handle(Event::AttrsAdded { node: id, attrs });
+    }
+
+    fn diagnostic(&mut self, diagnostic: Diagnostic) {
+        if let Some(callback) = &mut self.on_diagnostic {
+            callback(diagnostic);
+        }
     }
 }
 
-fn walk_node(
-    node: &Node,
-    parent: NodeId,
-    alloc: &mut impl FnMut() -> NodeId,
-    events: &mut Vec<OwnedEvent>,
-) {
+/// The event that adds `node`, leaving out its children.
+fn node_event(id: NodeId, at: Place, node: Node) -> OwnedEvent {
+    let Place {
+        parent,
+        before: before_sibling,
+    } = at;
     match node {
         Node::Doctype {
             name,
             public_id,
             system_id,
-            ..
-        } => {
-            events.push(Event::Doctype {
-                node: alloc(),
-                name: Cow::Owned(name.clone()),
-                public_id: Cow::Owned(public_id.clone()),
-                system_id: Cow::Owned(system_id.clone()),
-            });
-        }
+            span,
+        } => Event::Doctype {
+            node: id,
+            name: name.into(),
+            public_id: public_id.into(),
+            system_id: system_id.into(),
+            span,
+        },
         Node::Element {
+            tag,
+            attrs,
+            self_closing,
+            span,
+            ..
+        } => Event::StartElement {
+            node: id,
+            parent,
+            before_sibling,
+            tag: tag.into(),
+            attrs,
+            self_closing,
+            span,
+        },
+        Node::Text { content, span } => Event::Text {
+            node: id,
+            parent,
+            before_sibling,
+            content: content.into(),
+            span,
+        },
+        Node::Comment { content, span } => Event::Comment {
+            node: id,
+            parent,
+            before_sibling,
+            content: content.into(),
+            span,
+        },
+        Node::Raw { content, span } => Event::Raw {
+            node: id,
+            parent,
+            before_sibling,
+            content: content.into(),
+            span,
+        },
+    }
+}
+
+struct Queue<'a>(VecDeque<Event<'a>>);
+
+impl<'a> Handler<Event<'a>> for Queue<'a> {
+    fn handle(&mut self, event: Event<'a>) {
+        self.0.push_back(event);
+    }
+}
+
+/// Input parsed at a time when the queue is empty.
+const CHUNK: usize = 4096;
+
+/// Iterator over HTML events.
+///
+/// Holds the parser and the events of the last few kilobytes parsed; `next()`
+/// parses further only once those are used up. Text that appears literally in
+/// the input is borrowed from it.
+pub struct EventIter<'a> {
+    rest: &'a [u8],
+    driver: Option<Driver<EventBackend<'a, Queue<'a>>>>,
+    queue: VecDeque<Event<'a>>,
+}
+
+impl<'a> EventIter<'a> {
+    pub(crate) fn new(input: &'a [u8]) -> Self {
+        let backend = EventBackend::new(Some(input), Queue(VecDeque::new()));
+        EventIter {
+            rest: input,
+            driver: Some(Driver::new(backend)),
+            queue: VecDeque::new(),
+        }
+    }
+
+    /// Call `callback` for each diagnostic. The iterator parses ahead a
+    /// little, so one can arrive before the events around it.
+    pub fn on_diagnostic(self, callback: impl FnMut(Diagnostic) + 'a) -> Self {
+        if let Some(driver) = &self.driver {
+            driver.backend().on_diagnostic = Some(Box::new(callback));
+        }
+        self
+    }
+}
+
+impl<'a> Iterator for EventIter<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        while self.queue.is_empty() {
+            if self.rest.is_empty() {
+                self.queue = self.driver.take()?.finish().handler.0;
+                break;
+            }
+            let driver = self.driver.as_mut()?;
+            let (chunk, rest) = self.rest.split_at(CHUNK.min(self.rest.len()));
+            self.rest = rest;
+            driver.feed(chunk);
+            std::mem::swap(&mut driver.backend().handler.0, &mut self.queue);
+        }
+        self.queue.pop_front()
+    }
+}
+
+/// The events that describe a finished tree: in document order, without
+/// corrections.
+pub fn events_from_doc(doc: &HtmlDoc) -> Vec<OwnedEvent> {
+    enum Step<'a> {
+        Node(NodeId, &'a Node),
+        End(NodeId, &'a str, Span),
+    }
+    let mut events = Vec::new();
+    let mut next_id = 1;
+    let mut steps: Vec<Step<'_>> = doc
+        .nodes
+        .iter()
+        .rev()
+        .map(|n| Step::Node(NodeId::DOCUMENT, n))
+        .collect();
+    while let Some(step) = steps.pop() {
+        let (parent, node) = match step {
+            Step::Node(parent, node) => (parent, node),
+            Step::End(node, tag, span) => {
+                events.push(Event::EndElement {
+                    node,
+                    tag: Cow::Owned(tag.to_owned()),
+                    span,
+                });
+                continue;
+            }
+        };
+        let id = NodeId(next_id);
+        next_id += 1;
+        let at = Place {
+            parent,
+            before: None,
+        };
+        if let Node::Element {
             tag,
             attrs,
             children,
             self_closing,
-            ..
-        } => {
-            let id = alloc();
+            span,
+        } = node
+        {
+            let self_closing = *self_closing && children.is_empty();
             events.push(Event::StartElement {
                 node: id,
                 parent,
                 before_sibling: None,
                 tag: Cow::Owned(tag.clone()),
                 attrs: attrs.clone(),
-                self_closing: *self_closing,
+                self_closing,
+                span: *span,
             });
-            if !*self_closing {
-                walk_nodes(children, id, alloc, events);
-                events.push(Event::EndElement {
-                    node: id,
-                    tag: Cow::Owned(tag.clone()),
-                });
+            if !self_closing {
+                steps.push(Step::End(id, tag, *span));
+                steps.extend(children.iter().rev().map(|n| Step::Node(id, n)));
             }
-        }
-        Node::Text { content, .. } => {
-            events.push(Event::Text {
-                node: alloc(),
-                parent,
-                before_sibling: None,
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Node::Comment { content, .. } => {
-            events.push(Event::Comment {
-                node: alloc(),
-                parent,
-                before_sibling: None,
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Node::Raw { content, .. } => {
-            events.push(Event::Raw {
-                node: alloc(),
-                parent,
-                before_sibling: None,
-                content: Cow::Owned(content.clone()),
-            });
+        } else {
+            events.push(node_event(id, at, node.clone()));
         }
     }
+    events
 }
 
-/// Reconstruct an `HtmlDoc` from an event stream, applying corrections.
-///
-/// This is the reference consumer for the correction-event pattern: it
-/// keeps a map from [`NodeId`] to an in-progress node plus a children list
-/// per parent, applies `NodeReparented`/`ChildrenReparented`/`NodeDetached`
-/// exactly as they arrive, and only assembles the final nested [`Node`]
-/// tree once all events have been consumed (since a node's final parent
-/// isn't settled until then). Used by the streaming writer and by tests
-/// that check the incremental reader produces the same tree as `parse()`.
-pub fn collect_doc(events: impl IntoIterator<Item = OwnedEvent>) -> HtmlDoc {
-    let mut builder = TreeBuilder::default();
+/// Build the tree that an event stream describes.
+pub fn collect_doc<'a>(events: impl IntoIterator<Item = Event<'a>>) -> HtmlDoc {
+    let mut tree = Tree::default();
+    let mut indices = HashMap::from([(NodeId::DOCUMENT, 0)]);
+    let mut index = |id: NodeId| {
+        let next = indices.len();
+        *indices.entry(id).or_insert(next)
+    };
     for event in events {
-        builder.apply(event);
-    }
-    builder.finish()
-}
-
-#[derive(Clone)]
-enum PendingNode {
-    Doctype {
-        name: String,
-        public_id: String,
-        system_id: String,
-    },
-    Element {
-        tag: String,
-        attrs: Vec<(String, String)>,
-        self_closing: bool,
-    },
-    Text {
-        content: String,
-    },
-    Comment {
-        content: String,
-    },
-    Raw {
-        content: String,
-    },
-}
-
-#[derive(Default)]
-struct TreeBuilder {
-    nodes: HashMap<NodeId, PendingNode>,
-    parent_of: HashMap<NodeId, NodeId>,
-    children_of: HashMap<NodeId, Vec<NodeId>>,
-}
-
-impl TreeBuilder {
-    fn attach(&mut self, node: NodeId, parent: NodeId, before_sibling: Option<NodeId>) {
-        self.detach(node);
-        let siblings = self.children_of.entry(parent).or_default();
-        match before_sibling {
-            Some(sib) => {
-                let idx = siblings
-                    .iter()
-                    .position(|&x| x == sib)
-                    .unwrap_or(siblings.len());
-                siblings.insert(idx, node);
-            }
-            None => siblings.push(node),
-        }
-        self.parent_of.insert(node, parent);
-    }
-
-    fn detach(&mut self, node: NodeId) {
-        if let Some(old_parent) = self.parent_of.remove(&node)
-            && let Some(siblings) = self.children_of.get_mut(&old_parent)
-        {
-            siblings.retain(|&x| x != node);
-        }
-    }
-
-    fn apply(&mut self, event: OwnedEvent) {
         match event {
             Event::Doctype {
                 node,
                 name,
                 public_id,
                 system_id,
+                span,
             } => {
-                self.nodes.insert(
-                    node,
-                    PendingNode::Doctype {
-                        name: name.into_owned(),
-                        public_id: public_id.into_owned(),
-                        system_id: system_id.into_owned(),
-                    },
-                );
-                self.attach(node, NodeId::DOCUMENT, None);
+                let doctype = Node::Doctype {
+                    name: name.into_owned(),
+                    public_id: public_id.into_owned(),
+                    system_id: system_id.into_owned(),
+                    span,
+                };
+                tree.insert(index(node), doctype, 0, None);
             }
             Event::StartElement {
                 node,
@@ -448,141 +544,81 @@ impl TreeBuilder {
                 tag,
                 attrs,
                 self_closing,
+                span,
             } => {
-                self.nodes.insert(
-                    node,
-                    PendingNode::Element {
-                        tag: tag.into_owned(),
-                        attrs,
-                        self_closing,
-                    },
-                );
-                self.attach(node, parent, before_sibling);
+                let element = Node::Element {
+                    tag: tag.into_owned(),
+                    attrs,
+                    children: Vec::new(),
+                    self_closing,
+                    span,
+                };
+                let (node, parent) = (index(node), index(parent));
+                tree.insert(node, element, parent, before_sibling.map(&mut index));
             }
-            Event::EndElement { .. } => {}
+            Event::EndElement { node, span, .. } => tree.set_span(index(node), span),
             Event::Text {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => {
-                self.nodes.insert(
-                    node,
-                    PendingNode::Text {
-                        content: content.into_owned(),
-                    },
-                );
-                self.attach(node, parent, before_sibling);
+                let text = Node::Text {
+                    content: content.into_owned(),
+                    span,
+                };
+                let (node, parent) = (index(node), index(parent));
+                tree.insert(node, text, parent, before_sibling.map(&mut index));
             }
-            Event::TextAppended { node, content } => {
-                if let Some(PendingNode::Text { content: existing }) = self.nodes.get_mut(&node) {
-                    existing.push_str(&content);
-                }
-            }
+            Event::TextAppended {
+                node,
+                content,
+                span,
+            } => tree.append_text(index(node), &content, span),
             Event::Comment {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => {
-                self.nodes.insert(
-                    node,
-                    PendingNode::Comment {
-                        content: content.into_owned(),
-                    },
-                );
-                self.attach(node, parent, before_sibling);
+                let comment = Node::Comment {
+                    content: content.into_owned(),
+                    span,
+                };
+                let (node, parent) = (index(node), index(parent));
+                tree.insert(node, comment, parent, before_sibling.map(&mut index));
             }
             Event::Raw {
                 node,
                 parent,
                 before_sibling,
                 content,
+                span,
             } => {
-                self.nodes.insert(
-                    node,
-                    PendingNode::Raw {
-                        content: content.into_owned(),
-                    },
-                );
-                self.attach(node, parent, before_sibling);
+                let raw = Node::Raw {
+                    content: content.into_owned(),
+                    span,
+                };
+                let (node, parent) = (index(node), index(parent));
+                tree.insert(node, raw, parent, before_sibling.map(&mut index));
             }
             Event::NodeReparented {
                 node,
                 new_parent,
                 before_sibling,
             } => {
-                self.attach(node, new_parent, before_sibling);
+                let (node, parent) = (index(node), index(new_parent));
+                tree.attach(node, parent, before_sibling.map(&mut index));
             }
             Event::ChildrenReparented { from, to } => {
-                let moving = self.children_of.remove(&from).unwrap_or_default();
-                for child in moving {
-                    self.parent_of.insert(child, to);
-                    self.children_of.entry(to).or_default().push(child);
-                }
+                let (from, to) = (index(from), index(to));
+                tree.move_children(from, to);
             }
-            Event::NodeDetached { node } => {
-                self.detach(node);
-            }
+            Event::NodeDetached { node } => tree.detach(index(node)),
+            Event::AttrsAdded { node, attrs } => tree.add_attrs(index(node), attrs),
         }
     }
-
-    fn finish(mut self) -> HtmlDoc {
-        let roots = self
-            .children_of
-            .remove(&NodeId::DOCUMENT)
-            .unwrap_or_default();
-        let nodes = roots.into_iter().map(|id| self.build_node(id)).collect();
-        HtmlDoc { nodes }
-    }
-
-    fn build_node(&mut self, id: NodeId) -> Node {
-        match self.nodes.remove(&id) {
-            Some(PendingNode::Doctype {
-                name,
-                public_id,
-                system_id,
-            }) => Node::Doctype {
-                name,
-                public_id,
-                system_id,
-                span: Span::NONE,
-            },
-            Some(PendingNode::Element {
-                tag,
-                attrs,
-                self_closing,
-            }) => {
-                let child_ids = self.children_of.remove(&id).unwrap_or_default();
-                let children: Vec<Node> = child_ids
-                    .into_iter()
-                    .map(|cid| self.build_node(cid))
-                    .collect();
-                let self_closing = self_closing && children.is_empty();
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    self_closing,
-                    span: Span::NONE,
-                }
-            }
-            Some(PendingNode::Text { content }) => Node::Text {
-                content,
-                span: Span::NONE,
-            },
-            Some(PendingNode::Comment { content }) => Node::Comment {
-                content,
-                span: Span::NONE,
-            },
-            Some(PendingNode::Raw { content }) => Node::Raw {
-                content,
-                span: Span::NONE,
-            },
-            None => Node::Comment {
-                content: String::new(),
-                span: Span::NONE,
-            },
-        }
-    }
+    tree.finish()
 }

@@ -1,0 +1,8 @@
+{
+  "description": "An HTML element within text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "html:attrs": " class=\"c\"" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

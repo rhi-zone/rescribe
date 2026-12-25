@@ -1,0 +1,7 @@
+{
+  "description": "prop> starts a property",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a + b = b + a", "haddock:block": "property" } }
+  ]
+}

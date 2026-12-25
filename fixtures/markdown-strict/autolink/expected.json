@@ -1,0 +1,7 @@
+{
+  "description": "A URL in angle brackets is a link",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "https://example.com" } }
+  ]
+}

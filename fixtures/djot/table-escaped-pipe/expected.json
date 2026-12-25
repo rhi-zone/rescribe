@@ -1,0 +1,9 @@
+{
+  "description": "Escaped pipes and pipes in verbatim do not end a cell",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "just two | " } },
+    { "path": "/0/0/0/1", "kind": "code", "props": { "content": "|" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Values with characters outside ASCII",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Müller, Jürgen" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "日本語" } }
+  ]
+}

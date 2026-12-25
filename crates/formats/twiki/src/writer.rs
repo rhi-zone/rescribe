@@ -1,863 +1,956 @@
-//! Streaming TWiki writer — converts a stream of events directly to TWiki
-//! text.
+//! Streaming writer.
 //!
-//! # Memory model
-//!
-//! [`Writer`] never constructs a [`crate::ast::Block`]/[`crate::ast::Inline`]
-//! value and never calls [`crate::emit::build`]. It is a second, independent
-//! emission path from the tree-based builder, not a thin wrapper around it.
-//!
-//! There is exactly **one** growing output buffer (`Writer::out`) for the
-//! whole document, plus a small `plain` buffer used only inside `Link`
-//! (see below). Frames on the `Vec<Frame>` stack (`O(nesting depth)`) hold
-//! only small metadata — a `usize` mark, a closing delimiter, a bool —
-//! never a copy of accumulated content. Almost every TWiki construct is
-//! **write-through**: the heading marker depends only on `level` (not text
-//! length, unlike RST's underline), table cells carry no column-width
-//! alignment, and list-item markers depend only on the enclosing `List`'s
-//! `ordered` flag and the current nesting depth (both known at `Start*`).
-//!
-//! **`Link` is the one construct with a dedicated side buffer**:
-//! `Inline::Link`'s `label` is a flat `String` in the AST (the parser never
-//! nests markup inside a link label, and `events()` always re-emits it as a
-//! single `Text` event), but the streaming `Event` vocabulary still models
-//! `Link` as a `Start`/`End` pair with arbitrary content between them, like
-//! every other inline span — so `Writer` handles the fully general case
-//! defensively: while a `Link` is open, `push_out` is suppressed
-//! (`link_depth > 0`) and every leaf event's plain-text contribution is
-//! appended to `Writer::plain` instead (mirroring `collect_inline_text`'s
-//! recursion — delimiters never contribute; a nested `Link`'s own
-//! contribution to an *outer* link's label is just its own label, matching
-//! `collect_inline_text`'s `Inline::Link { label, .. } => s.push_str(label)`
-//! arm). At `EndLink` that accumulated slice becomes the label, written out
-//! in one shot. `O(that link's own content)`, not `O(document)`.
-//!
-//! Constructs whose validity depends on their *enclosing* frame (e.g. a
-//! `TableCell` only makes sense directly inside a `TableRow`; a `ListItem`
-//! only renders a `List` child, per `emit::build_list_items`'s filter — see
-//! its doc comment) are written optimistically and rolled back with
-//! `out.truncate(mark)` once the construct closes, if the frame left on top
-//! of the stack doesn't accept it.
-//!
-//! Each top-level block is flushed to the sink and `out` is cleared
-//! (capacity retained) as soon as the frame stack empties. Memory is
-//! `O(largest top-level block + nesting depth)`, not `O(full document)`.
+//! Output goes to the sink as each piece of text (paragraph, heading, list item, table cell,
+//! definition term or description) and each other block completes, so memory is bounded by the
+//! largest piece of text plus the nesting depth. How text is spelled is decided in
+//! [`crate::render`].
 
-use crate::events::Event;
 use std::io::Write;
 
-/// Frames carry only a mark into the shared output buffer plus tiny
-/// scalars — never accumulated content.
-enum Frame {
-    Paragraph {
-        mark: usize,
+use crate::ast::{CellAlign, ListStyle};
+use crate::block::MAX_JOINED;
+use crate::events::{Event, OwnedEvent};
+use crate::render::{Env, Place, State, raw_content, render, tag_attrs};
+use crate::sink::HeadingFormat;
+
+enum Container {
+    List(ListStyle),
+    Definitions,
+    Item,
+    Quote,
+    Table,
+    Row {
+        empty: bool,
     },
-    Heading {
-        mark: usize,
-    },
-    /// `build_list_items` indents by `"   ".repeat(depth)` where the
-    /// outermost list starts at `depth = 1` — mirrored by `Writer::list_depth`
-    /// starting at 0 and being incremented *before* this frame is pushed.
-    List {
-        ordered: bool,
-        mark: usize,
-    },
-    /// Valid only directly inside `List`, and only actually renders further
-    /// nested `List` children — see `emit::build_list_items`'s doc comment
-    /// on this module: any other block kind nested in a list item is
-    /// structurally accepted by the AST but never visited by the emitter,
-    /// so it is dropped here too (same final bytes, no tree built to hold
-    /// it in the meantime).
-    ListItem {
-        mark: usize,
-        /// `build_list_items` writes exactly one `'\n'` per item, right
-        /// after its own `inlines` and *before* recursing into any nested
-        /// `List` child — not after the nested content too. So this is set
-        /// the moment a nested `List` child's `Start` event arrives (which
-        /// is also when that `'\n'` is written), and `EndListItem` only
-        /// writes it itself if no nested list showed up.
-        wrote_own_line: bool,
-    },
-    Table {
-        mark: usize,
-    },
-    /// Valid only directly inside `Table`.
-    TableRow {
-        mark: usize,
-    },
-    /// Valid only directly inside `TableRow`.
-    TableCell {
-        mark: usize,
-        is_header: bool,
-    },
-    DefinitionList {
-        mark: usize,
-    },
-    /// Valid only directly inside `DefinitionList`.
-    DefinitionTerm {
-        mark: usize,
-    },
-    /// Valid only directly inside `DefinitionList`, and only meaningful
-    /// immediately after a `DefinitionTerm` — the parser always emits them
-    /// as an adjacent pair, so no separate "awaiting desc" state is tracked.
-    DefinitionDesc {
-        mark: usize,
-    },
-    Blockquote {
-        mark: usize,
-    },
-    /// Any inline span whose closing delimiter is a fixed string known when
-    /// the span opens (bold/italic/bold-italic/strikethrough/superscript/
-    /// subscript/underline/bold-code).
-    Inline {
-        close: &'static str,
-        mark: usize,
-    },
-    /// See the module doc comment: while this frame is on the stack,
-    /// `link_depth > 0` suppresses `out` writes and routes leaf content into
-    /// `Writer::plain` instead.
-    Link {
-        mark: usize,
-        /// Where this link's own plain-text label begins in `Writer::plain`.
-        plain_mark: usize,
+    /// A multi-line cell.
+    Cell {
+        colspan: u32,
     },
 }
 
-/// Default capacity reserved for `Writer::out`. See `rst_fmt::writer`'s
-/// identical constant for the rationale.
-const DEFAULT_OUT_CAPACITY: usize = 4096;
+#[derive(Clone, Copy)]
+struct CellStart {
+    is_header: bool,
+    align: CellAlign,
+    colspan: u32,
+    continues_above: bool,
+}
 
-/// Streaming TWiki writer.
-///
-/// Feed events with [`write_event`](Writer::write_event); each top-level
-/// block is emitted to the sink as soon as it closes. Call
-/// [`finish`](Writer::finish) to recover the sink once all events have been
-/// fed.
+/// The piece of text being collected.
+enum Unit {
+    Paragraph,
+    Heading(HeadingFormat),
+    Item {
+        style: ListStyle,
+        number: Option<u32>,
+        icon: Option<String>,
+    },
+    Term {
+        legacy: bool,
+    },
+    Description,
+    Cell(CellStart),
+}
+
+/// Streaming TWiki writer. I/O errors are ignored; use a sink that records them if they
+/// matter.
 pub struct Writer<W: Write> {
     sink: W,
-    /// The single shared output buffer. Cleared (capacity retained) after
-    /// each top-level block is flushed.
     out: String,
-    /// Accumulates leaf plain text while `link_depth > 0` — see the module
-    /// doc comment. A frame records a mark and truncates back to it once
-    /// its own label has been consumed.
-    plain: String,
-    /// Frame stack for the block/inline construct currently being
-    /// assembled. Empty at top level — a block closing with an empty stack
-    /// is flushed to the sink immediately.
-    stack: Vec<Frame>,
-    /// Current list nesting depth — 0 outside any list, 1 inside the
-    /// outermost, mirroring `build_list_items`'s `depth` parameter (which
-    /// starts at 1 for the top-level call).
-    list_depth: usize,
-    /// Count of currently-open `Link` frames. While `> 0`, `push_out`
-    /// suppresses writes to `out` (only the eventual `label` is written, at
-    /// `EndLink`) and leaf events append their plain-text contribution to
-    /// `plain` instead of `out`.
-    link_depth: usize,
+    containers: Vec<Container>,
+    unit: Option<(Unit, Vec<OwnedEvent>)>,
+    legacy_term: bool,
+    state: State,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
-        Self::with_capacity(sink, DEFAULT_OUT_CAPACITY)
-    }
-
-    /// Like [`Writer::new`], but reserves `out_capacity` bytes for the
-    /// shared output buffer up front.
-    pub fn with_capacity(sink: W, out_capacity: usize) -> Self {
         Writer {
             sink,
-            out: String::with_capacity(out_capacity),
-            plain: String::new(),
-            stack: Vec::new(),
-            list_depth: 0,
-            link_depth: 0,
+            out: String::new(),
+            containers: Vec::new(),
+            unit: None,
+            legacy_term: false,
+            state: State::default(),
         }
     }
 
-    /// Feed one event to the writer. May write bytes to the sink immediately
-    /// if this event completes a top-level block.
-    pub fn write_event(&mut self, event: Event<'_>) {
-        self.process(event);
-    }
-
-    /// Recover the underlying sink. Does not write anything beyond flushing
-    /// any bytes left in the buffer — every completed top-level block was
-    /// already flushed by `write_event`.
+    /// Write whatever is unfinished and return the sink.
     pub fn finish(mut self) -> W {
+        self.end_unit();
         self.flush();
         self.sink
     }
 
-    // ── Buffer primitives ─────────────────────────────────────────────────
-
-    /// Append to the shared output buffer — suppressed while inside a
-    /// `Link` (see the module doc comment).
-    fn push_out(&mut self, s: &str) {
-        if self.link_depth == 0 {
-            self.out.push_str(s);
-        }
-    }
-
-    /// Flush the completed top-level block to the sink and reset the
-    /// buffer, keeping its capacity.
     fn flush(&mut self) {
-        if !self.out.is_empty() {
-            let _ = self.sink.write_all(self.out.as_bytes());
-            self.out.clear();
+        let _ = self.sink.write_all(self.out.as_bytes());
+        for open in [&mut self.state.macro_open, &mut self.state.cell_open] {
+            // The parser gives up on them after `MAX_JOINED`, rounded up to a line.
+            *open = open
+                .map(|n| n + self.out.len())
+                .filter(|&n| n <= 2 * MAX_JOINED);
         }
+        self.out.clear();
     }
 
-    /// Whether the top-of-stack frame accepts an ordinary block child —
-    /// mirrors `DocBuilder::push_block`'s match arms (`Document`,
-    /// `Blockquote`; `ListItem` is handled separately by
-    /// [`Writer::accepts_list`] since it only renders nested `List`s).
-    fn accepts_generic_block(&self) -> bool {
-        matches!(self.stack.last(), None | Some(Frame::Blockquote { .. }))
+    /// Number of lists open in the innermost quote or multi-line cell.
+    fn list_depth(&self) -> usize {
+        self.containers
+            .iter()
+            .rev()
+            .take_while(|c| !matches!(c, Container::Quote | Container::Cell { .. }))
+            .filter(|c| matches!(c, Container::List(_) | Container::Definitions))
+            .count()
     }
 
-    /// Whether the top-of-stack frame accepts a `List` child specifically —
-    /// `ListItem` accepts nested lists (rendered by
-    /// `build_list_items`'s recursion) even though it drops every other
-    /// block kind.
-    fn accepts_list(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            None | Some(Frame::Blockquote { .. } | Frame::ListItem { .. })
-        )
+    fn push_indent(&mut self) {
+        self.out.push_str(&"   ".repeat(self.list_depth()));
     }
 
-    /// Whether the top-of-stack frame accepts inline content — mirrors
-    /// `DocBuilder::push_inline`'s match arms.
-    fn accepts_inline(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            Some(
-                Frame::Paragraph { .. }
-                    | Frame::Heading { .. }
-                    | Frame::TableCell { .. }
-                    | Frame::DefinitionTerm { .. }
-                    | Frame::DefinitionDesc { .. }
-                    | Frame::ListItem { .. }
-                    | Frame::Inline { .. }
-                    | Frame::Link { .. }
-            )
-        )
-    }
-
-    fn block_end_generic(&mut self, mark: usize) {
-        if !self.accepts_generic_block() {
-            self.out.truncate(mark);
+    /// Finish the text before a block. The first block in a cell makes it a multi-line cell.
+    fn begin_block(&mut self) {
+        let Some((Unit::Cell(cell), events)) =
+            self.unit.take_if(|(unit, _)| matches!(unit, Unit::Cell(_)))
+        else {
+            self.end_unit();
             return;
-        }
-        if self.stack.is_empty() {
-            self.flush();
-        }
-    }
-
-    fn open_span(&mut self, open: &str, close: &'static str) {
-        let mark = self.out.len();
-        self.push_out(open);
-        self.stack.push(Frame::Inline { close, mark });
-    }
-
-    fn close_span(&mut self) {
-        if let Some(Frame::Inline { close, mark }) = self.stack.pop() {
-            self.push_out(close);
-            if !self.accepts_inline() {
-                self.out.truncate(mark);
-            }
+        };
+        self.out.push_str(">>\n");
+        self.containers.push(Container::Cell {
+            colspan: cell.colspan,
+        });
+        if !events.is_empty() {
+            self.unit = Some((Unit::Paragraph, events));
+            self.end_unit();
         }
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn process(&mut self, event: Event<'_>) {
+    /// End a block, in a list with a line end only: a blank line would end the list.
+    fn end_block(&mut self) {
+        self.out.push('\n');
+        if self.list_depth() == 0 {
+            self.out.push('\n');
+        }
+        self.end_line();
+    }
+
+    fn end_line(&mut self) {
+        self.state.tag_open = false;
+        self.flush();
+    }
+
+    /// End a list or table, whose last line is already complete.
+    fn end_lines(&mut self) {
+        if self.list_depth() == 0 {
+            self.out.push('\n');
+        }
+        self.end_line();
+    }
+
+    fn start_text(&mut self, unit: Unit) {
+        self.unit = Some((unit, Vec::new()));
+    }
+
+    pub fn write_event(&mut self, event: Event<'_>) {
         match event {
-            // ── Block open/close ────────────────────────────────────────
             Event::StartParagraph => {
-                let mark = self.out.len();
-                self.stack.push(Frame::Paragraph { mark });
+                self.begin_block();
+                self.start_text(Unit::Paragraph);
             }
-            Event::EndParagraph => {
-                if let Some(Frame::Paragraph { mark }) = self.stack.pop() {
-                    self.push_out("\n\n");
-                    self.block_end_generic(mark);
-                }
+            Event::StartHeading {
+                level,
+                no_toc,
+                html,
+            } => {
+                self.begin_block();
+                self.start_text(Unit::Heading(HeadingFormat {
+                    level: level.clamp(1, 6),
+                    no_toc,
+                    html,
+                }));
             }
-            Event::StartHeading { level } => {
-                let mark = self.out.len();
-                self.push_out("---");
-                for _ in 0..(level as usize).min(6) {
-                    self.push_out("+");
-                }
-                self.push_out(" ");
-                self.stack.push(Frame::Heading { mark });
-            }
-            Event::EndHeading => {
-                if let Some(Frame::Heading { mark }) = self.stack.pop() {
-                    self.push_out("\n");
-                    self.block_end_generic(mark);
-                }
-            }
-            Event::StartList { ordered } => {
-                let mark = self.out.len();
-                // If this list is a `ListItem`'s nested child, its parent
-                // item's own trailing newline hasn't been written yet
-                // (`EndListItem` only writes it when no nested list
-                // arrives) — write it now, right before this list's own
-                // content, matching `build_list_items`'s per-item ordering.
-                if let Some(Frame::ListItem { wrote_own_line, .. }) = self.stack.last_mut()
-                    && !*wrote_own_line
-                {
-                    *wrote_own_line = true;
-                    self.push_out("\n");
-                }
-                self.list_depth += 1;
-                self.stack.push(Frame::List { ordered, mark });
-            }
-            Event::EndList => {
-                if let Some(Frame::List { mark, .. }) = self.stack.pop() {
-                    self.list_depth -= 1;
-                    // Nested lists (a `List` inside a `ListItem`) don't get
-                    // their own trailing blank line — only the outermost
-                    // `Block::List`'s `build_block` arm does, since nested
-                    // lists are rendered entirely inside
-                    // `build_list_items`'s recursion.
-                    let nested = matches!(self.stack.last(), Some(Frame::ListItem { .. }));
-                    if !nested {
-                        self.push_out("\n");
-                    }
-                    if self.accepts_list() {
-                        if self.stack.is_empty() {
-                            self.flush();
-                        }
-                    } else {
-                        self.out.truncate(mark);
-                    }
-                }
-            }
-            Event::StartListItem => {
-                let mark = self.out.len();
-                if let Some(Frame::List { ordered, .. }) = self.stack.last() {
-                    let ordered = *ordered;
-                    for _ in 0..self.list_depth {
-                        self.push_out("   ");
-                    }
-                    self.push_out(if ordered { "1. " } else { "* " });
-                }
-                self.stack.push(Frame::ListItem {
-                    mark,
-                    wrote_own_line: false,
-                });
-            }
-            Event::EndListItem => {
-                if let Some(Frame::ListItem {
-                    mark,
-                    wrote_own_line,
-                }) = self.stack.pop()
-                {
-                    if matches!(self.stack.last(), Some(Frame::List { .. })) {
-                        if !wrote_own_line {
-                            self.push_out("\n");
-                        }
-                    } else {
-                        self.out.truncate(mark);
-                    }
-                }
-            }
-            Event::CodeBlock { content } => {
-                let mark = self.out.len();
-                self.push_out("<verbatim>\n");
-                self.push_out(&content);
-                if !content.ends_with('\n') {
-                    self.push_out("\n");
-                }
-                self.push_out("</verbatim>\n\n");
-                self.block_end_generic(mark);
-            }
-            Event::HorizontalRule => {
-                let mark = self.out.len();
-                self.push_out("---\n\n");
-                self.block_end_generic(mark);
-            }
-            Event::RawBlock { content } => {
-                let mark = self.out.len();
-                self.push_out(&content);
-                self.push_out("\n\n");
-                self.block_end_generic(mark);
-            }
-            Event::StartTable => {
-                let mark = self.out.len();
-                self.stack.push(Frame::Table { mark });
-            }
-            Event::EndTable => {
-                if let Some(Frame::Table { mark }) = self.stack.pop() {
-                    self.push_out("\n");
-                    self.block_end_generic(mark);
-                }
-            }
-            Event::StartTableRow => {
-                let mark = self.out.len();
-                self.push_out("|");
-                self.stack.push(Frame::TableRow { mark });
-            }
-            Event::EndTableRow => {
-                if let Some(Frame::TableRow { mark }) = self.stack.pop() {
-                    self.push_out("\n");
-                    if !matches!(self.stack.last(), Some(Frame::Table { .. })) {
-                        self.out.truncate(mark);
-                    }
-                }
-            }
-            Event::StartTableCell { is_header } => {
-                let mark = self.out.len();
-                self.push_out(" ");
-                if is_header {
-                    self.push_out("*");
-                }
-                self.stack.push(Frame::TableCell { mark, is_header });
-            }
-            Event::EndTableCell => {
-                if let Some(Frame::TableCell { mark, is_header }) = self.stack.pop() {
-                    if is_header {
-                        self.push_out("*");
-                    }
-                    self.push_out(" |");
-                    if !matches!(self.stack.last(), Some(Frame::TableRow { .. })) {
-                        self.out.truncate(mark);
-                    }
-                }
+            Event::EndParagraph
+            | Event::EndHeading
+            | Event::EndDefinitionTerm
+            | Event::EndDefinitionDesc => self.end_unit(),
+            Event::StartList { style } => {
+                self.begin_block();
+                self.containers.push(Container::List(style));
             }
             Event::StartDefinitionList => {
-                let mark = self.out.len();
-                self.stack.push(Frame::DefinitionList { mark });
+                self.begin_block();
+                self.containers.push(Container::Definitions);
             }
-            Event::EndDefinitionList => {
-                if let Some(Frame::DefinitionList { mark }) = self.stack.pop() {
-                    self.push_out("\n");
-                    self.block_end_generic(mark);
-                }
+            Event::EndList | Event::EndDefinitionList => {
+                self.end_unit();
+                self.containers.pop();
+                self.end_lines();
+            }
+            Event::StartListItem { number, icon } => {
+                self.end_unit();
+                let style = match self.containers.last() {
+                    Some(Container::List(style)) => *style,
+                    _ => ListStyle::Bullet,
+                };
+                self.containers.push(Container::Item);
+                self.start_text(Unit::Item {
+                    style,
+                    number,
+                    icon: icon.map(|s| s.into_owned()),
+                });
+            }
+            Event::StartDefinitionItem { legacy } => {
+                self.end_unit();
+                self.containers.push(Container::Item);
+                self.legacy_term = legacy;
+            }
+            Event::EndListItem | Event::EndDefinitionItem => {
+                self.end_unit();
+                self.containers.pop();
             }
             Event::StartDefinitionTerm => {
-                let mark = self.out.len();
-                if matches!(self.stack.last(), Some(Frame::DefinitionList { .. })) {
-                    self.push_out("   $ ");
-                }
-                self.stack.push(Frame::DefinitionTerm { mark });
-            }
-            Event::EndDefinitionTerm => {
-                if let Some(Frame::DefinitionTerm { mark }) = self.stack.pop() {
-                    if matches!(self.stack.last(), Some(Frame::DefinitionList { .. })) {
-                        self.push_out(": ");
-                    } else {
-                        self.out.truncate(mark);
-                    }
-                }
+                self.end_unit();
+                self.start_text(Unit::Term {
+                    legacy: self.legacy_term,
+                });
             }
             Event::StartDefinitionDesc => {
-                let mark = self.out.len();
-                self.stack.push(Frame::DefinitionDesc { mark });
+                self.end_unit();
+                self.start_text(Unit::Description);
             }
-            Event::EndDefinitionDesc => {
-                if let Some(Frame::DefinitionDesc { mark }) = self.stack.pop() {
-                    if matches!(self.stack.last(), Some(Frame::DefinitionList { .. })) {
-                        self.push_out("\n");
-                    } else {
-                        self.out.truncate(mark);
-                    }
+            Event::StartTable => {
+                self.begin_block();
+                self.containers.push(Container::Table);
+            }
+            Event::EndTable => {
+                self.containers.pop();
+                self.end_lines();
+            }
+            Event::StartTableRow => {
+                self.push_indent();
+                self.out.push('|');
+                self.containers.push(Container::Row { empty: true });
+            }
+            Event::EndTableRow => {
+                if let Some(Container::Row { empty: true }) = self.containers.pop() {
+                    self.out.push_str("  |");
+                }
+                self.out.push('\n');
+                self.end_line();
+            }
+            Event::StartTableCell {
+                is_header,
+                align,
+                colspan,
+                continues_above,
+            } => {
+                if let Some(Container::Row { empty }) = self.containers.last_mut() {
+                    *empty = false;
+                }
+                self.start_text(Unit::Cell(CellStart {
+                    is_header,
+                    align,
+                    colspan: colspan.max(1),
+                    continues_above,
+                }));
+            }
+            Event::EndTableCell => {
+                self.end_unit();
+                if let Some(&Container::Cell { colspan }) = self.containers.last() {
+                    self.containers.pop();
+                    self.out.push_str("<<");
+                    self.out.push_str(&"|".repeat(colspan as usize));
                 }
             }
-            Event::StartBlockquote => {
-                let mark = self.out.len();
-                self.push_out("<blockquote>\n");
-                self.stack.push(Frame::Blockquote { mark });
+            Event::StartBlockquote { attrs } => {
+                self.begin_block();
+                self.push_indent();
+                self.out
+                    .push_str(&format!("<blockquote{}>\n", tag_attrs(&attrs)));
+                self.containers.push(Container::Quote);
+                self.end_line();
             }
             Event::EndBlockquote => {
-                if let Some(Frame::Blockquote { mark }) = self.stack.pop() {
-                    self.push_out("</blockquote>\n\n");
-                    self.block_end_generic(mark);
-                }
+                self.end_unit();
+                self.containers.pop();
+                self.push_indent();
+                self.out.push_str("</blockquote>");
+                self.end_block();
             }
-
-            // ── Inline leaf events ───────────────────────────────────────
-            Event::Text(cow) => {
-                if self.link_depth > 0 {
-                    self.plain.push_str(&cow);
-                } else if self.accepts_inline() {
-                    self.out.push_str(&cow);
-                }
+            Event::CodeBlock {
+                content,
+                tag,
+                attrs,
+            } => {
+                let (name, content) = raw_content(&content, tag);
+                self.raw_block(name, &attrs, &content);
             }
-            Event::LineBreak => {
-                if self.link_depth > 0 {
-                    self.plain.push('\n');
-                } else if self.accepts_inline() {
-                    self.out.push_str("%BR%");
-                }
+            Event::Literal { content, attrs } => {
+                let content = if content.to_ascii_lowercase().contains("</literal") {
+                    content.replace("</", "&lt;/")
+                } else {
+                    content.into_owned()
+                };
+                self.raw_block("literal", &attrs, &content);
             }
-            Event::InlineCode(cow) => {
-                if self.link_depth > 0 {
-                    self.plain.push_str(&cow);
-                } else if self.accepts_inline() {
-                    self.out.push('=');
-                    self.out.push_str(&cow);
-                    self.out.push('=');
-                }
+            Event::Comment { content } => {
+                let content = content.replace("-->", "--&gt;");
+                self.line_block(&format!("<!--{content}-->"));
             }
-            Event::Image { url, alt } => {
-                if self.link_depth > 0 {
-                    self.plain.push_str(&url);
-                } else if self.accepts_inline() {
-                    self.out.push_str("<img src=\"");
-                    self.out.push_str(&url);
-                    self.out.push('"');
-                    if !alt.is_empty() {
-                        self.out.push_str(" alt=\"");
-                        self.out.push_str(&alt);
-                        self.out.push('"');
+            Event::HorizontalRule { html } => {
+                // Dashes only make a rule in the first column.
+                let html = html || self.list_depth() > 0;
+                self.line_block(if html { "<hr />" } else { "---" });
+            }
+            Event::RawBlock { content } => self.line_block(&content),
+            inline => {
+                let (_, events) = self
+                    .unit
+                    .get_or_insert_with(|| (Unit::Paragraph, Vec::new()));
+                match (inline, events.last_mut()) {
+                    (Event::Text(text), _) if text.is_empty() => {}
+                    (Event::Text(text), Some(Event::Text(previous))) => {
+                        previous.to_mut().push_str(&text);
                     }
-                    self.out.push_str(" />");
+                    (inline, _) => events.push(inline.into_owned()),
                 }
             }
-            Event::RawInline { content } => {
-                if self.link_depth > 0 {
-                    self.plain.push_str(&content);
-                } else if self.accepts_inline() {
-                    self.out.push_str(&content);
-                }
-            }
-            Event::WikiWord { word } => {
-                if self.link_depth > 0 {
-                    self.plain.push_str(&word);
-                } else if self.accepts_inline() {
-                    self.out.push_str(&word);
-                }
-            }
+        }
+    }
 
-            // ── Inline spans ─────────────────────────────────────────────
-            Event::StartBold => self.open_span("*", "*"),
-            Event::EndBold => self.close_span(),
-            Event::StartItalic => self.open_span("_", "_"),
-            Event::EndItalic => self.close_span(),
-            Event::StartBoldItalic => self.open_span("__", "__"),
-            Event::EndBoldItalic => self.close_span(),
-            Event::StartStrikethrough => self.open_span("<del>", "</del>"),
-            Event::EndStrikethrough => self.close_span(),
-            Event::StartSuperscript => self.open_span("<sup>", "</sup>"),
-            Event::EndSuperscript => self.close_span(),
-            Event::StartSubscript => self.open_span("<sub>", "</sub>"),
-            Event::EndSubscript => self.close_span(),
-            Event::StartUnderline => self.open_span("<u>", "</u>"),
-            Event::EndUnderline => self.close_span(),
-            Event::StartBoldCode => self.open_span("==", "=="),
-            Event::EndBoldCode => self.close_span(),
+    fn line_block(&mut self, text: &str) {
+        self.begin_block();
+        self.push_indent();
+        self.out.push_str(text);
+        self.end_block();
+    }
 
-            Event::StartLink { url } => {
-                let mark = self.out.len();
-                self.push_out("[[");
-                self.push_out(&url);
-                self.push_out("][");
-                let plain_mark = self.plain.len();
-                self.link_depth += 1;
-                self.stack.push(Frame::Link { mark, plain_mark });
-            }
-            Event::EndLink => {
-                if let Some(Frame::Link { mark, plain_mark }) = self.stack.pop() {
-                    self.link_depth -= 1;
-                    let label = self.plain[plain_mark..].to_string();
-                    self.plain.truncate(plain_mark);
-                    self.push_out(&label);
-                    self.push_out("]]");
-                    if self.link_depth > 0 {
-                        // Nested inside an outer Link: contribute just this
-                        // link's own label text to the outer label, mirroring
-                        // `collect_inline_text`'s `Inline::Link { label, .. }
-                        // => s.push_str(label)` arm.
-                        self.plain.push_str(&label);
-                    } else if !self.accepts_inline() {
-                        self.out.truncate(mark);
-                    }
+    fn raw_block(&mut self, tag: &str, attrs: &str, content: &str) {
+        let attrs = tag_attrs(attrs);
+        self.line_block(&format!("<{tag}{attrs}>\n{content}\n</{tag}>"));
+    }
+
+    fn end_unit(&mut self) {
+        let Some((unit, events)) = self.unit.take() else {
+            return;
+        };
+        let indent = "   ".repeat(self.list_depth());
+        // Two more spaces keep a line of an item from starting an item of its own.
+        let line_end = match unit {
+            Unit::Paragraph if indent.is_empty() => "\n".to_string(),
+            Unit::Paragraph | Unit::Item { .. } | Unit::Description => format!("\n{indent}  "),
+            Unit::Heading { .. } | Unit::Term { .. } | Unit::Cell { .. } => " ".to_string(),
+        };
+        let env = Env {
+            place: match &unit {
+                Unit::Paragraph => Place::Paragraph {
+                    column_zero: indent.is_empty(),
+                },
+                Unit::Heading { .. } => Place::Heading,
+                Unit::Item { icon: None, .. } => Place::Item,
+                Unit::Item { .. } | Unit::Description => Place::Description,
+                Unit::Term { .. } => Place::Term,
+                Unit::Cell(cell) => Place::Cell {
+                    is_header: cell.is_header,
+                },
+            },
+            line_end: &line_end,
+            in_block_cell: self
+                .containers
+                .iter()
+                .any(|c| matches!(c, Container::Cell { .. })),
+        };
+        let body = render(&events, env, &mut self.state);
+
+        match unit {
+            // In a list, an empty line would end it.
+            Unit::Paragraph if body.trim().is_empty() => {}
+            Unit::Paragraph => {
+                if !indent.is_empty() {
+                    self.out.push_str(&line_end[1..]);
                 }
+                self.out.push_str(&body);
+                self.end_block();
+            }
+            Unit::Heading(format) => {
+                let level = format.level;
+                // `---+` only makes a heading in the first column.
+                if format.html || !indent.is_empty() {
+                    let no_toc = if format.no_toc { "!!" } else { "" };
+                    self.out
+                        .push_str(&format!("{indent}<h{level}>{no_toc}{body}</h{level}>"));
+                    self.end_block();
+                } else {
+                    let pluses = "+".repeat(level.into());
+                    let no_toc = if format.no_toc { "!!" } else { "" };
+                    self.out.push_str(&format!("---{pluses}{no_toc} {body}\n"));
+                    self.end_line();
+                }
+            }
+            Unit::Item {
+                style,
+                number,
+                icon,
+            } => {
+                self.out.push_str(&indent);
+                self.out.push_str(&marker(style, number));
+                if let Some(icon) = icon {
+                    self.out.push_str(&format!(" icon:{icon}"));
+                }
+                self.out.push_str(&format!(" {body}\n"));
+                self.end_line();
+            }
+            Unit::Description => {
+                self.out.push_str(&body);
+                self.out.push('\n');
+                self.end_line();
+            }
+            Unit::Term { legacy } => {
+                let legacy = legacy
+                    && !body.is_empty()
+                    && !body.starts_with('$')
+                    && !body.contains([' ', '\t', '\n', '<', '{']);
+                let dollar = if legacy { "" } else { "$ " };
+                // A term can't be empty.
+                let body = if body.is_empty() { "<nop>" } else { &body };
+                self.out.push_str(&format!("{indent}{dollar}{body}: "));
+                self.flush();
+            }
+            Unit::Cell(cell) => {
+                let bars = "|".repeat(cell.colspan as usize);
+                if cell.continues_above {
+                    self.out.push_str(&format!("^{bars}"));
+                } else {
+                    let star = if cell.is_header { "*" } else { "" };
+                    let (left, right) = match cell.align {
+                        CellAlign::Default => (" ", " "),
+                        CellAlign::Center => ("  ", "  "),
+                        CellAlign::Right => ("  ", " "),
+                    };
+                    self.out
+                        .push_str(&format!("{left}{star}{body}{star}{right}{bars}"));
+                }
+                self.flush();
             }
         }
     }
 }
 
-/// Shared allocator instrumentation for the memory-guard tests below. Only
-/// one `#[global_allocator]` may exist per test binary (all `#[cfg(test)]`
-/// items compile into one binary), so both the allocation-count test and the
-/// peak-memory test share this single allocator and its counters.
+fn marker(style: ListStyle, number: Option<u32>) -> String {
+    match style {
+        ListStyle::Bullet => "*".to_string(),
+        ListStyle::Decimal => format!("{}.", number.unwrap_or(1)),
+        ListStyle::UpperAlpha => "A.".to_string(),
+        ListStyle::LowerAlpha => "a.".to_string(),
+        ListStyle::UpperRoman => "I.".to_string(),
+        ListStyle::LowerRoman => "i.".to_string(),
+    }
+}
+
+/// Counts what the current thread allocates.
 #[cfg(test)]
 mod alloc_guard {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    pub(super) static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-    // current/peak bytes are tracked per-thread (`thread_local!`, not a
-    // shared `AtomicUsize`): the allocator is process-wide, and `cargo
-    // test` runs other tests concurrently on other threads by default, so a
-    // shared counter lets an unrelated test's allocations inflate this
-    // measurement — confirmed as a real flake in this batch's `pod-fmt`
-    // sibling (a spurious 407x ratio under full-workspace `cargo test -q`,
-    // passing cleanly under `--test-threads=1`). Thread-local counters make
-    // the measurement immune to what other threads in the same binary do,
-    // so the `TEST_LOCK` mutex this file used to serialize just the two
-    // memory-guard tests against each other is no longer needed.
     thread_local! {
-        pub(super) static CURRENT: Cell<usize> = const { Cell::new(0) };
-        pub(super) static PEAK: Cell<usize> = const { Cell::new(0) };
+        static ALLOCS: Cell<usize> = const { Cell::new(0) };
+        static CURRENT: Cell<usize> = const { Cell::new(0) };
+        static PEAK: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(super) struct InstrumentedAlloc;
+    struct Counting;
 
-    unsafe impl GlobalAlloc for InstrumentedAlloc {
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    // SAFETY: allocation is left to `System`; the counters don't allocate.
+    unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            let cur = CURRENT.with(|c| {
-                let v = c.get() + layout.size();
-                c.set(v);
-                v
+            ALLOCS.with(|n| n.set(n.get() + 1));
+            let current = CURRENT.with(|n| {
+                n.set(n.get() + layout.size());
+                n.get()
             });
-            PEAK.with(|p| {
-                if cur > p.get() {
-                    p.set(cur);
-                }
-            });
+            PEAK.with(|n| n.set(n.get().max(current)));
             unsafe { System.alloc(layout) }
         }
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            CURRENT.with(|c| c.set(c.get().saturating_sub(layout.size())));
+            CURRENT.with(|n| n.set(n.get().saturating_sub(layout.size())));
             unsafe { System.dealloc(ptr, layout) }
         }
+    }
+
+    /// Number of allocations of `f`, and by how much its memory use rose at most.
+    pub fn measure(f: impl FnOnce()) -> (usize, usize) {
+        let (allocs, current) = (ALLOCS.get(), CURRENT.get());
+        PEAK.set(current);
+        f();
+        (ALLOCS.get() - allocs, PEAK.get().saturating_sub(current))
     }
 }
 
 #[cfg(test)]
-#[global_allocator]
-static ALLOC_GUARD: alloc_guard::InstrumentedAlloc = alloc_guard::InstrumentedAlloc;
-
-#[cfg(test)]
 mod tests {
-    use super::alloc_guard::{ALLOCS, CURRENT, PEAK};
     use super::*;
+    use crate::ast::{Block, CodeTag, Inline, ListItem, Span, TableCell, TableRow, TwikiDoc};
+    use crate::emit::{build, collect_inline_text};
+    use crate::parse::parse;
 
-    #[test]
-    fn test_writer_heading() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartHeading { level: 1 });
-        w.write_event(Event::Text(std::borrow::Cow::Owned("Hello".to_string())));
-        w.write_event(Event::EndHeading);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("---+ Hello"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_paragraph() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartParagraph);
-        w.write_event(Event::Text(std::borrow::Cow::Owned("World".to_string())));
-        w.write_event(Event::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("World"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_via_events() {
-        let input =
-            "---+ Hello\n\nThis is a paragraph with *bold* text.\n\n   * item one\n   * item two\n";
-        let (doc, _) = crate::parse::parse(input);
-        let evts: Vec<_> = crate::events::events(&doc).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
+    fn write(events: &[Event<'_>]) -> String {
+        let mut writer = Writer::new(Vec::new());
+        for event in events {
+            writer.write_event(event.clone());
         }
-        let bytes = w.finish();
-        let emitted = String::from_utf8(bytes).unwrap();
-        let (doc_orig, _) = crate::parse::parse(input);
-        let (doc_emit, _) = crate::parse::parse(&emitted);
+        String::from_utf8(writer.finish()).unwrap()
+    }
+
+    fn text(s: &str) -> Inline {
+        Inline::Text(s.into(), Span::NONE)
+    }
+
+    fn paragraph(inlines: Vec<Inline>) -> Block {
+        Block::Paragraph {
+            inlines,
+            span: Span::NONE,
+        }
+    }
+
+    fn emit(blocks: Vec<Block>) -> String {
+        let doc = TwikiDoc {
+            blocks,
+            span: Span::NONE,
+        };
+        String::from_utf8(build(&doc)).unwrap()
+    }
+
+    /// The text of each paragraph, item, cell and so on, in order.
+    fn texts(blocks: &[Block], out: &mut Vec<String>) {
+        for block in blocks {
+            match block {
+                Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => {
+                    out.push(collect_inline_text(inlines));
+                }
+                Block::List { items, .. } => {
+                    for item in items {
+                        out.push(collect_inline_text(&item.inlines));
+                        texts(&item.children, out);
+                    }
+                }
+                Block::DefinitionList { items, .. } => {
+                    for item in items {
+                        out.push(collect_inline_text(&item.term));
+                        out.push(collect_inline_text(&item.desc));
+                        texts(&item.children, out);
+                    }
+                }
+                Block::Table { rows, .. } => {
+                    for cell in rows.iter().flat_map(|r| &r.cells) {
+                        if cell.children.is_empty() {
+                            out.push(collect_inline_text(&cell.inlines));
+                        }
+                        texts(&cell.children, out);
+                    }
+                }
+                Block::Blockquote { children, .. } => texts(children, out),
+                Block::CodeBlock { content, .. }
+                | Block::Literal { content, .. }
+                | Block::Comment { content, .. }
+                | Block::RawBlock { content, .. } => out.push(content.clone()),
+                Block::HorizontalRule { .. } => out.push("---".into()),
+            }
+        }
+    }
+
+    fn texts_of(blocks: &[Block]) -> Vec<String> {
+        let mut out = Vec::new();
+        texts(blocks, &mut out);
+        out
+    }
+
+    const AWKWARD: &[&str] = &[
+        "x",
+        " ",
+        "a ",
+        " b",
+        "(",
+        "*",
+        "**",
+        "_",
+        "__",
+        "=",
+        "==",
+        "*a* b",
+        "_a_",
+        "=a=",
+        "a == b ==",
+        "MyPage",
+        "Web.MyPage#A",
+        "Java",
+        "Script",
+        "http:",
+        "http://x.org/a_b",
+        "a@b.org",
+        "@b.org",
+        "[",
+        "[[",
+        "[[a]]",
+        "]]",
+        "]",
+        "!",
+        "!!",
+        "!Foo",
+        "%",
+        "%TOC%",
+        "%A{",
+        "}%",
+        "TOC%",
+        "&",
+        "&lt",
+        ";",
+        "&lt;",
+        "<",
+        "<b",
+        "<b>",
+        "</b>",
+        ">",
+        "<!--",
+        "-->",
+        "<<|",
+        "|>>",
+        "|",
+        "| a |",
+        "^",
+        "\\",
+        "a\\",
+        "---",
+        "---+ h",
+        "#MyAnchor",
+        "* a",
+        "1. a",
+        "$ a: b",
+        "a: b",
+        ":",
+        "icon:tip a",
+        "</blockquote>",
+        "<verbatim>",
+        "\u{e9}",
+        "a\nb",
+        "a\tb",
+        "100%sure",
+        "<nop>",
+    ];
+
+    /// Every way to put `inlines` in a document, `split` into two texts that end up next to
+    /// each other.
+    fn places(a: &[Inline], b: &[Inline]) -> Vec<Vec<Block>> {
+        let cell = |inlines: &[Inline], is_header| TableCell {
+            inlines: inlines.to_vec(),
+            is_header,
+            ..TableCell::default()
+        };
+        let item = |inlines: &[Inline], children| ListItem {
+            inlines: inlines.to_vec(),
+            children,
+            ..ListItem::default()
+        };
+        let list = |items| Block::List {
+            style: ListStyle::Bullet,
+            items,
+            span: Span::NONE,
+        };
+        let table = |cells| Block::Table {
+            rows: vec![TableRow {
+                cells,
+                span: Span::NONE,
+            }],
+            span: Span::NONE,
+        };
+        let code = || Block::CodeBlock {
+            content: "c".into(),
+            tag: CodeTag::Verbatim,
+            attrs: String::new(),
+            span: Span::NONE,
+        };
+        let quote = |children| Block::Blockquote {
+            attrs: String::new(),
+            children,
+            span: Span::NONE,
+        };
+        let heading = |html| Block::Heading {
+            level: 2,
+            no_toc: false,
+            html,
+            inlines: a.to_vec(),
+            span: Span::NONE,
+        };
+        let (pa, pb) = (|| paragraph(a.to_vec()), || paragraph(b.to_vec()));
+        vec![
+            vec![pa(), pb()],
+            vec![heading(false), pb()],
+            vec![heading(true), pb()],
+            vec![list(vec![item(a, vec![]), item(b, vec![])])],
+            vec![list(vec![item(a, vec![code(), pb()])]), pb()],
+            vec![list(vec![item(a, vec![heading(false)]), item(b, vec![])])],
+            vec![table(vec![cell(a, false), cell(b, false)])],
+            vec![table(vec![cell(a, true), cell(b, true)]), pb()],
+            vec![table(vec![
+                TableCell {
+                    children: vec![pa(), list(vec![item(b, vec![])])],
+                    ..TableCell::default()
+                },
+                cell(b, false),
+            ])],
+            vec![quote(vec![pa(), pb()]), pb()],
+            vec![Block::DefinitionList {
+                items: vec![crate::DefinitionItem {
+                    term: a.to_vec(),
+                    desc: b.to_vec(),
+                    ..Default::default()
+                }],
+                span: Span::NONE,
+            }],
+        ]
+    }
+
+    fn assert_text_survives(a: &[Inline], b: &[Inline]) {
+        for blocks in places(a, b) {
+            let written = emit(blocks.clone());
+            let read = parse(&written).0.blocks;
+            assert_eq!(texts_of(&read), texts_of(&blocks), "{blocks:?}\n{written}");
+        }
+    }
+
+    #[test]
+    fn text_in_neighboring_units_stays_text() {
+        for a in AWKWARD {
+            for b in AWKWARD {
+                assert_text_survives(&[text(a)], &[text(b)]);
+            }
+        }
+    }
+
+    #[test]
+    fn text_around_markup_stays_text() {
+        let s = Span::NONE;
+        for a in AWKWARD {
+            for b in AWKWARD {
+                let inner = || vec![text(a)];
+                let spans = [
+                    Inline::Bold(inner(), s),
+                    Inline::Italic(inner(), s),
+                    Inline::BoldItalic(inner(), s),
+                    Inline::Underline(inner(), s),
+                    Inline::Code(crate::encode_code(a), s),
+                    Inline::BoldCode(crate::encode_code(a), s),
+                    Inline::Link {
+                        url: "u".into(),
+                        label: inner(),
+                        span: s,
+                    },
+                ];
+                for span in spans {
+                    let around = [text(b), span.clone(), text(b)];
+                    assert_text_survives(&around, &[text("x")]);
+                    assert_text_survives(&[Inline::Bold(vec![span, text(b)], s)], &[text("x")]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_keep_their_kind_and_text_next_to_text() {
+        let s = Span::NONE;
+        let leaves = [
+            Inline::Autolink {
+                url: "http://x.org".into(),
+                email: false,
+                span: s,
+            },
+            Inline::Autolink {
+                url: "a@b.org".into(),
+                email: true,
+                span: s,
+            },
+            Inline::WikiWord {
+                word: "Sandbox.WebHome".into(),
+                span: s,
+            },
+            Inline::Link {
+                url: String::new(),
+                label: vec![text("x")],
+                span: s,
+            },
+            Inline::Escape {
+                source: "!Foo".into(),
+                text: "Foo".into(),
+                span: s,
+            },
+            Inline::Verbatim {
+                content: "a *b*\n\n| c |".into(),
+                tag: CodeTag::Verbatim,
+                attrs: String::new(),
+                span: s,
+            },
+            Inline::Image {
+                url: "a|b>".into(),
+                alt: "c \"d".into(),
+                attrs: vec![],
+                span: s,
+            },
+        ];
+        for leaf in leaves {
+            for a in ["", "a", "a ", "(", "!", "[", "*"] {
+                for b in ["", "b", " b", ".", ".B", "]", "/", "*"] {
+                    let expected = [text(a), leaf.clone(), text(b)];
+                    let written = emit(vec![paragraph(expected.to_vec())]);
+                    // Space next to a code block is not text.
+                    let read = texts_of(&parse(&written).0.blocks)
+                        .concat()
+                        .replace(' ', "");
+                    let expected = collect_inline_text(&expected).replace(' ', "");
+                    assert_eq!(read, expected, "{written}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prose_stays_readable() {
+        for (input, expected) in [
+            (
+                "I use JavaScript. It's good - really.",
+                "I use !JavaScript. It's good - really.",
+            ),
+            ("2 * 3 = 6, a_b_c & 50% <3", "2 * 3 = 6, a_b_c & 50% <3"),
+            ("*a* [[b]] %TOC%", "&#42;a* &#91;[b]] &#37;TOC%"),
+        ] {
+            assert_eq!(
+                emit(vec![paragraph(vec![text(input)])]),
+                format!("{expected}\n\n")
+            );
+        }
+        let mixed = vec![
+            text("Our GitHub "),
+            Inline::Bold(vec![text("is")], Span::NONE),
+            text(" f"),
+            Inline::Bold(vec![text("oo")], Span::NONE),
+            text("."),
+        ];
         assert_eq!(
-            doc_orig.blocks.len(),
-            doc_emit.blocks.len(),
-            "writer roundtrip block count mismatch"
+            emit(vec![paragraph(mixed)]),
+            "Our !GitHub *is* f<b>oo</b>.\n\n"
         );
     }
 
-    /// The streaming `Writer` must produce *byte-identical* output to the
-    /// tree-based `emit::build()` for the same document.
     #[test]
-    fn test_writer_byte_identical_to_builder() {
-        let inputs = [
-            "---+ Title\n\nIntro paragraph with *bold* and _italic_.\n",
-            "---++ Sub\n\ntext with __bold italic__ and ==bold code==.\n",
-            "   * bullet one\n   * bullet two\n",
-            "   1. ordered one\n   1. ordered two\n",
-            "<verbatim>\ncode block\nline two\n</verbatim>\n",
-            "<blockquote>\nquoted paragraph text\n</blockquote>\n",
-            "| *A* | *B* |\n| Cell 1 | Cell 2 |\n",
-            "---\n\nAfter the transition.\n",
-            "[[https://example.com][click here]]\n",
-            "A paragraph with an =inline code= span.\n",
-            "Text with <sup>super</sup> and <sub>sub</sub>.\n",
-            "Text with <u>underline</u> and <del>strike</del>.\n",
-            "   * outer one\n   * outer two\n\n      * inner a\n      * inner b\n",
-            "   $ term one: definition one\n   $ term two: definition two\n",
-        ];
-        for input in inputs {
-            let (doc, _) = crate::parse::parse(input);
-            let built = crate::emit::build(&doc);
-
-            let mut w = Writer::new(Vec::<u8>::new());
-            for e in crate::events::events(&doc) {
-                w.write_event(e);
-            }
-            let streamed = String::from_utf8(w.finish()).unwrap();
-
+    fn code_is_not_markup_to_twiki() {
+        for (code, expected) in [
+            ("%TOC%", "=&#37;TOC%="),
+            ("[[a]]", "=&#91;[a]]="),
+            ("see MyPage", "=see &#77;yPage="),
+            ("x = 1", "=x = 1="),
+            ("\u{e9}", "=\u{e9}="),
+        ] {
+            let inline = Inline::Code(crate::encode_code(code), Span::NONE);
             assert_eq!(
-                built, streamed,
-                "streaming Writer diverged from build() for input:\n{input}\n\
-                 build():\n{built:?}\nWriter:\n{streamed:?}"
+                emit(vec![paragraph(vec![inline])]),
+                format!("{expected}\n\n")
             );
         }
     }
 
-    /// `Inline::Link`'s `label` is already a flat `String` in the AST (the
-    /// parser doesn't nest markup inside a link label), and `events()`
-    /// re-emits it as a single `Text` event between `StartLink`/`EndLink` —
-    /// so this exercises `Writer`'s `plain`-buffer machinery for the
-    /// (only reachable, but still worth covering directly) case of a
-    /// single-`Text`-child link, proving it reconstructs the label via
-    /// `Writer::plain` rather than writing straight through like other
-    /// inline spans.
     #[test]
-    fn test_writer_link_label_roundtrips() {
-        let (doc, _) = crate::parse::parse("[[https://example.com][click here]]\n");
-        let built = crate::emit::build(&doc);
-
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in crate::events::events(&doc) {
-            w.write_event(e);
+    fn non_ascii_code_where_the_indicator_does_not_fit() {
+        for code in ["\u{e9}", "&\u{e9}", "&amp;\u{e9}"] {
+            let inlines = vec![text("JavaScript"), Inline::Code(code.into(), Span::NONE)];
+            let read = parse(&emit(vec![paragraph(inlines.clone())])).0.blocks;
+            assert_eq!(texts_of(&read), [collect_inline_text(&inlines)]);
         }
-        let streamed = String::from_utf8(w.finish()).unwrap();
-
-        assert_eq!(built, streamed);
-        assert!(
-            streamed.contains("[[https://example.com][click here]]"),
-            "got: {streamed:?}"
-        );
     }
 
-    /// Regression guard against reintroducing per-block tree reconstruction:
-    /// a large, deeply-nested event stream must complete with an allocation
-    /// count that stays close to linear in event count, not blow up the way
-    /// tree materialization would.
     #[test]
-    fn test_writer_no_subtree_reconstruction_blowup() {
-        use std::borrow::Cow;
-        use std::sync::atomic::Ordering;
-
-        fn build_events(n: usize) -> Vec<Event<'static>> {
-            let mut evs = Vec::new();
-            for i in 0..n {
-                evs.push(Event::StartHeading { level: 2 });
-                evs.push(Event::Text(Cow::Owned(format!("Section {i}"))));
-                evs.push(Event::EndHeading);
-                evs.push(Event::StartParagraph);
-                evs.push(Event::Text(Cow::Owned("plain ".to_string())));
-                evs.push(Event::StartBold);
-                evs.push(Event::Text(Cow::Owned("bold".to_string())));
-                evs.push(Event::EndBold);
-                evs.push(Event::EndParagraph);
-                evs.push(Event::StartList { ordered: false });
-                for j in 0..2 {
-                    evs.push(Event::StartListItem);
-                    evs.push(Event::Text(Cow::Owned(format!("item {j}"))));
-                    evs.push(Event::EndListItem);
-                }
-                evs.push(Event::EndList);
-            }
-            evs
+    fn matches_emit_and_round_trips() {
+        let inputs = [
+            "---+!! Title\nIntro with *bold* and _italic_, __both__ and ==code==.\n",
+            "---+ !! A\n---++ b !! c %NOTOC%\n<h3>d *e*</h3>\n<hr />\nf\n",
+            "   * a\n      1. b\n      A. c\n   * d\n     more\n\n   $ t: d\n   u: e\n",
+            "   * a\n   <h2>b</h2>\n   <hr />\n   * MyPage\n     | x\n",
+            "| *A* |  c  |   r |\n| wide ||\\\n  x |\n|^| y | z |\n",
+            "| a |>>\n   * b\n\n| c | d |\n<<|>> *e* <<||\n| f |\n",
+            "<blockquote>\n   * q\n   <verbatim>\nx\n   </verbatim>\n   after\n</blockquote>\ntail",
+            "#MyAnchor\nSee Web.MyTopic#There, http://x.org/a. and a@b.org !NotLinked &amp; %DATE%\n",
+            "<u>x *y* z</u> <span class=\"c\">s</span> <br /> <img src='a' width=\"3\"/> <div>\n",
+            "   * Ex: <verbatim>\nint *a* b;\n\n| x |\n</verbatim> and <pre>c</pre>\n",
+            "a <!-- b\n\nc --> d %SEARCH{\"x\"\n\nformat=\"| y |\"\n}% e\n",
+            "<script>\n  a\n\n  *b*\n</script>\n",
+            "100%sure a <b c [[ d %A{ x }% * ** _ __ a\\\n\nb\\",
+            "=a =b= c= ==d= =%A{= _a __b_ __a _b_ c__ *a _b_* (*c*) *d*, *_e_*\n",
+            "[[a][*b* c]] [[a]b]] *x [[u][*v*]] y* [[MyPage]] <b>MyPage</b> \"http://x\"\n",
+            "a !%DATE% ! b !@c %BR%*d* &bogus; & <noautolink>RedHat</noautolink> RedHat\n",
+        ];
+        for input in inputs {
+            let (doc, _) = parse(input);
+            let emitted = String::from_utf8(build(&doc)).unwrap();
+            let events: Vec<_> = crate::events(input.as_bytes()).collect();
+            assert_eq!(write(&events), emitted);
+            assert_eq!(
+                parse(&emitted).0.strip_spans(),
+                doc.strip_spans(),
+                "{emitted}"
+            );
         }
-
-        fn run(n: usize) -> usize {
-            let before = ALLOCS.load(Ordering::Relaxed);
-            let evs = build_events(n);
-            let after_build = ALLOCS.load(Ordering::Relaxed);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                for e in evs {
-                    w.write_event(e);
-                }
-                w.finish();
-            }
-            let after = ALLOCS.load(Ordering::Relaxed);
-            std::hint::black_box(&out);
-            after - after_build.max(before)
-        }
-
-        let small = run(200).max(1);
-        let large = run(2000);
-
-        let ratio = large as f64 / small as f64;
-        assert!(
-            ratio < 20.0,
-            "allocation count did not scale near-linearly: {small} allocs @200 sections -> \
-             {large} allocs @2000 sections (ratio {ratio:.2}); this suggests reintroduced \
-             per-block subtree reconstruction"
-        );
     }
 
-    /// Peak-memory guard: feeding a large synthetic document through
-    /// `Writer` must keep peak allocated bytes within a small constant
-    /// multiple of a single paragraph's size, not `O(full document)`.
     #[test]
-    fn test_writer_peak_memory_bounded() {
-        use std::borrow::Cow;
+    fn each_paragraph_is_written_when_it_ends() {
+        let mut writer = Writer::new(Vec::new());
+        writer.write_event(Event::StartParagraph);
+        writer.write_event(Event::Text("Hello".into()));
+        writer.write_event(Event::EndParagraph);
+        assert_eq!(writer.sink, b"Hello\n\n");
+    }
 
-        /// A sink that counts written bytes without retaining them — using
-        /// `Vec<u8>` as the sink would conflate the sink's own inevitable
-        /// growth to the final document size with the writer's internal
-        /// buffering.
-        struct CountingSink(usize);
-        impl Write for CountingSink {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0 += buf.len();
-                Ok(buf.len())
+    fn write_sections(sections: usize) {
+        let mut writer = Writer::new(std::io::sink());
+        for _ in 0..sections {
+            writer.write_event(Event::StartHeading {
+                level: 2,
+                no_toc: false,
+                html: false,
+            });
+            writer.write_event(Event::Text("Section".into()));
+            writer.write_event(Event::EndHeading);
+            writer.write_event(Event::StartList {
+                style: ListStyle::Bullet,
+            });
+            for _ in 0..3 {
+                writer.write_event(Event::StartListItem {
+                    number: None,
+                    icon: None,
+                });
+                writer.write_event(Event::Text("An item with ".into()));
+                writer.write_event(Event::StartBold);
+                writer.write_event(Event::Text("bold".into()));
+                writer.write_event(Event::EndBold);
+                writer.write_event(Event::EndListItem);
             }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
+            writer.write_event(Event::EndList);
         }
+        writer.finish();
+    }
 
-        const N: usize = 20_000;
+    #[test]
+    fn allocations_grow_linearly() {
+        let (small, _) = alloc_guard::measure(|| write_sections(200));
+        let (large, _) = alloc_guard::measure(|| write_sections(2000));
+        assert!(large < small * 11, "{small} for 200, {large} for 2000");
+    }
 
-        // `CURRENT`/`PEAK` are thread-local, so resetting `PEAK` to this
-        // thread's own current baseline is safe — no other thread's live
-        // allocations are counted into this thread's cell.
-        let baseline = CURRENT.with(|c| c.get());
-        PEAK.with(|p| p.set(baseline));
-
-        let mut w = Writer::new(CountingSink(0));
-        for i in 0..N {
-            w.write_event(Event::StartParagraph);
-            w.write_event(Event::Text(Cow::Owned(format!(
-                "paragraph number {i} with some filler text to give it realistic size"
-            ))));
-            w.write_event(Event::EndParagraph);
-        }
-        let sink = w.finish();
-        std::hint::black_box(&sink);
-
-        let peak = PEAK.with(|p| p.get()).saturating_sub(baseline);
-        let total_doc_bytes = sink.0;
-
-        assert!(
-            (peak as f64) < (total_doc_bytes as f64) * 0.25,
-            "peak allocated bytes ({peak}) is not small relative to total document size \
-             ({total_doc_bytes}) — writer may be buffering the whole document instead of \
-             flushing per top-level block"
-        );
+    #[test]
+    fn memory_does_not_grow_with_the_document() {
+        let (_, small) = alloc_guard::measure(|| write_sections(200));
+        let (_, large) = alloc_guard::measure(|| write_sections(2000));
+        assert!(large < small * 2, "{small} for 200, {large} for 2000");
     }
 }

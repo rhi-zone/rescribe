@@ -1,0 +1,8 @@
+{
+  "description": "escaped markup in an entity's value is text: references in a replacement text are recognized once, where the entity is used (XML 1.0 section 4.4), and their result is not parsed again",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0",   "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "<emphasis>x</emphasis> &lt;" } }
+  ]
+}

@@ -1,0 +1,4 @@
+#+TODO: WAIT(w) | GONE
+
+* WAIT a
+* TODO b

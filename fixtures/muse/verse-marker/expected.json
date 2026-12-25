@@ -1,0 +1,14 @@
+{
+  "description": "Verse with > at the start of each line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "muse:block-type": "verse" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/0/0/1", "kind": "line_break" },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": "  " } },
+    { "path": "/0/0/3", "kind": "text", "props": { "content": "two" } },
+    { "path": "/0/1", "kind": "paragraph" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Three" } }
+  ]
+}

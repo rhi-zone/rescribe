@@ -1,0 +1,10 @@
+{
+  "description": "Slashes in a link do not end the italics around it",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "emphasis", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "link", "props": { "url": "http://example.org/" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "the site" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{width: "50%", alt: "Palm trees"}
+![Figure title](palm.jpg "Caption")
+
+![A talk](https://example.com/talk.mp4)
+
+![](sound.mp3)
+
+{format: ruby}
+![Hello](hello.rb)

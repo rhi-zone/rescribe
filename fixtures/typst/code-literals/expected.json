@@ -1,0 +1,9 @@
+{
+  "description": "Literals in text are kept as source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "typst", "content": "#1.5em" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "typst", "content": "#\"s\"" } },
+    { "path": "/0/5", "kind": "raw_inline", "props": { "format": "typst", "content": "#none" } }
+  ]
+}

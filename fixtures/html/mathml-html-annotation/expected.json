@@ -1,0 +1,9 @@
+{
+  "description": "annotation-xml with an HTML encoding is an integration point: the p stays inside it and does not close the outer p",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "<math><mi>a</mi><annotation-xml encoding=\"text/html\"><p>y</p></annotation-xml></math>" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " z" } }
+  ]
+}

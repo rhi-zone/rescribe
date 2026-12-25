@@ -1,89 +1,99 @@
-//! Org-mode parser, AST, and builder.
+//! Org-mode parser, AST, and writer.
 //!
-//! Standalone crate with no rescribe dependency by default. The optional
-//! `rescribe` feature (default off) adds `crate::rescribe::{parse, emit}`,
-//! a thin adapter that translates [`OrgDoc`] to and from rescribe's
-//! `Document` IR.
+//! Follows the [Org Syntax](https://orgmode.org/worg/org-syntax.html)
+//! document. There are three ways to read:
+//!
+//! - [`parse_str`] (or [`Parse::parse`](rescribe_format_api::Parse) for bytes)
+//!   gives an [`OrgDoc`] tree with source spans;
+//! - [`events()`] is an iterator that parses as it is advanced;
+//! - [`StreamingParser`] takes the input in chunks and calls a handler.
+//!
+//! They run the same line-based state machine and agree on every input. What Org
+//! decides from the whole document is applied to a tree afterwards, with
+//! [`OrgDoc::resolve_radio_links`] and [`OrgDoc::resolve_todo_keywords`].
+//!
+//! To write, use [`Emit::emit`](rescribe_format_api::Emit) on a tree or feed
+//! events to a [`Writer`]; the bytes are the same. Text is escaped where it needs
+//! to be. `emit_with_diagnostics` also reports what Org cannot represent.
+//!
+//! Each of these has a Cargo feature, all on by default.
+//!
+//! The optional `rescribe` feature adds a `rescribe` module that translates
+//! [`OrgDoc`] to and from rescribe's `Document`.
 
 pub mod ast;
+#[cfg(feature = "reader-batch")]
 pub mod batch;
+// The readers and the writer each use a part of these.
+#[cfg_attr(not(all(feature = "read", feature = "write")), allow(dead_code))]
+mod block;
+#[cfg_attr(not(feature = "read"), allow(dead_code))]
+mod decode;
 pub mod emit;
+mod entities;
 pub mod events;
+#[cfg_attr(not(all(feature = "read", feature = "write")), allow(dead_code))]
+mod inline;
+#[cfg(feature = "reader-ast")]
 pub mod parse;
+mod parts;
+#[cfg(feature = "reader-ast")]
+mod radio;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
+#[cfg(feature = "writer-streaming")]
+mod run;
+#[cfg_attr(not(all(feature = "read", feature = "write")), allow(dead_code))]
+mod sink;
+#[cfg(feature = "reader-ast")]
+mod todo;
+#[cfg(feature = "writer-streaming")]
 pub mod writer;
 
-// Re-export everything callers need.
 pub use ast::{
-    Block, CheckboxState, DefinitionItem, Diagnostic, Inline, ListItem, ListItemContent, OrgDoc,
-    OrgError, Severity, Span, TableRow, merge_text_inlines,
+    AffiliatedKeyword, Block, CheckboxState, Diagnostic, Inline, LinkForm, ListItem, ListKind,
+    MathDelimiter, OrgDoc, Severity, Span, TableCell, TableRow, is_document_keyword,
 };
-pub use batch::{BatchParser, BatchSink, Handler, StreamingParser};
-pub use events::{Event, EventIter, OwnedEvent};
+#[cfg(feature = "reader-batch")]
+pub use batch::{BatchParser, StreamingParser};
+pub use emit::AstEvents;
+pub use entities::entity_text;
+pub use events::{Event, OwnedEvent};
+#[cfg(feature = "reader-streaming")]
+pub use events::{EventIter, events};
+#[cfg(feature = "reader-ast")]
 pub use parse::parse_str;
+pub use parts::{CitationParts, CitationReference, TimestampParts};
+pub use rescribe_format_api::Handler;
+#[cfg(feature = "writer-streaming")]
 pub use writer::Writer;
 
-/// Parse `input` and return a streaming iterator of [`OwnedEvent`] items.
-///
-/// Takes `&str` (not `&[u8]`) — a materially different contract from
-/// [`rescribe_format_api::Events::events`], which this crate also
-/// implements for `OrgDoc`. Kept as a public, documented separate entry
-/// point (mirroring `commonmark-fmt`'s `events_str`) for callers that
-/// already have a `&str`, and used directly by `crates/rescribe-fixtures`'
-/// cross-API equivalence tests.
-pub fn events(input: &str) -> events::EventIter<'_> {
-    events::events(input)
-}
-
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `OrgDoc` is not lifetime-generic (unlike `RstDoc`), so unlike rst-fmt, all
-// five shared traits fit here. `parse_str`/`events` (both `&str`-based, see
-// their doc comments above) stay as documented separate entry points rather
-// than becoming the trait methods themselves — `Parse::parse`/
-// `Events::events` take `&[u8]` and convert internally.
-
+#[cfg(feature = "reader-ast")]
 impl rescribe_format_api::Parse for OrgDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
-        match std::str::from_utf8(input) {
-            Ok(s) => parse::parse_str(s),
-            Err(_) => (
-                OrgDoc::default(),
-                vec![Diagnostic {
-                    span: Span::NONE,
-                    severity: Severity::Warning,
-                    message: "input is not valid UTF-8".to_string(),
-                    code: "org::invalid-utf8",
-                }],
-            ),
-        }
+        parse::parse_bytes(input)
     }
 }
 
+#[cfg(feature = "writer-builder")]
 impl rescribe_format_api::Emit for OrgDoc {
     fn emit(&self) -> Vec<u8> {
-        emit::build(self).into_bytes()
+        emit::build(self).0
     }
 }
 
+#[cfg(feature = "reader-streaming")]
 impl rescribe_format_api::Events for OrgDoc {
-    type Event<'a> = events::Event<'a>;
-    type EventIter<'a> = events::EventIter<'a>;
+    type Event<'a> = Event<'a>;
+    type EventIter<'a> = EventIter<'a>;
 
-    /// Invalid UTF-8 input yields an iterator over an empty document rather
-    /// than panicking — the trait's `events()` is infallible by contract and
-    /// has no diagnostic channel (unlike `Parse::parse`). Callers that need
-    /// to distinguish "empty document" from "invalid UTF-8" should decode
-    /// the bytes themselves and call [`events()`](crate::events) directly.
-    fn events(input: &[u8]) -> events::EventIter<'_> {
-        match std::str::from_utf8(input) {
-            Ok(s) => events::EventIter::new(s),
-            Err(_) => events::EventIter::new(""),
-        }
+    /// Invalid UTF-8 sequences become U+FFFD.
+    fn events(input: &[u8]) -> EventIter<'_> {
+        EventIter::from_bytes(input)
     }
 }
 
+#[cfg(feature = "reader-batch")]
 impl rescribe_format_api::StreamingParse for OrgDoc {
     type Event = OwnedEvent;
     type Parser<H: Handler<OwnedEvent>> = StreamingParser<H>;
@@ -93,6 +103,7 @@ impl rescribe_format_api::StreamingParse for OrgDoc {
     }
 }
 
+#[cfg(feature = "writer-streaming")]
 impl rescribe_format_api::StreamingWrite for OrgDoc {
     type Writer<W: std::io::Write> = Writer<W>;
 
@@ -101,635 +112,246 @@ impl rescribe_format_api::StreamingWrite for OrgDoc {
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
+#[cfg(all(test, feature = "read", feature = "write"))]
 mod tests {
     use super::*;
+    use rescribe_format_api::Emit as _;
 
-    fn parse_ok(input: &str) -> OrgDoc {
-        let (doc, _diags) = parse::parse_str(input);
-        doc
+    fn blocks(input: &str) -> Vec<Block> {
+        parse_str(input).0.strip_spans().blocks
     }
 
-    // ── Parser tests ──────────────────────────────────────────────────────────
-
-    #[test]
-    fn test_parse_heading() {
-        let doc = parse_ok("* Hello World\n** Subheading");
-        assert_eq!(doc.blocks.len(), 2);
-        assert!(matches!(doc.blocks[0], Block::Heading { level: 1, .. }));
-        assert!(matches!(doc.blocks[1], Block::Heading { level: 2, .. }));
-    }
-
-    #[test]
-    fn test_parse_paragraph() {
-        let doc = parse_ok("This is a paragraph.\n\nThis is another.");
-        assert_eq!(doc.blocks.len(), 2);
-        assert!(matches!(doc.blocks[0], Block::Paragraph { .. }));
-        assert!(matches!(doc.blocks[1], Block::Paragraph { .. }));
-    }
-
-    #[test]
-    fn test_parse_emphasis() {
-        let doc = parse_ok("/italic/ and *bold*");
-        let Block::Paragraph { inlines, .. } = &doc.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(inlines.iter().any(|i| matches!(i, Inline::Italic(..))));
-        assert!(inlines.iter().any(|i| matches!(i, Inline::Bold(..))));
-    }
-
-    #[test]
-    fn test_parse_list() {
-        let doc = parse_ok("- First item\n- Second item");
-        assert!(!doc.blocks.is_empty());
-        let Block::List { ordered, items, .. } = &doc.blocks[0] else {
-            panic!("expected list");
-        };
-        assert!(!ordered);
-        assert_eq!(items.len(), 2);
-    }
-
-    #[test]
-    fn test_parse_ordered_list() {
-        let doc = parse_ok("1. First\n2. Second");
-        let Block::List { ordered, .. } = &doc.blocks[0] else {
-            panic!("expected list");
-        };
-        assert!(ordered);
-    }
-
-    #[test]
-    fn test_parse_code_block() {
-        let doc = parse_ok("#+BEGIN_SRC rust\nfn main() {}\n#+END_SRC");
-        let Block::CodeBlock {
-            language, content, ..
-        } = &doc.blocks[0]
-        else {
-            panic!("expected code block");
-        };
-        assert_eq!(language.as_deref(), Some("rust"));
-        assert_eq!(content, "fn main() {}");
-    }
-
-    #[test]
-    fn test_parse_metadata() {
-        let doc = parse_ok("#+TITLE: My Document\n#+AUTHOR: Jane Doe\n\nContent here.");
-        assert!(
-            doc.metadata
-                .iter()
-                .any(|(k, v)| k == "title" && v == "My Document")
-        );
-        assert!(
-            doc.metadata
-                .iter()
-                .any(|(k, v)| k == "author" && v == "Jane Doe")
+    fn round_trip(input: &str) {
+        let doc = parse_str(input).0;
+        let written = String::from_utf8(doc.emit()).unwrap();
+        assert_eq!(
+            parse_str(&written).0.strip_spans(),
+            doc.strip_spans(),
+            "written as:\n{written}"
         );
     }
 
-    #[test]
-    fn test_parse_blockquote() {
-        let doc = parse_ok("#+BEGIN_QUOTE\nSome quoted text\n#+END_QUOTE");
-        assert!(matches!(doc.blocks[0], Block::Blockquote { .. }));
+    fn text(s: &str) -> Inline {
+        Inline::Text {
+            text: s.into(),
+            span: Span::NONE,
+        }
     }
 
-    #[test]
-    fn test_parse_nested_blockquote() {
-        let input = "#+BEGIN_QUOTE\nOuter.\n\n#+BEGIN_QUOTE\nInner.\n#+END_QUOTE\n\nMore outer.\n#+END_QUOTE";
-        let doc = parse_ok(input);
-        let Block::Blockquote { ref children, .. } = doc.blocks[0] else {
-            panic!("expected outer blockquote");
-        };
-        // children: paragraph "Outer.", nested blockquote, paragraph "More outer."
-        assert_eq!(children.len(), 3);
-        assert!(matches!(children[0], Block::Paragraph { .. }));
-        assert!(matches!(children[1], Block::Blockquote { .. }));
-        assert!(matches!(children[2], Block::Paragraph { .. }));
-        // Verify inner blockquote contains a paragraph
-        let Block::Blockquote {
-            children: ref inner,
-            ..
-        } = children[1]
-        else {
-            panic!("expected inner blockquote");
-        };
-        assert!(matches!(inner[0], Block::Paragraph { .. }));
-    }
-
-    #[test]
-    fn test_parse_horizontal_rule() {
-        let doc = parse_ok("-----");
-        assert!(matches!(doc.blocks[0], Block::HorizontalRule { .. }));
-    }
-
-    #[test]
-    fn test_parse_link() {
-        let doc = parse_ok("[[https://example.com][click here]]");
-        let Block::Paragraph { inlines, .. } = &doc.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        let Inline::Link { url, .. } = &inlines[0] else {
-            panic!("expected link");
-        };
-        assert_eq!(url, "https://example.com");
-    }
-
-    #[test]
-    fn test_parse_code_inline() {
-        let doc = parse_ok("Some =verbatim= text");
-        let Block::Paragraph { inlines, .. } = &doc.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(inlines.iter().any(|i| matches!(i, Inline::Code(..))));
-    }
-
-    // ── Builder tests ─────────────────────────────────────────────────────────
-
-    fn build_str(doc: &OrgDoc) -> String {
-        emit::build(doc)
-    }
-
-    fn simple_doc(block: Block) -> OrgDoc {
-        OrgDoc {
-            blocks: vec![block],
-            metadata: vec![],
+    fn paragraph(inlines: Vec<Inline>) -> Block {
+        Block::Paragraph {
+            inlines,
+            span: Span::NONE,
         }
     }
 
     #[test]
-    fn test_build_paragraph() {
-        let doc = simple_doc(Block::Paragraph {
-            inlines: vec![Inline::Text {
-                text: "Hello, world!".into(),
-                span: Span::NONE,
-            }],
-            span: Span::NONE,
-        });
-        assert!(build_str(&doc).contains("Hello, world!"));
+    fn everything_round_trips() {
+        for input in [
+            "",
+            "#+TITLE: t\n#+TODO: WAIT | GONE\n\n* WAIT [#A] COMMENT x /y/ [1/2]   :a:b:\nDEADLINE: <2024-01-01 Mon> CLOSED: [2024-01-02 Tue]\n:PROPERTIES:\n:K: v\n:E:\n:END:\ntext\n",
+            "a\n  b \\\\\nc\n",
+            "- a\n\n  b\n  - c\n    d\n- [X] e\n  #+begin_src sh -n :x y\n  ls\n\n    ,* z\n  #+end_src\n",
+            "1. [@4] a\n2) b\n\n\n1. new\n",
+            " * star\n * list\n",
+            " - a\n * b\n   - c\n",
+            "#+begin_quote\n * a\n#+end_quote\n",
+            "<<<*a* b>>> [[u][see http://x.y *b*]] | <http://a\n  b> #+x\n",
+            "| [1/2] | <l> |\n",
+            "+--+\n+ x\n| y\n+--+\n\n#\ttab\n",
+            "- /t/ :: d\n- u ::\n",
+            "#+begin_quote\n- a\n#+end_quote\n",
+            "#+begin_verse\n  a *b*\n\n c\n#+end_verse\n",
+            "#+begin_example -n\n: x\n#+end_example\n#+begin_export latex\n\\x\n#+end_export\n#+begin_comment\n*no*\n#+end_comment\n",
+            "# c\n#\n# d\n: f\n:\n:  g\n",
+            "\\begin{align*}\nx\n\\end{align*}\n",
+            "| a | b /c/ |\n|---+-|\n| \\vert{} |\n#+TBLFM: $1=2\n#+TBLFM: $2=3\n",
+            "+---+\n| a |\n+---+\n",
+            "#+NAME: n\n#+CAPTION[s]: long *c*\n#+ATTR_HTML: :w 1\n[[file:a.png]]\n",
+            "#+NAME: orphan\n\ntext\n",
+            "[fn:1] a\n\nb\n\n\nc\n[fn:2] d\n",
+            "[fn:1] a\n#+NAME: x\n[fn:2] b\n",
+            "- a\n    - b\n  - c\n",
+            "#+CALL: f(x=1)\n",
+            "#+BEGIN: never closed\n",
+            "#+BEGIN: clocktable :x 1\nz\n#+END:\n:D:\nCLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:00] =>  1:00\n:END:\n%%(diary)\n-----\n",
+            "*a /b/* _u_ +s+ =v= ~c~ x^2 y_{a b} z_* [[u][d]] [[v]] <http://a b> https://a.b/c(d).\n",
+            "[fn:1] [fn::x *y*] [fn:l:z] $a$ $$b$$ \\(c\\) \\[d\\] \\alpha{}x \\foo[a]{b} \\_  .\n",
+            "x [2024-01-01]--[2024-01-02] <%%(f)> @@html:<b>@@ {{{m(a,b)}}} {{{n}}} [50%] <<t>> <<<r>>>\n",
+            "[cite/t:see @k p. 3; @l] src_py[:x y]{1 {2}} call_f[a](b)[c]\n",
+        ] {
+            round_trip(input);
+        }
     }
 
     #[test]
-    fn test_build_heading() {
-        let doc = simple_doc(Block::Heading {
-            level: 1,
-            todo: None,
-            priority: None,
-            tags: vec![],
-            properties: vec![],
-            scheduled: None,
-            deadline: None,
-            inlines: vec![Inline::Text {
-                text: "Main Title".into(),
-                span: Span::NONE,
-            }],
-            span: Span::NONE,
-        });
-        assert!(build_str(&doc).contains("* Main Title"));
+    fn unclosed_blocks_are_text() {
+        let (doc, diagnostics) = parse_str(":DRAWER:\ntext\n* Heading\n:END:\n");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            doc.strip_spans().blocks[0],
+            paragraph(vec![
+                text(":DRAWER:"),
+                Inline::SoftBreak { span: Span::NONE },
+                text("text"),
+            ])
+        );
     }
 
     #[test]
-    fn test_build_heading_levels() {
+    fn planning_is_the_one_line_below_the_heading() {
+        let blocks = blocks("* H\nSCHEDULED: <2024-01-01 Mon>\nDEADLINE: <2024-01-02 Tue>\n");
+        assert!(matches!(&blocks[1], Block::Planning { entries, .. } if entries.len() == 1));
+        assert!(matches!(&blocks[2], Block::Paragraph { .. }));
+    }
+
+    #[test]
+    fn emphasis_needs_its_borders() {
+        for plain in [
+            "a*b*",
+            "* a *".trim_start_matches('*'),
+            "2 * 3 * 4",
+            "*a *b",
+        ] {
+            assert!(
+                !matches!(&blocks(plain)[0], Block::Paragraph { inlines, .. }
+                    if inlines.iter().any(|i| matches!(i, Inline::Bold(..)))),
+                "{plain}"
+            );
+        }
+    }
+
+    #[test]
+    fn literal_text_does_not_become_an_element() {
         let doc = OrgDoc {
-            blocks: vec![
-                Block::Heading {
-                    level: 1,
-                    todo: None,
-                    priority: None,
-                    tags: vec![],
-                    properties: vec![],
-                    scheduled: None,
-                    deadline: None,
-                    inlines: vec![Inline::Text {
-                        text: "Level 1".into(),
-                        span: Span::NONE,
-                    }],
-                    span: Span::NONE,
-                },
-                Block::Heading {
-                    level: 2,
-                    todo: None,
-                    priority: None,
-                    tags: vec![],
-                    properties: vec![],
-                    scheduled: None,
-                    deadline: None,
-                    inlines: vec![Inline::Text {
-                        text: "Level 2".into(),
-                        span: Span::NONE,
-                    }],
-                    span: Span::NONE,
-                },
-                Block::Heading {
-                    level: 3,
-                    todo: None,
-                    priority: None,
-                    tags: vec![],
-                    properties: vec![],
-                    scheduled: None,
-                    deadline: None,
-                    inlines: vec![Inline::Text {
-                        text: "Level 3".into(),
-                        span: Span::NONE,
-                    }],
-                    span: Span::NONE,
-                },
-            ],
-            metadata: vec![],
+            blocks: vec![paragraph(vec![
+                text("- a"),
+                Inline::SoftBreak { span: Span::NONE },
+                text("# b"),
+            ])],
         };
-        let out = build_str(&doc);
-        assert!(out.contains("* Level 1"));
-        assert!(out.contains("** Level 2"));
-        assert!(out.contains("*** Level 3"));
-    }
-
-    #[test]
-    fn test_build_emphasis() {
-        let doc = simple_doc(Block::Paragraph {
-            inlines: vec![Inline::Italic(
-                vec![Inline::Text {
-                    text: "italic".into(),
-                    span: Span::NONE,
-                }],
-                Span::NONE,
-            )],
-            span: Span::NONE,
-        });
-        assert!(build_str(&doc).contains("/italic/"));
-    }
-
-    #[test]
-    fn test_build_strong() {
-        let doc = simple_doc(Block::Paragraph {
-            inlines: vec![Inline::Bold(
-                vec![Inline::Text {
-                    text: "bold".into(),
-                    span: Span::NONE,
-                }],
-                Span::NONE,
-            )],
-            span: Span::NONE,
-        });
-        assert!(build_str(&doc).contains("*bold*"));
-    }
-
-    #[test]
-    fn test_build_link() {
-        let doc = simple_doc(Block::Paragraph {
-            inlines: vec![Inline::Link {
-                url: "https://example.com".into(),
-                children: vec![Inline::Text {
-                    text: "click".into(),
-                    span: Span::NONE,
-                }],
-                span: Span::NONE,
-            }],
-            span: Span::NONE,
-        });
-        assert!(build_str(&doc).contains("[[https://example.com][click]]"));
-    }
-
-    #[test]
-    fn test_build_unordered_list() {
-        let doc = simple_doc(Block::List {
-            ordered: false,
-            start: None,
-            items: vec![
-                ListItem {
-                    children: vec![ListItemContent::Inline(vec![Inline::Text {
-                        text: "item 1".into(),
-                        span: Span::NONE,
-                    }])],
-                    checkbox: None,
-                },
-                ListItem {
-                    children: vec![ListItemContent::Inline(vec![Inline::Text {
-                        text: "item 2".into(),
-                        span: Span::NONE,
-                    }])],
-                    checkbox: None,
-                },
-            ],
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("- item 1"));
-        assert!(out.contains("- item 2"));
-    }
-
-    #[test]
-    fn test_build_ordered_list() {
-        let doc = simple_doc(Block::List {
-            ordered: true,
-            start: None,
-            items: vec![
-                ListItem {
-                    children: vec![ListItemContent::Inline(vec![Inline::Text {
-                        text: "first".into(),
-                        span: Span::NONE,
-                    }])],
-                    checkbox: None,
-                },
-                ListItem {
-                    children: vec![ListItemContent::Inline(vec![Inline::Text {
-                        text: "second".into(),
-                        span: Span::NONE,
-                    }])],
-                    checkbox: None,
-                },
-            ],
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("1. first"));
-        assert!(out.contains("2. second"));
-    }
-
-    #[test]
-    fn test_build_code_block() {
-        let doc = simple_doc(Block::CodeBlock {
-            language: Some("rust".into()),
-            header_args: None,
-            name: None,
-            content: "fn main() {}".into(),
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("#+BEGIN_SRC rust"));
-        assert!(out.contains("fn main() {}"));
-        assert!(out.contains("#+END_SRC"));
-    }
-
-    #[test]
-    fn test_build_blockquote() {
-        let doc = simple_doc(Block::Blockquote {
-            children: vec![Block::Paragraph {
-                inlines: vec![Inline::Text {
-                    text: "A quote".into(),
-                    span: Span::NONE,
-                }],
-                span: Span::NONE,
-            }],
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("#+BEGIN_QUOTE"));
-        assert!(out.contains("A quote"));
-        assert!(out.contains("#+END_QUOTE"));
-    }
-
-    #[test]
-    fn test_parse_superscript() {
-        let doc = parse_ok("H^{2}O");
-        if let Block::Paragraph { ref inlines, .. } = doc.blocks[0] {
-            assert!(inlines.iter().any(|n| matches!(n, Inline::Superscript(..))));
-        } else {
-            panic!("expected paragraph");
-        }
-    }
-
-    #[test]
-    fn test_parse_subscript() {
-        let doc = parse_ok("H_{2}O");
-        if let Block::Paragraph { ref inlines, .. } = doc.blocks[0] {
-            assert!(inlines.iter().any(|n| matches!(n, Inline::Subscript(..))));
-        } else {
-            panic!("expected paragraph");
-        }
-    }
-
-    #[test]
-    fn test_parse_table() {
-        let doc = parse_ok("| Name | Age |\n|------+-----|\n| Alice | 30 |");
-        assert!(matches!(doc.blocks[0], Block::Table { .. }));
-        if let Block::Table { ref rows, .. } = doc.blocks[0] {
-            assert_eq!(rows.len(), 2);
-            assert!(rows[0].is_header);
-            assert!(!rows[1].is_header);
-            assert_eq!(rows[0].cells.len(), 2);
-        }
-    }
-
-    #[test]
-    fn test_parse_definition_list() {
-        let doc = parse_ok("- Term :: Description");
-        assert!(matches!(doc.blocks[0], Block::DefinitionList { .. }));
-        if let Block::DefinitionList { ref items, .. } = doc.blocks[0] {
-            assert_eq!(items.len(), 1);
-        }
-    }
-
-    #[test]
-    fn test_parse_footnote_ref() {
-        let doc = parse_ok("See note [fn:1].");
-        if let Block::Paragraph { ref inlines, .. } = doc.blocks[0] {
-            assert!(
-                inlines
-                    .iter()
-                    .any(|n| matches!(n, Inline::FootnoteRef { label, .. } if label == "1"))
-            );
-        } else {
-            panic!("expected paragraph");
-        }
-    }
-
-    #[test]
-    fn test_parse_math_inline() {
-        let doc = parse_ok("Solve $x^2 + y^2 = r^2$.");
-        if let Block::Paragraph { ref inlines, .. } = doc.blocks[0] {
-            assert!(
-                inlines
-                    .iter()
-                    .any(|n| matches!(n, Inline::MathInline { .. }))
-            );
-        } else {
-            panic!("expected paragraph");
-        }
-    }
-
-    #[test]
-    fn test_parse_block_footnote_def() {
-        let doc = parse_ok("[fn:1] This is the footnote text.");
-        assert_eq!(doc.blocks.len(), 1);
-        if let Block::FootnoteDef {
-            ref label,
-            ref content,
-            ..
-        } = doc.blocks[0]
-        {
-            assert_eq!(label, "1");
-            assert!(
-                content.iter().any(
-                    |n| matches!(n, Inline::Text { text, .. } if text.contains("footnote text"))
-                )
-            );
-        } else {
-            panic!("expected FootnoteDef block, got {:?}", doc.blocks[0]);
-        }
-    }
-
-    #[test]
-    fn test_build_block_footnote_def() {
-        let doc = simple_doc(Block::FootnoteDef {
-            label: "1".into(),
-            content: vec![Inline::Text {
-                text: "Footnote content here.".into(),
-                span: Span::NONE,
-            }],
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("[fn:1]"), "expected [fn:1] in: {out}");
+        let written = String::from_utf8(doc.emit()).unwrap();
+        let blocks = parse_str(&written).0.blocks;
         assert!(
-            out.contains("Footnote content here."),
-            "expected content in: {out}"
+            matches!(&blocks[..], [Block::Paragraph { .. }]),
+            "{written}"
         );
     }
 
     #[test]
-    fn test_parse_figure_image() {
-        // #+CAPTION: before an image link → Figure with Caption + Paragraph(Image)
-        let doc = parse_ok("#+CAPTION: A photo\n[[file:photo.png]]");
-        assert_eq!(doc.blocks.len(), 1);
-        let Block::Figure { name, children, .. } = &doc.blocks[0] else {
-            panic!("expected Figure, got {:?}", doc.blocks[0]);
-        };
-        assert!(name.is_none());
-        assert_eq!(children.len(), 2);
-        assert!(matches!(children[0], Block::Caption { .. }));
-        assert!(matches!(children[1], Block::Paragraph { .. }));
-        if let Block::Paragraph { ref inlines, .. } = children[1] {
-            assert!(inlines.iter().any(|i| matches!(i, Inline::Image { .. })));
+    fn emit_escapes_text() {
+        for sample in ["*x*", "a_b", "+ a", "| a", "2 *3* 4", "~a~ $x$ <<t>>"] {
+            let doc = OrgDoc {
+                blocks: vec![paragraph(vec![text(sample)])],
+            };
+            let (written, diagnostics) = doc.emit_with_diagnostics();
+            assert!(diagnostics.is_empty(), "{sample}: {diagnostics:?}");
+            let read = blocks(&String::from_utf8(written).unwrap());
+            let [Block::Paragraph { inlines, .. }] = &read[..] else {
+                panic!("{sample}: {read:?}");
+            };
+            let mut plain = String::new();
+            for inline in inlines {
+                match inline {
+                    Inline::Text { text, .. } => plain.push_str(text),
+                    Inline::Entity { name, .. } => plain.push_str(entity_text(name).unwrap()),
+                    other => panic!("{sample}: {other:?}"),
+                }
+            }
+            assert_eq!(plain, sample);
         }
     }
 
     #[test]
-    fn test_parse_figure_table() {
-        // #+CAPTION: before a table → Figure with Caption + Table
-        let doc = parse_ok("#+CAPTION: Data\n| A | B |\n| 1 | 2 |");
-        assert_eq!(doc.blocks.len(), 1);
-        let Block::Figure { children, .. } = &doc.blocks[0] else {
-            panic!("expected Figure");
+    fn what_cannot_be_written_is_reported() {
+        let doc = OrgDoc {
+            blocks: vec![paragraph(vec![Inline::Bold(Vec::new(), Span::NONE)])],
         };
-        assert_eq!(children.len(), 2);
-        assert!(matches!(children[0], Block::Caption { .. }));
-        assert!(matches!(children[1], Block::Table { .. }));
+        let (_, diagnostics) = doc.emit_with_diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     }
 
     #[test]
-    fn test_parse_figure_with_name() {
-        // #+CAPTION: + #+NAME: before a table → Figure with name field set
-        let doc = parse_ok("#+CAPTION: Named figure\n#+NAME: fig:test\n| A | B |");
-        assert_eq!(doc.blocks.len(), 1);
-        let Block::Figure { name, children, .. } = &doc.blocks[0] else {
-            panic!("expected Figure");
-        };
-        assert_eq!(name.as_deref(), Some("fig:test"));
-        assert_eq!(children.len(), 2);
-        assert!(matches!(children[0], Block::Caption { .. }));
-        assert!(matches!(children[1], Block::Table { .. }));
+    fn table_rows_are_written_as_they_end() {
+        let mut writer = Writer::new(Vec::new());
+        let mut events = events("| a |\n| b |\n");
+        for event in events.by_ref() {
+            let ends_row = matches!(event, Event::EndTableRow);
+            writer.write_event(event);
+            if ends_row {
+                break;
+            }
+        }
+        // Nothing of the second row was given to the writer.
+        assert_eq!(writer.finish(), b"| a |\n");
+        assert!(events.next().is_some());
     }
 
     #[test]
-    fn test_parse_figure_code_block() {
-        // #+CAPTION: before a code block → Figure with Caption + CodeBlock
-        let doc = parse_ok("#+CAPTION: Example code\n#+BEGIN_SRC rust\nfn main() {}\n#+END_SRC");
-        assert_eq!(doc.blocks.len(), 1);
-        let Block::Figure { children, .. } = &doc.blocks[0] else {
-            panic!("expected Figure");
-        };
-        assert_eq!(children.len(), 2);
-        assert!(matches!(children[0], Block::Caption { .. }));
-        assert!(matches!(children[1], Block::CodeBlock { .. }));
+    fn nesting_too_deep_is_reported() {
+        let mut lists = String::new();
+        for depth in 0..100 {
+            lists.push_str(&format!("{}- x\n", " ".repeat(depth)));
+        }
+        let mut drawers = String::new();
+        for depth in 0..100 {
+            drawers.push_str(&format!("#+begin_a{depth}\n"));
+        }
+        for depth in (0..100).rev() {
+            drawers.push_str(&format!("#+end_a{depth}\n"));
+        }
+        let footnotes = format!("x {}{}", "[fn:: ".repeat(100), "]".repeat(100));
+        for input in [lists, drawers, footnotes] {
+            let diagnostics = parse_str(&input).1;
+            assert!(
+                diagnostics.iter().any(|d| d.code == "org::nested-too-deep"),
+                "{diagnostics:?}"
+            );
+        }
     }
 
     #[test]
-    fn test_build_figure_with_name() {
-        let doc = simple_doc(Block::Figure {
-            name: Some("tbl:example".into()),
-            children: vec![
-                Block::Caption {
-                    inlines: vec![Inline::Text {
-                        text: "My caption".into(),
-                        span: Span::NONE,
-                    }],
-                    span: Span::NONE,
-                },
-                Block::Table {
-                    rows: vec![],
-                    span: Span::NONE,
-                },
-            ],
-            span: Span::NONE,
-        });
-        let out = build_str(&doc);
-        assert!(out.contains("#+CAPTION: My caption"), "got: {out:?}");
-        assert!(out.contains("#+NAME: tbl:example"), "got: {out:?}");
+    fn invalid_utf8_is_reported_by_events() {
+        use rescribe_format_api::Events as _;
+        let _ = OrgDoc::events(b"a\n");
+        let mut events = EventIter::from_bytes(b"a \xff b\n");
+        while events.next().is_some() {}
+        assert_eq!(events.diagnostics().len(), 1);
     }
 
     #[test]
-    fn test_roundtrip_figure_image() {
-        let input = "#+CAPTION: A landscape photo\n[[file:landscape.png]]\n";
-        let (doc, _) = parse::parse_str(input);
-        let emitted = build_str(&doc);
-        let (doc2, _) = parse::parse_str(&emitted);
-        assert_eq!(doc.blocks.len(), 1);
-        assert_eq!(doc2.blocks.len(), 1);
-        assert!(matches!(doc.blocks[0].strip_spans(), Block::Figure { .. }));
-        assert!(matches!(doc2.blocks[0].strip_spans(), Block::Figure { .. }));
-    }
-
-    #[test]
-    fn test_roundtrip_figure_table_with_name() {
-        let input =
-            "#+CAPTION: Named table\n#+NAME: tbl:data\n| Col A | Col B |\n| r1c1  | r1c2  |\n";
-        let (doc, _) = parse::parse_str(input);
-        assert_eq!(doc.blocks.len(), 1);
-        let Block::Figure { name, .. } = &doc.blocks[0] else {
-            panic!("expected Figure");
-        };
-        assert_eq!(name.as_deref(), Some("tbl:data"));
-        let emitted = build_str(&doc);
-        assert!(emitted.contains("#+NAME: tbl:data"), "emitted: {emitted:?}");
-        let (doc2, _) = parse::parse_str(&emitted);
-        assert_eq!(doc2.blocks.len(), 1);
-        assert!(matches!(doc2.blocks[0].strip_spans(), Block::Figure { .. }));
-    }
-
-    #[test]
-    fn test_events_figure() {
-        use crate::events::OwnedEvent;
-        let evs: Vec<_> = events("#+CAPTION: A photo\n[[file:photo.png]]").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartFigure { .. }))
+    fn spans_cover_the_whole_construct() {
+        let input = "x *b*\n\n#+NAME: n\n#+begin_quote\nq\n#+end_quote\n\n- a\n  b\n- c\n";
+        let doc = parse_str(input).0;
+        let source: Vec<_> = doc
+            .blocks
+            .iter()
+            .map(|b| &input[b.span().start..b.span().end])
+            .collect();
+        assert_eq!(
+            source,
+            [
+                "x *b*",
+                "#+NAME: n\n#+begin_quote\nq\n#+end_quote",
+                "- a\n  b\n- c",
+            ]
         );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartCaption)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndCaption)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndFigure)));
+        let Block::Paragraph { inlines, .. } = &doc.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(inlines[1].span(), Span::new(2, 5));
     }
 
     #[test]
-    fn test_roundtrip_block_footnote_def() {
-        let input = "[fn:note] Some footnote content.";
-        let (doc, _) = parse::parse_str(input);
-        let emitted = build_str(&doc);
-        let (doc2, _) = parse::parse_str(&emitted);
-        assert_eq!(doc.blocks.len(), 1);
-        assert_eq!(doc2.blocks.len(), 1);
-        // strip_spans equality
-        assert!(matches!(
-            doc.blocks[0].strip_spans(),
-            Block::FootnoteDef { .. }
-        ));
-        assert!(matches!(
-            doc2.blocks[0].strip_spans(),
-            Block::FootnoteDef { .. }
-        ));
-        if let (Block::FootnoteDef { label: l1, .. }, Block::FootnoteDef { label: l2, .. }) =
-            (&doc.blocks[0], &doc2.blocks[0])
-        {
-            assert_eq!(l1, l2);
+    fn deep_nesting_does_not_overflow_the_stack() {
+        let mut input = String::new();
+        for depth in 0..1000 {
+            input.push_str(&" ".repeat(depth));
+            input.push_str("- x\n");
         }
+        input.push_str(&"[fn:: ".repeat(50_000));
+        input.push_str(&"]".repeat(50_000));
+        let doc = parse_str(&input).0;
+        assert!(!doc.emit().is_empty());
     }
 }

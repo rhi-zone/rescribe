@@ -1,0 +1,9 @@
+{
+  "description": "The default font is not marked; monospaced text is code",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:font": "Arial" } },
+    { "path": "/0/2", "kind": "code", "props": { "content": "c", "style:font": "Courier" } }
+  ]
+}

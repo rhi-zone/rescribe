@@ -1,0 +1,8 @@
+{
+  "description": "The content of <script> is not markup",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "html", "content": "<script>\nvar b;\n\n| c |\n</script>" } }
+  ]
+}

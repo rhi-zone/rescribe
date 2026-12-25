@@ -1,0 +1,10 @@
+{
+  "description": "Inline parameters, ended by an empty (%%)",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "xwiki:params": "style=\"color:red\"" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "red" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " b" } }
+  ]
+}

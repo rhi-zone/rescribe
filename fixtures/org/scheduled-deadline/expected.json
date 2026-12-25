@@ -1,9 +1,11 @@
 {
-  "description": "SCHEDULED: and DEADLINE: planning lines after a heading are parsed and stored as org:scheduled and org:deadline props on the heading node; body paragraph follows",
+  "description": "Planning is the single line below the heading: SCHEDULED there is a heading prop, while DEADLINE on the next line is paragraph text",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
-    { "path": "/0", "kind": "heading", "props": { "level": 1, "org:scheduled": "<2024-01-15 Mon>", "org:deadline": "<2024-01-20 Sat>" } },
-    { "path": "/0/0", "kind": "text", "props": { "content": "My Task" } },
-    { "path": "/1", "kind": "paragraph" }
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "org:scheduled": "<2024-01-15 Mon>", "org:deadline": null } },
+    { "path": "/1", "kind": "paragraph", "children_count": 2 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "DEADLINE: " } },
+    { "path": "/1/1", "kind": "span", "props": { "content": "2024-01-20 Sat" } },
+    { "path": "/2", "kind": "paragraph" }
   ]
 }

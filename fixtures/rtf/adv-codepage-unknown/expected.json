@@ -1,0 +1,8 @@
+{
+  "description": "Text in an unknown code page is kept as bytes",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "caf" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "\\'e9", "format": "rtf" } }
+  ]
+}

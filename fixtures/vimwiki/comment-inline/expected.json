@@ -1,0 +1,13 @@
+{
+  "description": "A line is classified as if its comments were not there",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Title" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "vimwiki", "content": "%%+ one +%%" } },
+    { "path": "/1", "kind": "table" },
+    { "path": "/1/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/1/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

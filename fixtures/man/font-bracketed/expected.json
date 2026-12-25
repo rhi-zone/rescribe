@@ -1,0 +1,10 @@
+{
+  "description": "\\f[name] selects a font by a name of any length",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/1", "kind": "text", "props": { "content": " and " } },
+    { "path": "/0/2", "kind": "code", "props": { "content": "code" } }
+  ]
+}

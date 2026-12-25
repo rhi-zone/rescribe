@@ -1,7 +1,4 @@
-//! Streaming-API cross-checks for jats. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for jats.
 
 #[allow(unused_imports)]
 use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
@@ -90,15 +87,7 @@ fn jats_streaming_parser_matches_events_under_adversarial_chunking() {
         "expected to check a substantial number of jats fixtures, got {checked}"
     );
 
-    // Deliberately NOT probed here: an arbitrary 50%-byte split of each real
-    // fixture. That was this check's original design, and the matching
-    // KNOWN_FAILURES entry documented exactly why it's fixture-shape-unaware:
-    // a 50% split of fixture adv-malformed-xml lands mid-attribute-value
-    // inside the still-open root start tag, so zero events delivered at that
-    // exact split point is the correct, spec-conforming answer, not a
-    // StreamingParser defect. See the hand-built probe below instead, which
-    // guarantees an unambiguous complete-prefix boundary (same fix already
-    // applied to fb2-fmt/texinfo/xwiki/textile-fmt/pod-fmt).
+    // Input that ends right after a complete element must have been reported up to there.
     if result.is_ok() {
         let probe_input = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><article><body><p>Hello</p>";
         let mut delivered: Vec<jats_fmt::OwnedEvent> = Vec::new();
@@ -162,8 +151,7 @@ fn jats_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         if pre_finish == 0 {
             result = Err(
                 "Writer wrote zero bytes to the sink before finish() for a complete \
-                 StartElement/Text/EndElement sequence — expected genuine incremental \
-                 writing per writer.rs's direct quick_xml::Writer calls"
+                 StartElement/Text/EndElement sequence"
                     .to_string(),
             );
         }

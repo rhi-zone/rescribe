@@ -1,0 +1,4 @@
+{
+  "description": "A table without a title is an <informaltable>, with its header row in <thead> and the number of columns on <tgroup>",
+  "output_contains": ["<informaltable><tgroup cols=\"2\"><thead><row>", "</thead><tbody><row>", "</tgroup></informaltable>"]
+}

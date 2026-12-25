@@ -1,0 +1,7 @@
+{
+  "description": "A blockquote holds blocks",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote" },
+    { "path": "/0/0", "kind": "paragraph" }
+  ]
+}

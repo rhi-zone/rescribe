@@ -1,5 +1,9 @@
 {
-  "description": "a nested unclosed <p> tag (a second <p> opens before the first is closed) followed by a closing tag for an ancestor element does not panic the parser; it recovers best-effort (nesting the rest of the content under the still-open elements) and reports diagnostics for the mismatched end tag",
+  "description": "a nested unclosed <p> tag (a second <p> opens before the first is closed) followed by a closing tag for an ancestor element does not panic the parser; it closes the elements still open inside that ancestor and reports diagnostics for the mismatched end tag",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0/0",     "kind": "div", "props": { "jats:tag": "p" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Unclosed" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Another" } }
+  ]
 }

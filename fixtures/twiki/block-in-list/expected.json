@@ -1,0 +1,10 @@
+{
+  "description": "An indented verbatim block belongs to the list item before it, and so does indented text after it",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "code" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "after" } }
+  ]
+}

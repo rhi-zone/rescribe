@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <titles>
+        <title><style face="bold italic" font="Arial" size="12">Both</style></title>
+      </titles>
+      <label><style face="normal">key1</style></label>
+      <dates>
+        <year><style face="normal">2001</style></year>
+      </dates>
+    </record>
+  </records>
+</xml>

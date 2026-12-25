@@ -1,0 +1,8 @@
+{
+  "description": "a CDATA section is character data, whose content has no markup (XML 1.0 section 2.7)",
+  "assertions": [
+    { "path": "/0/0", "kind": "code_block", "props": { "content": "if (a < b && c) {}" } },
+    { "path": "/0/1", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "one <two> three" } }
+  ]
+}

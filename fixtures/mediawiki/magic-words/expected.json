@@ -1,8 +1,9 @@
 {
-  "description": "Magic words (__TOC__) are skipped",
+  "description": "A behavior switch (__TOC__) is preserved verbatim",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "Some content here." } }
+    {"path":"","kind":"document","children_count":2},
+    {"path":"/0/0","kind":"raw_inline","props":{"format":"mediawiki","content":"__TOC__"}},
+    {"path":"/1/0","kind":"text","props":{"content":"Some content here."}}
   ]
 }

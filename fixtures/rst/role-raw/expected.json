@@ -1,0 +1,7 @@
+{
+  "description": "A role based on raw takes its content verbatim; its format is an option",
+  "category": "rare",
+  "assertions": [
+    { "path": "/1/0", "kind": "raw_inline", "props": { "format": "html", "content": "<b>\\n", "rst:role": "h" } }
+  ]
+}

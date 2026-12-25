@@ -85,10 +85,8 @@ This paragraph has *bold*, _italic_, ~~strikethrough~~,
 
 == Definition List ==
 
-; Term
-: Definition of term.
-; Another term
-: Another definition with more detail.
+Term:: Definition of term.
+Another term:: Another definition with more detail.
 
 == More Content ==
 

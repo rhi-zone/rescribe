@@ -2,6 +2,6 @@
   "description": "Language attribute on code block",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "code_block", "props": { "language": "python" } }
+    { "path": "/0", "kind": "code_block", "props": { "language": "python", "content": "print(\"hello\")" } }
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "description": "Transclusion with an empty alternate text and a CSS class",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "logo.png", "alt": "", "vimwiki:style": "class=\"center\"" } }
+  ]
+}

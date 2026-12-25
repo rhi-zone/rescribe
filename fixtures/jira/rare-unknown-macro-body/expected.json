@@ -1,0 +1,8 @@
+{
+  "description": "{html}, whose body is not wiki markup, is kept verbatim with its body",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "jira", "content": "{html}a[0] *b*{html}" } }
+  ]
+}

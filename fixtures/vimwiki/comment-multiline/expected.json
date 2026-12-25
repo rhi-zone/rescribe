@@ -1,0 +1,11 @@
+{
+  "description": "A multi-line comment starts and ends within lines; the text after it is a line of its own",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "shown " } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "vimwiki", "content": "%%+ hidden\nstill hidden +%%" } },
+    { "path": "/0/2", "kind": "soft_break" },
+    { "path": "/0/3", "kind": "text", "props": { "content": "shown" } }
+  ]
+}

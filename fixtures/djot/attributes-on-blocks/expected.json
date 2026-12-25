@@ -1,0 +1,12 @@
+{
+  "description": "Attributes on blocks of each kind",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 5 },
+    { "path": "/0", "kind": "table", "props": { "html:class": "t" } },
+    { "path": "/1", "kind": "list", "props": { "html:class": "l" } },
+    { "path": "/2", "kind": "horizontal_rule", "props": { "html:class": "h" } },
+    { "path": "/3", "kind": "div", "props": { "html:class": "e d" } },
+    { "path": "/4", "kind": "raw_block", "props": { "html:class": "r", "content": "<hr>\n" } }
+  ]
+}

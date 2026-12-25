@@ -1,0 +1,10 @@
+{
+  "description": "A list with all nine levels",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "n0" } },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1", "kind": "list", "props": { "ordered": true }, "children_count": 1 },
+    { "path": "/0/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/1/0/0/0", "kind": "text", "props": { "content": "n8" } }
+  ]
+}

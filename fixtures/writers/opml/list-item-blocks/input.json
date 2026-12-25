@@ -1,0 +1,3 @@
+{"pandoc-api-version": [1, 23], "meta": {}, "blocks": [{"t": "BulletList", "c": [
+  [{"t": "Para", "c": [{"t": "Str", "c": "First"}]}, {"t": "Para", "c": [{"t": "Str", "c": "Second"}]}]
+]}]}

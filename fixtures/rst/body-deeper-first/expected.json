@@ -1,0 +1,16 @@
+{
+  "description": "The least indented line sets the indentation of definition and field bodies too",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/1", "kind": "definition_list", "children_count": 2 },
+    { "path": "/1/1", "kind": "definition_desc", "children_count": 2 },
+    { "path": "/1/1/0", "kind": "blockquote" },
+    { "path": "/1/1/1", "kind": "paragraph" },
+    { "path": "/1/1/1/0", "kind": "text", "props": { "content": "Body." } },
+    { "path": "/2", "kind": "definition_list", "children_count": 2 },
+    { "path": "/2/1", "kind": "definition_desc", "children_count": 2 },
+    { "path": "/2/1/0", "kind": "blockquote" },
+    { "path": "/2/1/1", "kind": "paragraph" }
+  ]
+}

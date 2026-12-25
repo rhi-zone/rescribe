@@ -1,0 +1,9 @@
+{
+  "description": "a space that is an element's only content separates words and is kept",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0",     "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1",   "kind": "span", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": " " } }
+  ]
+}

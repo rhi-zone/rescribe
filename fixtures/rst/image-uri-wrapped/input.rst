@@ -1,0 +1,2 @@
+.. image:: long/
+   path.png

@@ -1,0 +1,9 @@
+{
+  "description": "List and code markers on later lines of a paragraph are text",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "* two" } }
+  ]
+}

@@ -1,505 +1,142 @@
-//! Chunk-driven (batch) EndNote XML parser with **true incremental** event
-//! delivery.
-//!
-//! EndNote XML is well-nested XML, so every markup token is unambiguously
-//! complete or incomplete on its own the same way it is for `opml-fmt`/
-//! `docbook-fmt`/`jats-fmt`/`tei-fmt` (see those crates' `batch.rs` module
-//! docs for the underlying `quick_xml` behavior this relies on):
-//! `StreamingParser::feed` drains every event it can prove is complete,
-//! dispatches it to the [`Handler`] immediately, and drops the consumed
-//! prefix — bounded by the largest *in-progress* token, not the whole
-//! document.
-//!
-//! The one token that can't be resolved the instant `quick_xml` returns it
-//! is `Text` content inside a leaf field or `<style>` run — the same "did
-//! the text run end at `<` or just at the end of currently-buffered bytes"
-//! ambiguity described in the sibling crates' `batch.rs` docs. `drain`
-//! handles this the same way they do: a `Text` token that consumes exactly
-//! to the end of the currently-buffered bytes is treated as possibly
-//! incomplete and held back (not dispatched, not drained from `pending`)
-//! until more input arrives or `finish()` is called.
+//! Readers for input that arrives in chunks.
 
-use quick_xml::Reader;
-use quick_xml::events::Event as XmlEvent;
+use crate::ast::{Diagnostic, EndNoteDoc};
+use crate::encoding::Chunks;
+use crate::events::{EventReader, OwnedEvent};
+use crate::parse::Builder;
 
-use crate::ast::{AuthorRole, Diagnostic, Span, UrlRole};
-use crate::events::OwnedEvent;
+pub use rescribe_format_api::Handler;
 
-/// Chunk-driven EndNote XML parser that returns the full AST on `finish()`.
-///
-/// Accumulates bytes and calls [`crate::parse::parse`] once at the end —
-/// for the AST-building use case there's no way to avoid holding the whole
-/// document anyway. Callers who need bounded memory should use
-/// [`StreamingParser`] instead.
+/// Builds the AST while the input arrives. Of the input itself only an
+/// unfinished token is kept.
 #[derive(Default)]
 pub struct BatchParser {
-    buf: Vec<u8>,
+    builder: Builder,
+    chunks: Chunks,
 }
 
 impl BatchParser {
     pub fn new() -> Self {
-        BatchParser { buf: Vec::new() }
+        BatchParser::default()
     }
 
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        let builder = &mut self.builder;
+        self.chunks.feed(chunk, |window| builder.read(window));
     }
 
-    pub fn finish(self) -> (crate::ast::EndNoteDoc, Vec<Diagnostic>) {
-        crate::parse::parse(&self.buf)
-    }
-}
-
-/// Handler trait for streaming EndNote XML events — the shared
-/// [`rescribe_format_api::Handler`], not a locally declared trait.
-pub use rescribe_format_api::Handler;
-
-/// Mirrors `events.rs::Frame` — the open-element stack this streaming
-/// parser tracks to know how to dispatch the next token and what to emit
-/// when the current element closes. Kept as its own copy (rather than
-/// reusing `events::Frame`, which is private to that module) since
-/// `StreamingParser` is a fully independent implementation, per this
-/// crate's own architecture rule: `events()` and `StreamingParser` must not
-/// be derived from one another.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Frame {
-    Opaque,
-    Document,
-    Records,
-    Record,
-    ForeignKeys,
-    Contributors,
-    AuthorRole(AuthorRole),
-    Titles,
-    Periodical,
-    Urls,
-    UrlRole(UrlRole),
-    Keywords,
-    Dates,
-    PubDates,
-    InlineElement,
-    InlineStyle,
-}
-
-fn dispatch(
-    top: Option<Frame>,
-    name: &str,
-    attrs: Vec<(String, String)>,
-) -> (Frame, Option<OwnedEvent>) {
-    let attrs_cow: Vec<(String, std::borrow::Cow<'static, str>)> = attrs
-        .into_iter()
-        .map(|(k, v)| (k, std::borrow::Cow::Owned(v)))
-        .collect();
-    match top {
-        None => {
-            if name == "xml" {
-                (Frame::Document, Some(OwnedEvent::StartDocument))
-            } else {
-                (Frame::Opaque, None)
-            }
-        }
-        Some(Frame::Document) => match name {
-            "records" => (Frame::Records, Some(OwnedEvent::StartRecords)),
-            "record" => (Frame::Record, Some(OwnedEvent::StartRecord)),
-            _ => (Frame::Opaque, None),
-        },
-        Some(Frame::Records) | Some(Frame::Opaque) => {
-            if name == "record" {
-                (Frame::Record, Some(OwnedEvent::StartRecord))
-            } else {
-                (Frame::Opaque, None)
-            }
-        }
-        Some(Frame::Record) => match name {
-            "contributors" => (Frame::Contributors, Some(OwnedEvent::StartContributors)),
-            "titles" => (Frame::Titles, Some(OwnedEvent::StartTitles)),
-            "periodical" => (Frame::Periodical, Some(OwnedEvent::StartPeriodical)),
-            "urls" => (Frame::Urls, Some(OwnedEvent::StartUrls)),
-            "foreign-keys" => (Frame::ForeignKeys, Some(OwnedEvent::StartForeignKeys)),
-            "keywords" => (Frame::Keywords, Some(OwnedEvent::StartKeywords)),
-            "dates" => (Frame::Dates, Some(OwnedEvent::StartDates)),
-            _ => (
-                Frame::InlineElement,
-                Some(OwnedEvent::StartElement {
-                    name: name.to_string().into(),
-                    attrs: attrs_cow,
-                }),
-            ),
-        },
-        Some(Frame::Contributors) => match name {
-            "authors" => (
-                Frame::AuthorRole(AuthorRole::Authors),
-                Some(OwnedEvent::StartAuthorRole(AuthorRole::Authors)),
-            ),
-            "secondary-authors" => (
-                Frame::AuthorRole(AuthorRole::SecondaryAuthors),
-                Some(OwnedEvent::StartAuthorRole(AuthorRole::SecondaryAuthors)),
-            ),
-            "tertiary-authors" => (
-                Frame::AuthorRole(AuthorRole::TertiaryAuthors),
-                Some(OwnedEvent::StartAuthorRole(AuthorRole::TertiaryAuthors)),
-            ),
-            "subsidiary-authors" => (
-                Frame::AuthorRole(AuthorRole::SubsidiaryAuthors),
-                Some(OwnedEvent::StartAuthorRole(AuthorRole::SubsidiaryAuthors)),
-            ),
-            _ => (
-                Frame::InlineElement,
-                Some(OwnedEvent::StartElement {
-                    name: name.to_string().into(),
-                    attrs: attrs_cow,
-                }),
-            ),
-        },
-        Some(Frame::Urls) => match name {
-            "related-urls" => (
-                Frame::UrlRole(UrlRole::RelatedUrls),
-                Some(OwnedEvent::StartUrlRole(UrlRole::RelatedUrls)),
-            ),
-            "pdf-urls" => (
-                Frame::UrlRole(UrlRole::PdfUrls),
-                Some(OwnedEvent::StartUrlRole(UrlRole::PdfUrls)),
-            ),
-            _ => (
-                Frame::InlineElement,
-                Some(OwnedEvent::StartElement {
-                    name: name.to_string().into(),
-                    attrs: attrs_cow,
-                }),
-            ),
-        },
-        Some(Frame::Dates) => match name {
-            "pub-dates" => (Frame::PubDates, Some(OwnedEvent::StartPubDates)),
-            _ => (
-                Frame::InlineElement,
-                Some(OwnedEvent::StartElement {
-                    name: name.to_string().into(),
-                    attrs: attrs_cow,
-                }),
-            ),
-        },
-        Some(Frame::InlineElement) | Some(Frame::InlineStyle) => {
-            if name == "style" {
-                let face = attrs_cow
-                    .into_iter()
-                    .find(|(k, _)| k == "face")
-                    .map(|(_, v)| v)
-                    .unwrap_or_default();
-                (Frame::InlineStyle, Some(OwnedEvent::StartStyle { face }))
-            } else {
-                (
-                    Frame::InlineElement,
-                    Some(OwnedEvent::StartElement {
-                        name: name.to_string().into(),
-                        attrs: attrs_cow,
-                    }),
-                )
-            }
-        }
-        Some(
-            Frame::ForeignKeys
-            | Frame::AuthorRole(_)
-            | Frame::Titles
-            | Frame::Periodical
-            | Frame::UrlRole(_)
-            | Frame::Keywords
-            | Frame::PubDates,
-        ) => (
-            Frame::InlineElement,
-            Some(OwnedEvent::StartElement {
-                name: name.to_string().into(),
-                attrs: attrs_cow,
-            }),
-        ),
+    pub fn finish(mut self) -> (EndNoteDoc, Vec<Diagnostic>) {
+        self.chunks.finish(|window| {
+            self.builder.read(window);
+        });
+        self.builder.finish()
     }
 }
 
-fn end_event(frame: Frame) -> Option<OwnedEvent> {
-    match frame {
-        Frame::Opaque => None,
-        Frame::Document => Some(OwnedEvent::EndDocument),
-        Frame::Records => Some(OwnedEvent::EndRecords),
-        Frame::Record => Some(OwnedEvent::EndRecord),
-        Frame::ForeignKeys => Some(OwnedEvent::EndForeignKeys),
-        Frame::Contributors => Some(OwnedEvent::EndContributors),
-        Frame::AuthorRole(r) => Some(OwnedEvent::EndAuthorRole(r)),
-        Frame::Titles => Some(OwnedEvent::EndTitles),
-        Frame::Periodical => Some(OwnedEvent::EndPeriodical),
-        Frame::Urls => Some(OwnedEvent::EndUrls),
-        Frame::UrlRole(r) => Some(OwnedEvent::EndUrlRole(r)),
-        Frame::Keywords => Some(OwnedEvent::EndKeywords),
-        Frame::Dates => Some(OwnedEvent::EndDates),
-        Frame::PubDates => Some(OwnedEvent::EndPubDates),
-        Frame::InlineElement => Some(OwnedEvent::EndElement),
-        Frame::InlineStyle => Some(OwnedEvent::EndStyle),
-    }
-}
-
-/// Chunked streaming EndNote XML parser that delivers events to a
-/// [`Handler`] as soon as they are provably complete.
+/// Passes events to a [`Handler`] while the input arrives, keeping only an
+/// unfinished token and the stack of open elements.
 pub struct StreamingParser<H: Handler<OwnedEvent>> {
     handler: H,
-    pending: Vec<u8>,
-    diagnostics: Vec<Diagnostic>,
-    /// Names of currently-open XML elements (generic; XML well-nestedness
-    /// makes this sufficient to validate End tags).
-    open_stack: Vec<String>,
-    stack: Vec<Frame>,
-    failed: bool,
+    reader: EventReader,
+    chunks: Chunks,
 }
 
 impl<H: Handler<OwnedEvent>> StreamingParser<H> {
     pub fn new(handler: H) -> Self {
         StreamingParser {
             handler,
-            pending: Vec::new(),
-            diagnostics: Vec::new(),
-            open_stack: Vec::new(),
-            stack: Vec::new(),
-            failed: false,
+            reader: EventReader::default(),
+            chunks: Chunks::default(),
         }
     }
 
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.pending.extend_from_slice(chunk);
-        self.drain(false);
+        let (reader, handler) = (&mut self.reader, &mut self.handler);
+        self.chunks.feed(chunk, |window| {
+            while let Some(event) = reader.next(window) {
+                handler.handle(event.into_owned());
+            }
+            reader.cursor.advance_window()
+        });
     }
 
     pub fn finish(mut self) -> Vec<Diagnostic> {
-        self.drain(true);
-        self.diagnostics
-    }
-
-    fn drain(&mut self, is_final: bool) {
-        if self.failed {
-            return;
-        }
-        loop {
-            if self.pending.is_empty() {
-                if is_final {
-                    self.close_out();
-                }
-                return;
+        self.chunks.finish(|window| {
+            while let Some(event) = self.reader.next(window) {
+                self.handler.handle(event.into_owned());
             }
-
-            let mut reader = Reader::from_reader(&self.pending[..]);
-            reader.config_mut().trim_text(false);
-            reader.config_mut().check_end_names = false;
-            reader.config_mut().allow_unmatched_ends = true;
-            let mut buf = Vec::new();
-            let total_len = self.pending.len();
-
-            match reader.read_event_into(&mut buf) {
-                Ok(XmlEvent::Eof) => {
-                    if is_final {
-                        self.pending.clear();
-                        self.close_out();
-                    }
-                    return;
-                }
-                Ok(XmlEvent::Text(t)) => {
-                    let consumed = reader.buffer_position() as usize;
-                    let ambiguous_eof = consumed == total_len;
-                    if ambiguous_eof && !is_final {
-                        return;
-                    }
-                    self.pending.drain(0..consumed);
-                    let top = self.stack.last().copied();
-                    if matches!(top, Some(Frame::InlineElement) | Some(Frame::InlineStyle)) {
-                        let content = t
-                            .decode()
-                            .map(|c| c.into_owned())
-                            .unwrap_or_else(|_| String::from_utf8_lossy(t.as_ref()).into_owned());
-                        if !content.is_empty() {
-                            self.handler.handle(OwnedEvent::Text(content.into()));
-                        }
-                    }
-                }
-                Ok(XmlEvent::Decl(decl)) => {
-                    let consumed = reader.buffer_position() as usize;
-                    let version = decl
-                        .version()
-                        .map(|v| String::from_utf8_lossy(&v).into_owned())
-                        .unwrap_or_else(|_| "1.0".to_string());
-                    let encoding = decl
-                        .encoding()
-                        .and_then(|e| e.ok())
-                        .map(|e| String::from_utf8_lossy(&e).into_owned());
-                    let standalone = decl
-                        .standalone()
-                        .and_then(|s| s.ok())
-                        .map(|s| String::from_utf8_lossy(&s).into_owned());
-                    self.pending.drain(0..consumed);
-                    self.handler.handle(OwnedEvent::Decl {
-                        version: version.into(),
-                        encoding: encoding.map(Into::into),
-                        standalone: standalone.map(Into::into),
-                    });
-                }
-                Ok(XmlEvent::Start(e)) => {
-                    let consumed = reader.buffer_position() as usize;
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-                    let attrs = read_attrs(&e);
-                    self.open_stack.push(name.clone());
-                    self.pending.drain(0..consumed);
-                    let top = self.stack.last().copied();
-                    let (frame, ev) = dispatch(top, &name, attrs);
-                    self.stack.push(frame);
-                    if let Some(ev) = ev {
-                        self.handler.handle(ev);
-                    }
-                }
-                Ok(XmlEvent::Empty(e)) => {
-                    let consumed = reader.buffer_position() as usize;
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-                    let attrs = read_attrs(&e);
-                    self.pending.drain(0..consumed);
-                    let top = self.stack.last().copied();
-                    let (frame, start_ev) = dispatch(top, &name, attrs);
-                    if let Some(ev) = start_ev {
-                        self.handler.handle(ev);
-                    }
-                    if let Some(ev) = end_event(frame) {
-                        self.handler.handle(ev);
-                    }
-                }
-                Ok(XmlEvent::End(e)) => {
-                    let consumed = reader.buffer_position() as usize;
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-
-                    match self.open_stack.pop() {
-                        Some(expected) if expected == name => {}
-                        Some(expected) => {
-                            self.diagnostics.push(Diagnostic {
-                                message: format!(
-                                    "XML parse error: expected `</{expected}>`, but `</{name}>` was found"
-                                ),
-                                span: Span::NONE,
-                        severity: rescribe_format_api::Severity::Warning,
-                        code: "",
-                    });
-                            self.open_stack.push(expected);
-                            self.pending.clear();
-                            self.failed = true;
-                            self.close_out();
-                            return;
-                        }
-                        None => {
-                            self.diagnostics.push(Diagnostic {
-                                message: format!(
-                                    "XML parse error: close tag `</{name}>` does not match any open tag"
-                                ),
-                                span: Span::NONE,
-                        severity: rescribe_format_api::Severity::Warning,
-                        code: "",
-                    });
-                            self.pending.clear();
-                            self.failed = true;
-                            self.close_out();
-                            return;
-                        }
-                    }
-
-                    self.pending.drain(0..consumed);
-                    let frame = self.stack.pop().unwrap_or(Frame::Opaque);
-                    if let Some(ev) = end_event(frame) {
-                        self.handler.handle(ev);
-                    }
-                }
-                Ok(_) => {
-                    let consumed = reader.buffer_position() as usize;
-                    self.pending.drain(0..consumed);
-                }
-                Err(e) => {
-                    if is_final {
-                        self.diagnostics.push(Diagnostic {
-                            message: format!("XML parse error: {e}"),
-                            span: Span::NONE,
-                            severity: rescribe_format_api::Severity::Warning,
-                            code: "",
-                        });
-                        self.pending.clear();
-                        self.close_out();
-                    }
-                    return;
-                }
-            }
-        }
+        });
+        self.reader.diagnostics
     }
-
-    fn close_out(&mut self) {
-        while let Some(frame) = self.stack.pop() {
-            if let Some(ev) = end_event(frame) {
-                self.handler.handle(ev);
-            }
-        }
-    }
-}
-
-fn read_attrs(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, String)> {
-    let mut attrs = Vec::new();
-    for attr in e.attributes().flatten() {
-        let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-        let value = attr
-            .unescape_value()
-            .map(|v| v.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
-        attrs.push((key, value));
-    }
-    attrs
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::EventIter;
+
+    const INPUT: &[u8] =
+        b"\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- c -->\n<xml><records>\r\n<record>\
+        <titles><title>T &amp; <![CDATA[<x>]]> <u</title></titles>\r\n\
+        <notes a='b &gt; c'>\r\n<style/></record></xml> </x> <!-- open";
 
     #[test]
-    fn batch_parser_finishes_across_chunks() {
-        let mut p = BatchParser::new();
-        p.feed(b"<xml><records><record><ref-type name=\"Journal Article\">17</ref-type><titles><title>Te");
-        p.feed(b"st</title></titles></record></records></xml>");
-        let (doc, diags) = p.finish();
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert_eq!(doc.records.len(), 1);
-        assert_eq!(
-            crate::parse::flatten_inline_text(
-                doc.records[0]
-                    .titles
-                    .as_ref()
-                    .unwrap()
-                    .title
-                    .as_ref()
-                    .unwrap()
-            ),
-            "Test"
-        );
+    fn chunking_does_not_matter() {
+        let expected: Vec<_> = EventIter::new(INPUT).map(|e| e.into_owned()).collect();
+        let (doc, diagnostics) = crate::parse::parse(INPUT);
+        for size in 1..INPUT.len() {
+            let mut events = Vec::new();
+            let mut streaming = StreamingParser::new(|e| events.push(e));
+            let mut batch = BatchParser::new();
+            for chunk in INPUT.chunks(size) {
+                streaming.feed(chunk);
+                batch.feed(chunk);
+            }
+            assert_eq!(streaming.finish(), diagnostics, "chunks of {size}");
+            assert_eq!(events, expected, "chunks of {size}");
+            assert_eq!(batch.finish(), (doc.clone(), diagnostics.clone()));
+        }
     }
 
     #[test]
-    fn streaming_parser_delivers_events_incrementally() {
-        let mut events = Vec::new();
-        let mut p = StreamingParser::new(|e| events.push(e));
-        p.feed(b"<xml><records><record><ref-type>17</ref-type><titles><title>Hi");
-        p.feed(b"</title></titles></record></records></xml>");
-        let diags = p.finish();
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert!(events.contains(&OwnedEvent::StartRecord));
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, OwnedEvent::Text(t) if t == "Hi"))
-        );
+    fn utf16_reads_like_utf8() {
+        let text = std::str::from_utf8(&INPUT[3..]).unwrap();
+        let text = text.replace('c', "\u{E9}\u{1F600}");
+        let (plain, _) = crate::parse::parse(text.as_bytes());
+        for big_endian in [true, false] {
+            let mut input = Vec::new();
+            for unit in text.encode_utf16() {
+                input.extend_from_slice(&match big_endian {
+                    true => unit.to_be_bytes(),
+                    false => unit.to_le_bytes(),
+                });
+            }
+            let (doc, diagnostics) = crate::parse::parse(&input);
+            assert_eq!(doc.strip_spans(), plain.strip_spans());
+            assert_eq!(doc.span.end, input.len());
+            let expected: Vec<_> = EventIter::new(&input).map(|e| e.into_owned()).collect();
+            for size in [1, 2, 3, 7, 1000] {
+                let mut events = Vec::new();
+                let mut streaming = StreamingParser::new(|e| events.push(e));
+                let mut batch = BatchParser::new();
+                for chunk in input.chunks(size) {
+                    streaming.feed(chunk);
+                    batch.feed(chunk);
+                }
+                assert_eq!(streaming.finish(), diagnostics, "chunks of {size}");
+                assert_eq!(events, expected, "chunks of {size}");
+                assert_eq!(batch.finish(), (doc.clone(), diagnostics.clone()));
+            }
+        }
     }
 
     #[test]
-    fn streaming_parser_splits_tag_across_chunks() {
-        let mut events = Vec::new();
-        let mut p = StreamingParser::new(|e| events.push(e));
-        p.feed(b"<xml><records><rec");
-        p.feed(b"ord><ref-type>17</ref-type></record></records></xml>");
-        let diags = p.finish();
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert!(events.contains(&OwnedEvent::StartRecord));
-        assert!(events.contains(&OwnedEvent::EndRecord));
+    fn keeps_only_the_unfinished_token() {
+        let mut count = 0;
+        let mut parser = StreamingParser::new(|_| count += 1);
+        parser.feed(b"<xml><records><record/><rec");
+        assert_eq!(parser.chunks.pending, b"<rec");
+        drop(parser);
+        assert_eq!(count, 4);
     }
 }

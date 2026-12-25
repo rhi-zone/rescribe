@@ -1,0 +1,10 @@
+{
+  "description": "Cell alignment follows from the spaces around the content",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "align": null } },
+    { "path": "/0/0/1", "kind": "table_cell", "props": { "align": "center" } },
+    { "path": "/0/0/2", "kind": "table_cell", "props": { "align": "right" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "right" } }
+  ]
+}

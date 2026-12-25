@@ -1,0 +1,8 @@
+{
+  "description": "An unclosed comment runs to the end",
+  "category": "adversarial",
+  "assertions": [
+    {"path":"","kind":"document","children_count":1},
+    {"path":"/0/0","kind":"text","props":{"content":"a"}}
+  ]
+}

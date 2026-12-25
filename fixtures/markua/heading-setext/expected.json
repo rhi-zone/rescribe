@@ -1,0 +1,9 @@
+{
+  "description": "A paragraph underlined with = is a level 1 heading, with - a level 2 heading",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2 } }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "[^^label] refers to an endnote, whose definition can have several paragraphs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "end", "markua:endnote": true } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "end", "markua:endnote": true }, "children_count": 2 },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "One." } },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "Two." } },
+    { "path": "/2", "kind": "paragraph" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "After." } }
+  ]
+}

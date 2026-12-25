@@ -1,0 +1,8 @@
+{
+  "description": "Predefined entities and decimal and hexadecimal references are resolved; a CDATA section is text like any other",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "title" }, "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "R&D <b> café — a & b" } }
+  ]
+}

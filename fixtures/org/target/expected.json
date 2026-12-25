@@ -1,7 +1,8 @@
 {
-  "description": "Org target <<target-name>> is not modeled; it appears verbatim as literal text in the paragraph",
+  "description": "Target <<name>> becomes an empty span with an id",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "This is a <<my-target>> here." } }
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "id": "my-target" }, "children_count": 0 },
+    { "path": "/0/2", "kind": "text", "props": { "content": " here." } }
   ]
 }

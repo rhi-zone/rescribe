@@ -1,0 +1,7 @@
+{
+  "description": "Citation with a style and variant, global prefix and suffix, and a key suffix keeps its source as it is, blanks included",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "cite", "props": { "org:source": "[cite/t/caps: see;@one p. 7;@two;by /others/]" } }
+  ]
+}

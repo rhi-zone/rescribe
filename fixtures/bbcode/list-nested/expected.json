@@ -1,9 +1,10 @@
 {
-  "description": "Nested list structure",
+  "description": "List as the only content of a list item",
   "category": "integration",
   "assertions": [
-    { "path": "/0", "kind": "list" },
-    { "path": "/0/0", "kind": "list_item" },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "outer item" } }
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "outer item" } },
+    { "path": "/0/1/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/1/0/0/0", "kind": "text", "props": { "content": "inner item" } }
   ]
 }

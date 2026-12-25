@@ -1,8 +1,7 @@
 {
-  "description": ".TH with all five fields populates document metadata and creates a level-1 heading",
+  "description": ".TH sets the document metadata and produces no content",
   "metadata": { "title": "MYAPP", "section": "1", "date": "2024-01-15", "source": "MyApp 1.0", "manual": "User Commands" },
   "assertions": [
-    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
-    { "path": "/0/0", "kind": "text", "props": { "content": "MYAPP" } }
+    { "path": "", "kind": "document", "children_count": 0 }
   ]
 }

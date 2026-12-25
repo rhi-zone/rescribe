@@ -1,0 +1,7 @@
+{
+  "description": "Backquotes delimit an identifier",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "code", "props": { "content": "foo" } }
+  ]
+}

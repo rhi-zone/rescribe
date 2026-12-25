@@ -1,9 +1,10 @@
 {
-  "description": "EndNote Conference Paper type (47) becomes a bibliography_entry; foreign-keys/key has no field:role equivalent so it raw-preserves as a misc field with app/db-id properties",
+  "description": "A Conference Paper (type 47); foreign-keys/key is a misc field with app and db-id properties, in its source position. The secondary title of a paper given at a conference names the conference, which isn't what contains the paper",
   "assertions": [
-    { "path": "/0",       "kind": "bibliography" },
-    { "path": "/0/0",     "kind": "bibliography_entry", "props": { "endnote:type": "47" } },
-    { "path": "/0/0/0",   "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "foreign-keys/key", "endnote:app": "EN", "endnote:db-id": "001" } },
-    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "3" } }
+    { "path": "/0", "kind": "bibliography" },
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "endnote:type": "47", "endnote:ref-type-name": "Conference Paper", "endnote:rec-number": "3", "endnote:key": "3" }, "children_count": 4 },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/secondary-title" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "foreign-keys/key", "endnote:app": "EN", "endnote:db-id": "001" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "3" } }
   ]
 }

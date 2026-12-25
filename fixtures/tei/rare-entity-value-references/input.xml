@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE TEI [
+  <!ENTITY less "a &lt; b">
+  <!ENTITY and "R&#38;#38;D">
+  <!ENTITY z "Z">
+  <!ENTITY twice "&z;&z;">
+]>
+<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body><p>&less;</p><p>&and;</p><p>&twice;</p></body></text></TEI>

@@ -1,0 +1,9 @@
+{
+  "description": "A blank line inside an unclosed fence is code, and does not make the list loose",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "list", "props": {"ordered": false, "tight": true}},
+    {"path": "/0/0/0", "kind": "code_block"},
+    {"path": "/0/1", "kind": "list_item"}
+  ]
+}

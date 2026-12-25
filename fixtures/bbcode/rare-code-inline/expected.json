@@ -1,9 +1,8 @@
 {
-  "description": "Color span tag produces a span node",
+  "description": "Inline code via [icode]",
   "category": "rare",
   "assertions": [
-    { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "span" }
+    { "path": "/0/0", "kind": "text", "props": { "content": "a " } },
+    { "path": "/0/1", "kind": "code", "props": { "content": "x[1] = [b]" } }
   ]
 }

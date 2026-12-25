@@ -1,0 +1,12 @@
+{
+  "description": "Affiliated keywords attach to the element directly below; with a blank line in between, one is an ordinary keyword",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "figure", "props": { "org:name": "fig", "org:affiliated:ATTR_HTML": ":width 100" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "caption", "props": { "org:short": "Short" }, "children_count": 2 },
+    { "path": "/0/0/1", "kind": "emphasis" },
+    { "path": "/0/1/0", "kind": "image", "props": { "url": "file:a.png" } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "org", "content": "#+NAME: orphan" } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

@@ -3,8 +3,8 @@
 //! BBCode roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with BBCode-compatible constructs,
-//! emits them to BBCode text via rescribe-write-bbcode, parses them back via
-//! rescribe-read-bbcode, and asserts that text content is preserved.
+//! emits them to BBCode text, parses them back via
+//! `bbcode_fmt::rescribe`, and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -14,7 +14,7 @@
 //! variations rather than tag-syntax edge cases.
 //!
 //! FuzzInlineKind: Plain, Bold, Italic, Code.
-//! BBCode has no headings in standard form; FuzzBlock uses Paragraph,
+//! FuzzBlock uses Paragraph,
 //! BulletList, and OrderedList.
 
 use arbitrary::Arbitrary;
@@ -29,9 +29,7 @@ enum FuzzInlineKind {
     Plain,
     Bold,
     Italic,
-    // Code excluded: inline [code]t[/code] emitted in a paragraph that starts
-    // with [code] is re-parsed as a block CodeBlock, not a paragraph with an
-    // inline code span. This is an inherent BBCode ambiguity (not a bug).
+    Code,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -100,11 +98,12 @@ fn sanitise(s: &str) -> Option<String> {
 
 fn make_inline(fi: &FuzzInline) -> Option<Node> {
     let text = sanitise(&fi.text)?;
-    let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text);
+    let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text.clone());
     Some(match fi.kind {
         FuzzInlineKind::Plain => leaf,
         FuzzInlineKind::Bold => Node::new(node::STRONG).child(leaf),
         FuzzInlineKind::Italic => Node::new(node::EMPHASIS).child(leaf),
+        FuzzInlineKind::Code => Node::new(node::CODE).prop(prop::CONTENT, text),
     })
 }
 
@@ -171,7 +170,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to BBCode bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_bbcode::emit(&doc) else {
+    let Ok(emit_result) = bbcode_fmt::rescribe::emit(&doc) else {
         return;
     };
     let _bbcode_for_debug = std::str::from_utf8(&emit_result.value)
@@ -182,7 +181,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(bbcode_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_bbcode::parse(bbcode_str) else {
+    let Ok(parse_result) = bbcode_fmt::rescribe::parse(bbcode_str) else {
         return;
     };
 

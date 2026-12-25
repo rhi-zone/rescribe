@@ -1,0 +1,8 @@
+{
+  "description": "Image alt text is the plain text of the description, without its markup",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "paragraph"},
+    {"path": "/0/0", "kind": "image", "props": {"url": "x", "alt": "a b c"}}
+  ]
+}

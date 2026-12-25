@@ -1,8 +1,10 @@
 {
-  "description": "[%hardbreaks] block option is not recognized; the % prefix causes the attribute to be silently ignored and the following content is parsed as a normal paragraph with lines joined",
-  "category": "rare",
+  "description": "The hardbreaks option turns every line end of the paragraph into a line break",
+  "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "First line Second line" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "First line" } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "Second line" } }
   ]
 }

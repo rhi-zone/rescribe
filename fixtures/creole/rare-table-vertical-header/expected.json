@@ -1,0 +1,10 @@
+{
+  "description": "Header cells arranged vertically",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/0/1", "kind": "table_cell" },
+    { "path": "/0/1/0", "kind": "table_header" },
+    { "path": "/0/1/1", "kind": "table_cell" }
+  ]
+}

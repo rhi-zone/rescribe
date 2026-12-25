@@ -1,8 +1,12 @@
 {
-  "description": "Admonition containing list items; reader flattens content into a paragraph with inline markup",
+  "description": "The body of an admonition is parsed as body elements, here a list",
   "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "div", "props": { "class": "note" } },
-    { "path": "/0/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/0", "kind": "list_item" },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "first item" } },
+    { "path": "/0/0/1", "kind": "list_item" },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "second item" } }
   ]
 }

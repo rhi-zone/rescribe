@@ -1,0 +1,7 @@
+{
+  "description": "phpBB code tag with the language as a named attribute; the content isn't parsed",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "php", "content": "$a[i] = 1;" } }
+  ]
+}

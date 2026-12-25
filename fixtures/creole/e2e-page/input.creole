@@ -1,0 +1,20 @@
+= Garden notes =
+
+Water the **tomatoes** daily.
+See [[Watering]] or http://example.org/garden.
+
+== Tools
+
+* Spade
+** //Small// one
+* Hose
+
+|=Plant|=Row|
+|Basil|1|
+
+{{{
+raw ** text
+}}}
+
+----
+Done\\for now.

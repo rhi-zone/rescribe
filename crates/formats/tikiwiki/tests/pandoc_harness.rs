@@ -1,5 +1,4 @@
-//! Pandoc cannot read TikiWiki, so there is no oracle comparison available.
-//! This harness verifies that `parse` does not panic on representative samples.
+//! Checks that `parse` does not panic on representative samples.
 
 use tikiwiki::parse;
 

@@ -1,0 +1,8 @@
+{
+  "description": "Character references are the characters they stand for, and not markup",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "R&D *x*" } }
+  ]
+}

@@ -1,2 +1,1 @@
-; Term One
-: Definition of term one
+Term One:: Definition of term one

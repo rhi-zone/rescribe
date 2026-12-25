@@ -1,0 +1,11 @@
+{
+  "description": "<em>, <strong> and <code>, also inside words",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "emphasis" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/3", "kind": "strong" },
+    { "path": "/0/5", "kind": "code", "props": { "content": "e=" } }
+  ]
+}

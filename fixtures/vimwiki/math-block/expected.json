@@ -1,0 +1,7 @@
+{
+  "description": "Display formula block",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "math_display", "props": { "math:source": "\\sum_i a_i^2\n=\n1" } }
+  ]
+}

@@ -1,83 +1,109 @@
-//! Streaming reader: a tree-walk-with-cursor iterator over a parsed
-//! [`TypstDoc`].
+//! Pull reader: [`EventIter`] walks `typst-syntax`'s tree one node at a time.
 //!
-//! `typst-syntax` gives a materialized tree (no native event/SAX parsing
-//! mode), so there is no way to produce IR-shaped events without parsing
-//! first — unlike `endnotexml-fmt`/`opml-fmt`, whose `events()` genuinely
-//! never materializes an AST. [`events_str`] therefore parses the full
-//! input via [`crate::parse::parse_str`] once, then returns an [`EventIter`] that holds
-//! the parsed blocks plus an explicit work stack (`Vec<Task>`) as its
-//! traversal cursor: each `next()` call pops one item off that stack and
-//! does O(1) work, expanding a block/inline into its Start event, its
-//! children (pushed back onto the stack, not recursed into eagerly), and
-//! its End event. This is a legitimate streaming *iteration* API — the
-//! iterator holds real cursor state and advances it one step per `next()`,
-//! never building a separate `Vec<Event>` up front — but it is honestly a
-//! post-parse walk, not incremental parsing; see `crate::batch`'s module
-//! docs for the same caveat applied to `StreamingParser`.
-//!
-//! [`Event`] owns its string payloads (`String`, not `Cow<'a, str>` borrowed
-//! from the input) because `typst_syntax::SyntaxNode` owns its text
-//! (Rc-backed green-tree nodes reconstructed from the source, not slices
-//! borrowed from the caller's `&str`) — true zero-copy borrowing from the
-//! original input, the way `endnotexml-fmt`/`opml-fmt` slice directly from
-//! caller-owned bytes via `quick_xml`, is not available from the upstream
-//! parser here.
+//! `typst-syntax` can only parse a complete `&str`, so its tree exists before
+//! the first event. Beyond that tree the iterator holds the path to the
+//! current node and the events of the current step.
 
-use crate::ast::{Block, Inline, TypstDoc};
+use std::borrow::Cow;
+#[cfg(feature = "reader-streaming")]
+use std::collections::VecDeque;
 
-/// One IR-shaped event, mirroring `rescribe-std`'s node kinds this crate's
-/// [`Block`]/[`Inline`] map to (see the adapter crates).
+use crate::ast::{LinkForm, RowKind, Span, TypstDoc};
+#[cfg(feature = "reader-ast")]
+use crate::build::TreeBuilder;
+use crate::sink::{Sink, visit};
+#[cfg(feature = "reader-streaming")]
+use crate::walk::Walker;
+
+/// One step of a document in reading order. See [`crate::ast`] for the
+/// meaning of the constructs and their fields.
+///
+/// `Image`, `Label`, `Comment`, `Raw` and `StartCall` are inline if the
+/// innermost open construct holds inline content, and blocks otherwise.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Event {
+pub enum Event<'a> {
     StartDocument,
     EndDocument,
     StartParagraph,
     EndParagraph,
     StartHeading {
-        level: u8,
+        level: usize,
     },
     EndHeading,
-    StartCodeBlock {
-        lang: Option<String>,
+    CodeBlock {
+        lang: Option<Cow<'a, str>>,
+        content: Cow<'a, str>,
+        fence: usize,
     },
-    CodeBlockContent(String),
-    EndCodeBlock,
     StartList {
         ordered: bool,
+        tight: bool,
     },
     EndList,
-    StartListItem,
+    StartListItem {
+        number: Option<u64>,
+    },
     EndListItem,
-    StartDefinitionList,
+    StartDefinitionList {
+        tight: bool,
+    },
     EndDefinitionList,
     StartDefinitionTerm,
     EndDefinitionTerm,
     StartDefinitionDesc,
     EndDefinitionDesc,
-    StartQuote,
+    /// A comment between two items of the innermost list.
+    ListComment(Cow<'a, str>),
+    StartQuote {
+        args: Option<Cow<'a, str>>,
+    },
     EndQuote,
     StartTable {
         columns: usize,
+        tracks: Option<Cow<'a, str>>,
+        args: Option<Cow<'a, str>>,
     },
     EndTable,
-    StartTableRow,
+    StartTableRow {
+        kind: RowKind,
+    },
     EndTableRow,
-    StartTableCell,
+    StartTableCell {
+        colspan: usize,
+        rowspan: usize,
+        args: Option<Cow<'a, str>>,
+    },
     EndTableCell,
-    StartFigure,
+    /// The blocks up to `StartCaption` or `EndFigure` are the body.
+    StartFigure {
+        content: bool,
+        args: Option<Cow<'a, str>>,
+    },
     EndFigure,
     StartCaption,
     EndCaption,
     HorizontalRule,
-    MathDisplay(String),
     Image {
-        url: String,
+        url: Cow<'a, str>,
+        alt: Option<Cow<'a, str>>,
+        args: Option<Cow<'a, str>>,
     },
-    Text(String),
-    StartStrong,
+    StartCall {
+        name: Cow<'a, str>,
+        args: Option<Cow<'a, str>>,
+    },
+    EndCall,
+    Label(Cow<'a, str>),
+    Comment(Cow<'a, str>),
+    Raw(Cow<'a, str>),
+    Text(Cow<'a, str>),
+    StartStrong {
+        call: bool,
+    },
     EndStrong,
-    StartEmph,
+    StartEmph {
+        call: bool,
+    },
     EndEmph,
     StartUnderline,
     EndUnderline,
@@ -87,677 +113,559 @@ pub enum Event {
     EndSubscript,
     StartSuperscript,
     EndSuperscript,
-    Code(String),
+    StartSmallCaps,
+    EndSmallCaps,
+    StartFootnote,
+    EndFootnote,
+    Code {
+        lang: Option<Cow<'a, str>>,
+        content: Cow<'a, str>,
+        fence: usize,
+    },
     StartLink {
-        url: String,
+        url: Cow<'a, str>,
+        form: LinkForm,
     },
     EndLink,
     LineBreak,
-    MathInline(String),
-    /// Inline-positioned block-style equation — see
-    /// [`crate::ast::Inline::MathDisplay`]'s doc comment.
-    InlineMathDisplay(String),
-    StartFootnote,
-    EndFootnote,
-    StartSmallCaps,
-    EndSmallCaps,
-    StartQuoted {
+    SoftBreak,
+    Parbreak,
+    MathInline(Cow<'a, str>),
+    MathDisplay(Cow<'a, str>),
+    SmartQuote {
         double: bool,
     },
-    EndQuoted,
-    Raw(String),
-}
-
-/// Return a streaming event iterator over `input`'s (`&str`) parsed
-/// structure.
-///
-/// Parses once internally (see module docs for why); the returned iterator
-/// then walks the parsed structure incrementally.
-///
-/// Kept as a public, non-trait entry point alongside
-/// [`rescribe_format_api::Events::events`](crate::TypstDoc) (see `lib.rs`'s
-/// trait impl block): it takes `&str` rather than `&[u8]`, a materially
-/// different contract (no UTF-8 validation step) — not a redundant
-/// duplicate of the trait method, which the trait impl calls into.
-pub fn events_str(input: &str) -> EventIter {
-    let (doc, _diags) = crate::parse::parse_str(input);
-    EventIter::from_doc(doc)
-}
-
-enum Task {
-    Event(Event),
-    Blocks(std::vec::IntoIter<Block>),
-    Block(Block),
-    Inlines(std::vec::IntoIter<Inline>),
-    Inline(Inline),
-    ListItems(std::vec::IntoIter<Vec<Block>>),
-    ListItem(Vec<Block>),
-    TableRows(std::vec::IntoIter<Vec<Vec<Inline>>>),
-    TableRow(Vec<Vec<Inline>>),
-    TableCells(std::vec::IntoIter<Vec<Inline>>),
-    TableCell(Vec<Inline>),
-    DefEntries(std::vec::IntoIter<(Vec<Inline>, Vec<Inline>)>),
-    DefEntry(Vec<Inline>, Vec<Inline>),
-}
-
-/// Cursor-based event iterator. See module docs.
-pub struct EventIter {
-    stack: Vec<Task>,
-}
-
-impl EventIter {
-    /// Build an iterator over an already-parsed [`TypstDoc`], without
-    /// re-parsing. Used by [`events`] and by callers that already hold a
-    /// `TypstDoc` from [`crate::parse::parse_str`].
-    pub fn from_doc(doc: TypstDoc) -> Self {
-        let stack = vec![
-            Task::Event(Event::EndDocument),
-            Task::Blocks(doc.blocks.into_iter()),
-            Task::Event(Event::StartDocument),
-        ];
-        EventIter { stack }
-    }
-
-    fn expand_block(&mut self, block: Block) {
-        match block {
-            Block::Paragraph(inlines) => {
-                self.stack.push(Task::Event(Event::EndParagraph));
-                self.stack.push(Task::Inlines(inlines.into_iter()));
-                self.stack.push(Task::Event(Event::StartParagraph));
-            }
-            Block::Heading { level, body } => {
-                self.stack.push(Task::Event(Event::EndHeading));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartHeading { level }));
-            }
-            Block::CodeBlock { lang, content } => {
-                self.stack.push(Task::Event(Event::EndCodeBlock));
-                self.stack
-                    .push(Task::Event(Event::CodeBlockContent(content)));
-                self.stack.push(Task::Event(Event::StartCodeBlock { lang }));
-            }
-            Block::List { ordered, items } => {
-                self.stack.push(Task::Event(Event::EndList));
-                self.stack.push(Task::ListItems(items.into_iter()));
-                self.stack.push(Task::Event(Event::StartList { ordered }));
-            }
-            Block::DefinitionList(entries) => {
-                self.stack.push(Task::Event(Event::EndDefinitionList));
-                self.stack.push(Task::DefEntries(entries.into_iter()));
-                self.stack.push(Task::Event(Event::StartDefinitionList));
-            }
-            Block::Quote(body) => {
-                self.stack.push(Task::Event(Event::EndQuote));
-                self.stack.push(Task::Blocks(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartQuote));
-            }
-            Block::Table { columns, rows } => {
-                self.stack.push(Task::Event(Event::EndTable));
-                self.stack.push(Task::TableRows(rows.into_iter()));
-                self.stack.push(Task::Event(Event::StartTable { columns }));
-            }
-            Block::Figure { body, caption } => {
-                self.stack.push(Task::Event(Event::EndFigure));
-                if let Some(cap) = caption {
-                    self.stack.push(Task::Event(Event::EndCaption));
-                    self.stack.push(Task::Inlines(cap.into_iter()));
-                    self.stack.push(Task::Event(Event::StartCaption));
-                }
-                if let Some(b) = body {
-                    self.stack.push(Task::Block(*b));
-                }
-                self.stack.push(Task::Event(Event::StartFigure));
-            }
-            Block::HorizontalRule => self.stack.push(Task::Event(Event::HorizontalRule)),
-            Block::MathDisplay(src) => self.stack.push(Task::Event(Event::MathDisplay(src))),
-            Block::Image { url } => self.stack.push(Task::Event(Event::Image { url })),
-            Block::Raw(text) => self.stack.push(Task::Event(Event::Raw(text))),
-        }
-    }
-
-    fn expand_inline(&mut self, inline: Inline) {
-        match inline {
-            Inline::Text(t) => self.stack.push(Task::Event(Event::Text(t))),
-            Inline::Strong(body) => {
-                self.stack.push(Task::Event(Event::EndStrong));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartStrong));
-            }
-            Inline::Emph(body) => {
-                self.stack.push(Task::Event(Event::EndEmph));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartEmph));
-            }
-            Inline::Underline(body) => {
-                self.stack.push(Task::Event(Event::EndUnderline));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartUnderline));
-            }
-            Inline::Strike(body) => {
-                self.stack.push(Task::Event(Event::EndStrike));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartStrike));
-            }
-            Inline::Subscript(body) => {
-                self.stack.push(Task::Event(Event::EndSubscript));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartSubscript));
-            }
-            Inline::Superscript(body) => {
-                self.stack.push(Task::Event(Event::EndSuperscript));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartSuperscript));
-            }
-            Inline::Code(content) => self.stack.push(Task::Event(Event::Code(content))),
-            Inline::Link { url, body } => {
-                self.stack.push(Task::Event(Event::EndLink));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartLink { url }));
-            }
-            Inline::Image { url } => self.stack.push(Task::Event(Event::Image { url })),
-            Inline::LineBreak => self.stack.push(Task::Event(Event::LineBreak)),
-            Inline::MathInline(src) => self.stack.push(Task::Event(Event::MathInline(src))),
-            Inline::MathDisplay(src) => self.stack.push(Task::Event(Event::InlineMathDisplay(src))),
-            Inline::Footnote(body) => {
-                self.stack.push(Task::Event(Event::EndFootnote));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartFootnote));
-            }
-            Inline::SmallCaps(body) => {
-                self.stack.push(Task::Event(Event::EndSmallCaps));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartSmallCaps));
-            }
-            Inline::Quoted { double, body } => {
-                self.stack.push(Task::Event(Event::EndQuoted));
-                self.stack.push(Task::Inlines(body.into_iter()));
-                self.stack.push(Task::Event(Event::StartQuoted { double }));
-            }
-            Inline::Raw(text) => self.stack.push(Task::Event(Event::Raw(text))),
-        }
-    }
-}
-
-impl Iterator for EventIter {
-    type Item = Event;
-
-    fn next(&mut self) -> Option<Event> {
-        loop {
-            let task = self.stack.pop()?;
-            match task {
-                Task::Event(e) => return Some(e),
-                Task::Blocks(mut it) => {
-                    if let Some(b) = it.next() {
-                        self.stack.push(Task::Blocks(it));
-                        self.stack.push(Task::Block(b));
-                    }
-                }
-                Task::Block(b) => self.expand_block(b),
-                Task::Inlines(mut it) => {
-                    if let Some(i) = it.next() {
-                        self.stack.push(Task::Inlines(it));
-                        self.stack.push(Task::Inline(i));
-                    }
-                }
-                Task::Inline(i) => self.expand_inline(i),
-                Task::ListItems(mut it) => {
-                    if let Some(item) = it.next() {
-                        self.stack.push(Task::ListItems(it));
-                        self.stack.push(Task::ListItem(item));
-                    }
-                }
-                Task::ListItem(item) => {
-                    self.stack.push(Task::Event(Event::EndListItem));
-                    self.stack.push(Task::Blocks(item.into_iter()));
-                    self.stack.push(Task::Event(Event::StartListItem));
-                }
-                Task::TableRows(mut it) => {
-                    if let Some(row) = it.next() {
-                        self.stack.push(Task::TableRows(it));
-                        self.stack.push(Task::TableRow(row));
-                    }
-                }
-                Task::TableRow(row) => {
-                    self.stack.push(Task::Event(Event::EndTableRow));
-                    self.stack.push(Task::TableCells(row.into_iter()));
-                    self.stack.push(Task::Event(Event::StartTableRow));
-                }
-                Task::TableCells(mut it) => {
-                    if let Some(cell) = it.next() {
-                        self.stack.push(Task::TableCells(it));
-                        self.stack.push(Task::TableCell(cell));
-                    }
-                }
-                Task::TableCell(cell) => {
-                    self.stack.push(Task::Event(Event::EndTableCell));
-                    self.stack.push(Task::Inlines(cell.into_iter()));
-                    self.stack.push(Task::Event(Event::StartTableCell));
-                }
-                Task::DefEntries(mut it) => {
-                    if let Some((term, desc)) = it.next() {
-                        self.stack.push(Task::DefEntries(it));
-                        self.stack.push(Task::DefEntry(term, desc));
-                    }
-                }
-                Task::DefEntry(term, desc) => {
-                    self.stack.push(Task::Event(Event::EndDefinitionDesc));
-                    self.stack.push(Task::Inlines(desc.into_iter()));
-                    self.stack.push(Task::Event(Event::StartDefinitionDesc));
-                    self.stack.push(Task::Event(Event::EndDefinitionTerm));
-                    self.stack.push(Task::Inlines(term.into_iter()));
-                    self.stack.push(Task::Event(Event::StartDefinitionTerm));
-                }
-            }
-        }
-    }
-}
-
-/// Project a [`TypstDoc`] directly to its event sequence, without going
-/// through `events()`'s (re-)parse. Used as the equivalence oracle: over
-/// every fixture, `events_from_doc(&parse(input).0)` must equal
-/// `events_str(input).collect()`.
-pub fn events_from_doc(doc: &TypstDoc) -> Vec<Event> {
-    EventIter::from_doc(doc.clone()).collect()
-}
-
-/// Rebuild a [`TypstDoc`] from an event sequence — the inverse of
-/// [`events_from_doc`]. Used by the crate's own roundtrip smoke test.
-///
-/// # Panics
-///
-/// Panics if the event sequence is structurally invalid (unbalanced
-/// Start/End pairs, an End event with no matching Start). This function is
-/// a test/debugging aid for events genuinely produced by this crate, not a
-/// public parser for arbitrary event streams.
-pub fn collect_doc(events: impl IntoIterator<Item = Event>) -> TypstDoc {
-    let mut builder = Builder::default();
-    for ev in events {
-        builder.handle(ev);
-    }
-    TypstDoc {
-        blocks: builder.take_document_blocks(),
-        span: crate::ast::Span::NONE,
-    }
-}
-
-#[derive(Default)]
-struct Builder {
-    frames: Vec<Frame>,
-}
-
-enum Frame {
-    Document(Vec<Block>),
-    Paragraph(Vec<Inline>),
-    Heading {
-        level: u8,
-        body: Vec<Inline>,
+    Shorthand(Cow<'a, str>),
+    /// Holds the supplement, if `supplement` is set.
+    StartRef {
+        target: Cow<'a, str>,
+        supplement: bool,
     },
-    CodeBlock {
-        lang: Option<String>,
-        content: String,
-    },
-    List {
-        ordered: bool,
-        items: Vec<Vec<Block>>,
-    },
-    ListItem(Vec<Block>),
-    DefinitionList(Vec<(Vec<Inline>, Vec<Inline>)>),
-    DefinitionTerm(Vec<Inline>),
-    DefinitionDesc(Vec<Inline>),
-    Quote(Vec<Block>),
-    Table {
-        columns: usize,
-        rows: Vec<Vec<Vec<Inline>>>,
-    },
-    TableRow(Vec<Vec<Inline>>),
-    TableCell(Vec<Inline>),
-    Figure {
-        body: Option<Box<Block>>,
-        caption: Option<Vec<Inline>>,
-    },
-    Caption(Vec<Inline>),
-    Strong(Vec<Inline>),
-    Emph(Vec<Inline>),
-    Underline(Vec<Inline>),
-    Strike(Vec<Inline>),
-    Subscript(Vec<Inline>),
-    Superscript(Vec<Inline>),
-    Link {
-        url: String,
-        body: Vec<Inline>,
-    },
-    Footnote(Vec<Inline>),
-    SmallCaps(Vec<Inline>),
-    Quoted {
-        double: bool,
-        body: Vec<Inline>,
-    },
+    EndRef,
 }
 
-impl Builder {
-    fn take_document_blocks(mut self) -> Vec<Block> {
-        match self.frames.pop() {
-            Some(Frame::Document(blocks)) => blocks,
-            _ => panic!("collect_doc: event stream did not end with a balanced StartDocument"),
-        }
-    }
+fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+    Cow::Owned(s.into_owned())
+}
 
-    fn push_block(&mut self, b: Block) {
-        match self.frames.last_mut() {
-            Some(Frame::Document(blocks)) => blocks.push(b),
-            Some(Frame::Quote(blocks)) => blocks.push(b),
-            Some(Frame::ListItem(blocks)) => blocks.push(b),
-            Some(Frame::List { items, .. }) => items
-                .last_mut()
-                .expect("push_block: List with no open item")
-                .push(b),
-            Some(Frame::Figure { body, .. }) => *body = Some(Box::new(b)),
-            _ => panic!("collect_doc: block event with no block-accepting parent frame"),
-        }
-    }
-
-    fn push_inline(&mut self, i: Inline) {
-        match self.frames.last_mut() {
-            Some(Frame::Paragraph(v)) => v.push(i),
-            Some(Frame::Heading { body, .. }) => body.push(i),
-            Some(Frame::DefinitionTerm(v)) => v.push(i),
-            Some(Frame::DefinitionDesc(v)) => v.push(i),
-            Some(Frame::TableCell(v)) => v.push(i),
-            Some(Frame::Caption(v)) => v.push(i),
-            Some(Frame::Strong(v)) => v.push(i),
-            Some(Frame::Emph(v)) => v.push(i),
-            Some(Frame::Underline(v)) => v.push(i),
-            Some(Frame::Strike(v)) => v.push(i),
-            Some(Frame::Subscript(v)) => v.push(i),
-            Some(Frame::Superscript(v)) => v.push(i),
-            Some(Frame::Link { body, .. }) => body.push(i),
-            Some(Frame::Footnote(v)) => v.push(i),
-            Some(Frame::SmallCaps(v)) => v.push(i),
-            Some(Frame::Quoted { body, .. }) => body.push(i),
-            _ => panic!("collect_doc: inline event with no inline-accepting parent frame"),
-        }
-    }
-
-    fn handle(&mut self, ev: Event) {
-        match ev {
-            Event::StartDocument => self.frames.push(Frame::Document(Vec::new())),
-            Event::EndDocument => { /* left on stack for take_document_blocks */ }
-            Event::StartParagraph => self.frames.push(Frame::Paragraph(Vec::new())),
-            Event::EndParagraph => {
-                if let Some(Frame::Paragraph(v)) = self.frames.pop() {
-                    self.push_block(Block::Paragraph(v));
-                }
-            }
-            Event::StartHeading { level } => self.frames.push(Frame::Heading {
-                level,
-                body: Vec::new(),
-            }),
-            Event::EndHeading => {
-                if let Some(Frame::Heading { level, body }) = self.frames.pop() {
-                    self.push_block(Block::Heading { level, body });
-                }
-            }
-            Event::StartCodeBlock { lang } => self.frames.push(Frame::CodeBlock {
+impl Event<'_> {
+    /// Detach the event from the input it borrows from.
+    pub fn into_owned(self) -> Event<'static> {
+        use Event::*;
+        match self {
+            StartDocument => StartDocument,
+            EndDocument => EndDocument,
+            StartParagraph => StartParagraph,
+            EndParagraph => EndParagraph,
+            StartHeading { level } => StartHeading { level },
+            EndHeading => EndHeading,
+            CodeBlock {
                 lang,
-                content: String::new(),
-            }),
-            Event::CodeBlockContent(c) => {
-                if let Some(Frame::CodeBlock { content, .. }) = self.frames.last_mut() {
-                    content.push_str(&c);
-                }
-            }
-            Event::EndCodeBlock => {
-                if let Some(Frame::CodeBlock { lang, content }) = self.frames.pop() {
-                    self.push_block(Block::CodeBlock { lang, content });
-                }
-            }
-            Event::StartList { ordered } => self.frames.push(Frame::List {
-                ordered,
-                items: Vec::new(),
-            }),
-            Event::EndList => {
-                if let Some(Frame::List { ordered, items }) = self.frames.pop() {
-                    self.push_block(Block::List { ordered, items });
-                }
-            }
-            Event::StartListItem => {
-                if let Some(Frame::List { items, .. }) = self.frames.last_mut() {
-                    items.push(Vec::new());
-                }
-                self.frames.push(Frame::ListItem(Vec::new()));
-            }
-            Event::EndListItem => {
-                if let Some(Frame::ListItem(blocks)) = self.frames.pop()
-                    && let Some(Frame::List { items, .. }) = self.frames.last_mut()
-                {
-                    *items.last_mut().unwrap() = blocks;
-                }
-            }
-            Event::StartDefinitionList => self.frames.push(Frame::DefinitionList(Vec::new())),
-            Event::EndDefinitionList => {
-                if let Some(Frame::DefinitionList(entries)) = self.frames.pop() {
-                    self.push_block(Block::DefinitionList(entries));
-                }
-            }
-            Event::StartDefinitionTerm => self.frames.push(Frame::DefinitionTerm(Vec::new())),
-            Event::EndDefinitionTerm => {
-                if let Some(Frame::DefinitionTerm(term)) = self.frames.pop()
-                    && let Some(Frame::DefinitionList(entries)) = self.frames.last_mut()
-                {
-                    entries.push((term, Vec::new()));
-                }
-            }
-            Event::StartDefinitionDesc => self.frames.push(Frame::DefinitionDesc(Vec::new())),
-            Event::EndDefinitionDesc => {
-                if let Some(Frame::DefinitionDesc(desc)) = self.frames.pop()
-                    && let Some(Frame::DefinitionList(entries)) = self.frames.last_mut()
-                {
-                    entries.last_mut().unwrap().1 = desc;
-                }
-            }
-            Event::StartQuote => self.frames.push(Frame::Quote(Vec::new())),
-            Event::EndQuote => {
-                if let Some(Frame::Quote(blocks)) = self.frames.pop() {
-                    self.push_block(Block::Quote(blocks));
-                }
-            }
-            Event::StartTable { columns } => self.frames.push(Frame::Table {
+                content,
+                fence,
+            } => CodeBlock {
+                lang: lang.map(own),
+                content: own(content),
+                fence,
+            },
+            StartList { ordered, tight } => StartList { ordered, tight },
+            EndList => EndList,
+            StartListItem { number } => StartListItem { number },
+            EndListItem => EndListItem,
+            StartDefinitionList { tight } => StartDefinitionList { tight },
+            EndDefinitionList => EndDefinitionList,
+            StartDefinitionTerm => StartDefinitionTerm,
+            EndDefinitionTerm => EndDefinitionTerm,
+            StartDefinitionDesc => StartDefinitionDesc,
+            EndDefinitionDesc => EndDefinitionDesc,
+            ListComment(s) => ListComment(own(s)),
+            StartQuote { args } => StartQuote {
+                args: args.map(own),
+            },
+            EndQuote => EndQuote,
+            StartTable {
                 columns,
-                rows: Vec::new(),
-            }),
-            Event::EndTable => {
-                if let Some(Frame::Table { columns, rows }) = self.frames.pop() {
-                    self.push_block(Block::Table { columns, rows });
-                }
-            }
-            Event::StartTableRow => self.frames.push(Frame::TableRow(Vec::new())),
-            Event::EndTableRow => {
-                if let Some(Frame::TableRow(cells)) = self.frames.pop()
-                    && let Some(Frame::Table { rows, .. }) = self.frames.last_mut()
-                {
-                    rows.push(cells);
-                }
-            }
-            Event::StartTableCell => self.frames.push(Frame::TableCell(Vec::new())),
-            Event::EndTableCell => {
-                if let Some(Frame::TableCell(v)) = self.frames.pop()
-                    && let Some(Frame::TableRow(cells)) = self.frames.last_mut()
-                {
-                    cells.push(v);
-                }
-            }
-            Event::StartFigure => self.frames.push(Frame::Figure {
-                body: None,
-                caption: None,
-            }),
-            Event::EndFigure => {
-                if let Some(Frame::Figure { body, caption }) = self.frames.pop() {
-                    self.push_block(Block::Figure { body, caption });
-                }
-            }
-            Event::StartCaption => self.frames.push(Frame::Caption(Vec::new())),
-            Event::EndCaption => {
-                if let Some(Frame::Caption(v)) = self.frames.pop()
-                    && let Some(Frame::Figure { caption, .. }) = self.frames.last_mut()
-                {
-                    *caption = Some(v);
-                }
-            }
-            Event::HorizontalRule => self.push_block(Block::HorizontalRule),
-            Event::MathDisplay(src) => self.push_block(Block::MathDisplay(src)),
-            Event::Image { url } => {
-                // Ambiguous between Block::Image and Inline::Image; disambiguate
-                // by which kind of frame is currently open.
-                if self.accepts_inline() {
-                    self.push_inline(Inline::Image { url });
-                } else {
-                    self.push_block(Block::Image { url });
-                }
-            }
-            Event::Text(t) => self.push_inline(Inline::Text(t)),
-            Event::StartStrong => self.frames.push(Frame::Strong(Vec::new())),
-            Event::EndStrong => {
-                if let Some(Frame::Strong(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Strong(v));
-                }
-            }
-            Event::StartEmph => self.frames.push(Frame::Emph(Vec::new())),
-            Event::EndEmph => {
-                if let Some(Frame::Emph(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Emph(v));
-                }
-            }
-            Event::StartUnderline => self.frames.push(Frame::Underline(Vec::new())),
-            Event::EndUnderline => {
-                if let Some(Frame::Underline(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Underline(v));
-                }
-            }
-            Event::StartStrike => self.frames.push(Frame::Strike(Vec::new())),
-            Event::EndStrike => {
-                if let Some(Frame::Strike(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Strike(v));
-                }
-            }
-            Event::StartSubscript => self.frames.push(Frame::Subscript(Vec::new())),
-            Event::EndSubscript => {
-                if let Some(Frame::Subscript(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Subscript(v));
-                }
-            }
-            Event::StartSuperscript => self.frames.push(Frame::Superscript(Vec::new())),
-            Event::EndSuperscript => {
-                if let Some(Frame::Superscript(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Superscript(v));
-                }
-            }
-            Event::Code(c) => self.push_inline(Inline::Code(c)),
-            Event::StartLink { url } => self.frames.push(Frame::Link {
-                url,
-                body: Vec::new(),
-            }),
-            Event::EndLink => {
-                if let Some(Frame::Link { url, body }) = self.frames.pop() {
-                    self.push_inline(Inline::Link { url, body });
-                }
-            }
-            Event::LineBreak => self.push_inline(Inline::LineBreak),
-            Event::MathInline(src) => self.push_inline(Inline::MathInline(src)),
-            Event::InlineMathDisplay(src) => self.push_inline(Inline::MathDisplay(src)),
-            Event::StartFootnote => self.frames.push(Frame::Footnote(Vec::new())),
-            Event::EndFootnote => {
-                if let Some(Frame::Footnote(v)) = self.frames.pop() {
-                    self.push_inline(Inline::Footnote(v));
-                }
-            }
-            Event::StartSmallCaps => self.frames.push(Frame::SmallCaps(Vec::new())),
-            Event::EndSmallCaps => {
-                if let Some(Frame::SmallCaps(v)) = self.frames.pop() {
-                    self.push_inline(Inline::SmallCaps(v));
-                }
-            }
-            Event::StartQuoted { double } => self.frames.push(Frame::Quoted {
-                double,
-                body: Vec::new(),
-            }),
-            Event::EndQuoted => {
-                if let Some(Frame::Quoted { double, body }) = self.frames.pop() {
-                    self.push_inline(Inline::Quoted { double, body });
-                }
-            }
-            Event::Raw(text) => {
-                if self.accepts_inline() {
-                    self.push_inline(Inline::Raw(text));
-                } else {
-                    self.push_block(Block::Raw(text));
-                }
-            }
+                tracks,
+                args,
+            } => StartTable {
+                columns,
+                tracks: tracks.map(own),
+                args: args.map(own),
+            },
+            EndTable => EndTable,
+            StartTableRow { kind } => StartTableRow { kind },
+            EndTableRow => EndTableRow,
+            StartTableCell {
+                colspan,
+                rowspan,
+                args,
+            } => StartTableCell {
+                colspan,
+                rowspan,
+                args: args.map(own),
+            },
+            EndTableCell => EndTableCell,
+            StartFigure { content, args } => StartFigure {
+                content,
+                args: args.map(own),
+            },
+            EndFigure => EndFigure,
+            StartCaption => StartCaption,
+            EndCaption => EndCaption,
+            HorizontalRule => HorizontalRule,
+            Image { url, alt, args } => Image {
+                url: own(url),
+                alt: alt.map(own),
+                args: args.map(own),
+            },
+            StartCall { name, args } => StartCall {
+                name: own(name),
+                args: args.map(own),
+            },
+            EndCall => EndCall,
+            Label(s) => Label(own(s)),
+            Comment(s) => Comment(own(s)),
+            Raw(s) => Raw(own(s)),
+            Text(s) => Text(own(s)),
+            StartStrong { call } => StartStrong { call },
+            EndStrong => EndStrong,
+            StartEmph { call } => StartEmph { call },
+            EndEmph => EndEmph,
+            StartUnderline => StartUnderline,
+            EndUnderline => EndUnderline,
+            StartStrike => StartStrike,
+            EndStrike => EndStrike,
+            StartSubscript => StartSubscript,
+            EndSubscript => EndSubscript,
+            StartSuperscript => StartSuperscript,
+            EndSuperscript => EndSuperscript,
+            StartSmallCaps => StartSmallCaps,
+            EndSmallCaps => EndSmallCaps,
+            StartFootnote => StartFootnote,
+            EndFootnote => EndFootnote,
+            Code {
+                lang,
+                content,
+                fence,
+            } => Code {
+                lang: lang.map(own),
+                content: own(content),
+                fence,
+            },
+            StartLink { url, form } => StartLink {
+                url: own(url),
+                form,
+            },
+            EndLink => EndLink,
+            LineBreak => LineBreak,
+            SoftBreak => SoftBreak,
+            Parbreak => Parbreak,
+            MathInline(s) => MathInline(own(s)),
+            MathDisplay(s) => MathDisplay(own(s)),
+            SmartQuote { double } => SmartQuote { double },
+            Shorthand(s) => Shorthand(own(s)),
+            StartRef { target, supplement } => StartRef {
+                target: own(target),
+                supplement,
+            },
+            EndRef => EndRef,
         }
-    }
-
-    fn accepts_inline(&self) -> bool {
-        matches!(
-            self.frames.last(),
-            Some(
-                Frame::Paragraph(_)
-                    | Frame::Heading { .. }
-                    | Frame::DefinitionTerm(_)
-                    | Frame::DefinitionDesc(_)
-                    | Frame::TableCell(_)
-                    | Frame::Caption(_)
-                    | Frame::Strong(_)
-                    | Frame::Emph(_)
-                    | Frame::Underline(_)
-                    | Frame::Strike(_)
-                    | Frame::Subscript(_)
-                    | Frame::Superscript(_)
-                    | Frame::Link { .. }
-                    | Frame::Footnote(_)
-                    | Frame::SmallCaps(_)
-                    | Frame::Quoted { .. }
-            )
-        )
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ast::Span;
+/// Passes constructs on as events.
+pub(crate) struct EventSink<'s, F> {
+    /// The end events of the open constructs.
+    pub ends: &'s mut Vec<Event<'static>>,
+    pub emit: F,
+}
 
-    #[test]
-    fn events_from_doc_roundtrips_through_collect_doc() {
-        let doc = TypstDoc {
-            blocks: vec![
-                Block::Heading {
-                    level: 1,
-                    body: vec![Inline::Text("Title".into())],
-                },
-                Block::Paragraph(vec![
-                    Inline::Strong(vec![Inline::Text("bold".into())]),
-                    Inline::Text(" plain".into()),
-                ]),
-                Block::List {
-                    ordered: false,
-                    items: vec![
-                        vec![Block::Paragraph(vec![Inline::Text("one".into())])],
-                        vec![Block::Paragraph(vec![Inline::Text("two".into())])],
-                    ],
-                },
-            ],
-            span: Span::NONE,
-        };
-        let evs = events_from_doc(&doc);
-        let doc2 = collect_doc(evs);
-        assert_eq!(doc.strip_spans(), doc2.strip_spans());
+impl<F> EventSink<'_, F> {
+    fn start<'a>(&mut self, start: Event<'a>, end: Event<'static>)
+    where
+        F: FnMut(Event<'a>),
+    {
+        self.ends.push(end);
+        (self.emit)(start);
+    }
+}
+
+impl<'a, F: FnMut(Event<'a>)> Sink<'a> for EventSink<'_, F> {
+    fn end(&mut self, _: Span) {
+        if let Some(end) = self.ends.pop() {
+            (self.emit)(end);
+        }
     }
 
-    #[test]
-    fn events_matches_parse_projection() {
-        let input = "= Title\n\nHello *bold* world.\n\n- one\n- two\n";
-        let (doc, _diags) = crate::parse::parse_str(input);
-        let expected = events_from_doc(&doc);
-        let actual: Vec<_> = events_str(input).collect();
-        assert_eq!(expected, actual);
+    fn start_document(&mut self, _: Span) {
+        self.start(Event::StartDocument, Event::EndDocument);
     }
+
+    fn start_paragraph(&mut self, _: Span) {
+        self.start(Event::StartParagraph, Event::EndParagraph);
+    }
+
+    fn start_heading(&mut self, level: usize, _: Span) {
+        self.start(Event::StartHeading { level }, Event::EndHeading);
+    }
+
+    fn start_list(&mut self, ordered: bool, tight: bool, _: Span) {
+        self.start(Event::StartList { ordered, tight }, Event::EndList);
+    }
+
+    fn start_list_item(&mut self, number: Option<u64>, _: Span) {
+        self.start(Event::StartListItem { number }, Event::EndListItem);
+    }
+
+    fn start_definition_list(&mut self, tight: bool, _: Span) {
+        self.start(
+            Event::StartDefinitionList { tight },
+            Event::EndDefinitionList,
+        );
+    }
+
+    fn start_term(&mut self, _: Span) {
+        self.start(Event::StartDefinitionTerm, Event::EndDefinitionTerm);
+    }
+
+    fn start_desc(&mut self, _: Span) {
+        self.start(Event::StartDefinitionDesc, Event::EndDefinitionDesc);
+    }
+
+    fn start_quote(&mut self, args: Option<Cow<'a, str>>, _: Span) {
+        self.start(Event::StartQuote { args }, Event::EndQuote);
+    }
+
+    fn start_table(
+        &mut self,
+        columns: usize,
+        tracks: Option<Cow<'a, str>>,
+        args: Option<Cow<'a, str>>,
+        _: Span,
+    ) {
+        self.start(
+            Event::StartTable {
+                columns,
+                tracks,
+                args,
+            },
+            Event::EndTable,
+        );
+    }
+
+    fn start_table_row(&mut self, kind: RowKind, _: Span) {
+        self.start(Event::StartTableRow { kind }, Event::EndTableRow);
+    }
+
+    fn start_table_cell(
+        &mut self,
+        colspan: usize,
+        rowspan: usize,
+        args: Option<Cow<'a, str>>,
+        _: Span,
+    ) {
+        self.start(
+            Event::StartTableCell {
+                colspan,
+                rowspan,
+                args,
+            },
+            Event::EndTableCell,
+        );
+    }
+
+    fn start_figure(&mut self, content: bool, args: Option<Cow<'a, str>>, _: Span) {
+        self.start(Event::StartFigure { content, args }, Event::EndFigure);
+    }
+
+    fn start_caption(&mut self, _: Span) {
+        self.start(Event::StartCaption, Event::EndCaption);
+    }
+
+    fn start_call(&mut self, name: Cow<'a, str>, args: Option<Cow<'a, str>>, _: Span) {
+        self.start(Event::StartCall { name, args }, Event::EndCall);
+    }
+
+    fn start_strong(&mut self, call: bool, _: Span) {
+        self.start(Event::StartStrong { call }, Event::EndStrong);
+    }
+
+    fn start_emph(&mut self, call: bool, _: Span) {
+        self.start(Event::StartEmph { call }, Event::EndEmph);
+    }
+
+    fn start_underline(&mut self, _: Span) {
+        self.start(Event::StartUnderline, Event::EndUnderline);
+    }
+
+    fn start_strike(&mut self, _: Span) {
+        self.start(Event::StartStrike, Event::EndStrike);
+    }
+
+    fn start_subscript(&mut self, _: Span) {
+        self.start(Event::StartSubscript, Event::EndSubscript);
+    }
+
+    fn start_superscript(&mut self, _: Span) {
+        self.start(Event::StartSuperscript, Event::EndSuperscript);
+    }
+
+    fn start_small_caps(&mut self, _: Span) {
+        self.start(Event::StartSmallCaps, Event::EndSmallCaps);
+    }
+
+    fn start_footnote(&mut self, _: Span) {
+        self.start(Event::StartFootnote, Event::EndFootnote);
+    }
+
+    fn start_link(&mut self, url: Cow<'a, str>, form: LinkForm, _: Span) {
+        self.start(Event::StartLink { url, form }, Event::EndLink);
+    }
+
+    fn start_ref(&mut self, target: Cow<'a, str>, supplement: bool, _: Span) {
+        self.start(Event::StartRef { target, supplement }, Event::EndRef);
+    }
+
+    fn code_block(
+        &mut self,
+        lang: Option<Cow<'a, str>>,
+        content: Cow<'a, str>,
+        fence: usize,
+        _: Span,
+    ) {
+        (self.emit)(Event::CodeBlock {
+            lang,
+            content,
+            fence,
+        });
+    }
+
+    fn list_comment(&mut self, text: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::ListComment(text));
+    }
+
+    fn horizontal_rule(&mut self, _: Span) {
+        (self.emit)(Event::HorizontalRule);
+    }
+
+    fn image(
+        &mut self,
+        url: Cow<'a, str>,
+        alt: Option<Cow<'a, str>>,
+        args: Option<Cow<'a, str>>,
+        _: Span,
+    ) {
+        (self.emit)(Event::Image { url, alt, args });
+    }
+
+    fn label(&mut self, name: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::Label(name));
+    }
+
+    fn comment(&mut self, text: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::Comment(text));
+    }
+
+    fn raw(&mut self, source: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::Raw(source));
+    }
+
+    fn text(&mut self, text: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::Text(text));
+    }
+
+    fn code(&mut self, lang: Option<Cow<'a, str>>, content: Cow<'a, str>, fence: usize, _: Span) {
+        (self.emit)(Event::Code {
+            lang,
+            content,
+            fence,
+        });
+    }
+
+    fn line_break(&mut self, _: Span) {
+        (self.emit)(Event::LineBreak);
+    }
+
+    fn soft_break(&mut self, _: Span) {
+        (self.emit)(Event::SoftBreak);
+    }
+
+    fn parbreak(&mut self, _: Span) {
+        (self.emit)(Event::Parbreak);
+    }
+
+    fn math_inline(&mut self, source: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::MathInline(source));
+    }
+
+    fn math_display(&mut self, source: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::MathDisplay(source));
+    }
+
+    fn smart_quote(&mut self, double: bool, _: Span) {
+        (self.emit)(Event::SmartQuote { double });
+    }
+
+    fn shorthand(&mut self, source: Cow<'a, str>, _: Span) {
+        (self.emit)(Event::Shorthand(source));
+    }
+}
+
+/// Pass an event to a sink. An end event ends whatever is innermost.
+#[cfg(any(feature = "reader-ast", feature = "writer-streaming"))]
+pub(crate) fn feed<'a, S: Sink<'a>>(event: Event<'a>, sink: &mut S) {
+    let span = Span::NONE;
+    match event {
+        Event::StartDocument => sink.start_document(span),
+        Event::StartParagraph => sink.start_paragraph(span),
+        Event::StartHeading { level } => sink.start_heading(level, span),
+        Event::StartList { ordered, tight } => sink.start_list(ordered, tight, span),
+        Event::StartListItem { number } => sink.start_list_item(number, span),
+        Event::StartDefinitionList { tight } => sink.start_definition_list(tight, span),
+        Event::StartDefinitionTerm => sink.start_term(span),
+        Event::StartDefinitionDesc => sink.start_desc(span),
+        Event::StartQuote { args } => sink.start_quote(args, span),
+        Event::StartTable {
+            columns,
+            tracks,
+            args,
+        } => sink.start_table(columns, tracks, args, span),
+        Event::StartTableRow { kind } => sink.start_table_row(kind, span),
+        Event::StartTableCell {
+            colspan,
+            rowspan,
+            args,
+        } => sink.start_table_cell(colspan, rowspan, args, span),
+        Event::StartFigure { content, args } => sink.start_figure(content, args, span),
+        Event::StartCaption => sink.start_caption(span),
+        Event::StartCall { name, args } => sink.start_call(name, args, span),
+        Event::StartStrong { call } => sink.start_strong(call, span),
+        Event::StartEmph { call } => sink.start_emph(call, span),
+        Event::StartUnderline => sink.start_underline(span),
+        Event::StartStrike => sink.start_strike(span),
+        Event::StartSubscript => sink.start_subscript(span),
+        Event::StartSuperscript => sink.start_superscript(span),
+        Event::StartSmallCaps => sink.start_small_caps(span),
+        Event::StartFootnote => sink.start_footnote(span),
+        Event::StartLink { url, form } => sink.start_link(url, form, span),
+        Event::StartRef { target, supplement } => sink.start_ref(target, supplement, span),
+        Event::CodeBlock {
+            lang,
+            content,
+            fence,
+        } => sink.code_block(lang, content, fence, span),
+        Event::ListComment(text) => sink.list_comment(text, span),
+        Event::HorizontalRule => sink.horizontal_rule(span),
+        Event::Image { url, alt, args } => sink.image(url, alt, args, span),
+        Event::Label(name) => sink.label(name, span),
+        Event::Comment(text) => sink.comment(text, span),
+        Event::Raw(source) => sink.raw(source, span),
+        Event::Text(text) => sink.text(text, span),
+        Event::Code {
+            lang,
+            content,
+            fence,
+        } => sink.code(lang, content, fence, span),
+        Event::LineBreak => sink.line_break(span),
+        Event::SoftBreak => sink.soft_break(span),
+        Event::Parbreak => sink.parbreak(span),
+        Event::MathInline(source) => sink.math_inline(source, span),
+        Event::MathDisplay(source) => sink.math_display(source, span),
+        Event::SmartQuote { double } => sink.smart_quote(double, span),
+        Event::Shorthand(source) => sink.shorthand(source, span),
+        Event::EndDocument
+        | Event::EndParagraph
+        | Event::EndHeading
+        | Event::EndList
+        | Event::EndListItem
+        | Event::EndDefinitionList
+        | Event::EndDefinitionTerm
+        | Event::EndDefinitionDesc
+        | Event::EndQuote
+        | Event::EndTable
+        | Event::EndTableRow
+        | Event::EndTableCell
+        | Event::EndFigure
+        | Event::EndCaption
+        | Event::EndCall
+        | Event::EndStrong
+        | Event::EndEmph
+        | Event::EndUnderline
+        | Event::EndStrike
+        | Event::EndSubscript
+        | Event::EndSuperscript
+        | Event::EndSmallCaps
+        | Event::EndFootnote
+        | Event::EndLink
+        | Event::EndRef => sink.end(span),
+    }
+}
+
+/// Iterator over the events of a Typst document.
+#[cfg(feature = "reader-streaming")]
+pub struct EventIter<'a> {
+    walker: Walker<'a>,
+    queue: VecDeque<Event<'a>>,
+    ends: Vec<Event<'static>>,
+}
+
+#[cfg(feature = "reader-streaming")]
+impl<'a> EventIter<'a> {
+    pub(crate) fn new(walker: Walker<'a>) -> Self {
+        EventIter {
+            walker,
+            queue: VecDeque::new(),
+            ends: Vec::new(),
+        }
+    }
+}
+
+#[cfg(feature = "reader-streaming")]
+impl<'a> Iterator for EventIter<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        loop {
+            if let Some(event) = self.queue.pop_front() {
+                return Some(event);
+            }
+            let queue = &mut self.queue;
+            let mut sink = EventSink {
+                ends: &mut self.ends,
+                emit: |event| queue.push_back(event),
+            };
+            if !self.walker.step(&mut sink) {
+                return None;
+            }
+        }
+    }
+}
+
+/// Events of `input`.
+#[cfg(feature = "reader-streaming")]
+pub fn events_str(input: &str) -> EventIter<'_> {
+    EventIter::new(Walker::new(input))
+}
+
+/// The events of an existing AST; equal to those of the source it was parsed
+/// from.
+pub fn events_from_doc(doc: &TypstDoc) -> Vec<Event<'_>> {
+    let mut events = Vec::new();
+    let mut sink = EventSink {
+        ends: &mut Vec::new(),
+        emit: |event| events.push(event),
+    };
+    visit(doc, &mut sink);
+    events
+}
+
+/// Build an AST, without spans, from events. Constructs left open are closed
+/// at the end; an end event that closes nothing is ignored.
+#[cfg(feature = "reader-ast")]
+pub fn collect_doc<'a>(events: impl IntoIterator<Item = Event<'a>>) -> TypstDoc {
+    let mut builder = TreeBuilder::default();
+    for event in events {
+        feed(event, &mut builder);
+    }
+    builder.finish()
 }

@@ -1,0 +1,4 @@
+{
+  "description": "A line break at the end of emphasis goes after it",
+  "output_contains": ["*a*\\\nb"]
+}

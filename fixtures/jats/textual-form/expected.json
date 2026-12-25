@@ -1,0 +1,9 @@
+{
+  "description": "a formula with neither TeX nor MathML keeps its alternatives as nodes",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": {"jats:tag": "disp-formula"}, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "div", "props": {"jats:tag": "alternatives"}, "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "image", "props": {"url": "e.png"} },
+    { "path": "/0/0/0/1", "kind": "div", "props": {"jats:tag": "textual-form"}, "children_count": 2 }
+  ]
+}

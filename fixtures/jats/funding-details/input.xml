@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><article-meta><funding-group><award-group><funding-source>Example Fund</funding-source><award-id>1</award-id><award-name>Prize</award-name><award-desc>For proofs</award-desc><principal-award-recipient>A. Body</principal-award-recipient><principal-investigator>B. Body</principal-investigator></award-group><funding-statement>Funded.</funding-statement></funding-group></article-meta></front>
+  <body><p>Body.</p></body>
+</article>

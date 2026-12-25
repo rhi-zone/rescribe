@@ -1,7 +1,8 @@
 {
-  "description": "Djot $$`...`$$ display math becomes math:display node",
+  "description": "Display math: $$ before a verbatim span",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",   "kind": "paragraph" },
-    { "path": "/0/0", "kind": "math:display" }
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "math_display", "props": { "math:source": "x^2 + y^2 = z^2", "math:format": "latex" } }
   ]
 }

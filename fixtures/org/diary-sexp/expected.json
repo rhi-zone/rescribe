@@ -1,0 +1,7 @@
+{
+  "description": "A diary sexp at the start of a line is kept as raw Org",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "org", "content": "%%(org-anniversary 1956 5 14) Birthday" } }
+  ]
+}

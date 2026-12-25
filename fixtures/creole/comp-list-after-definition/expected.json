@@ -1,0 +1,9 @@
+{
+  "description": "A list directly after a definition ends the definition list",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 2 },
+    { "path": "/1", "kind": "list", "children_count": 1 },
+    { "path": "/1/0/0", "kind": "paragraph" }
+  ]
+}

@@ -1,5 +1,9 @@
 {
-  "description": "Blocks nested 6+ levels deep must not panic; parsed gracefully",
+  "description": "Quote blocks nested by delimiters of different lengths",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0/0/0/0/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0/0/0/0/0/0/0", "kind": "text", "props": { "content": "deeply nested content" } }
+  ]
 }

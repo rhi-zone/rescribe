@@ -1,0 +1,9 @@
+{
+  "description": "A byte order mark before the settings is not part of them",
+  "category": "rare",
+  "metadata": { "title": "My Book" },
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "markua" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

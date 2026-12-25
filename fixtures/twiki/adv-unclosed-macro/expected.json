@@ -1,0 +1,9 @@
+{
+  "description": "A variable that never closes is text and does not hide the blocks after it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "%SEARCH{ x" } },
+    { "path": "/1", "kind": "table" }
+  ]
+}

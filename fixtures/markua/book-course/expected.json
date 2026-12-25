@@ -1,0 +1,11 @@
+{
+  "description": "{book} and {course} limit blocks to an output, and the only attribute a span",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "book" }, "children_count": 1 },
+    { "path": "/1", "kind": "div", "props": { "class": "course" }, "children_count": 2 },
+    { "path": "/1/1", "kind": "list" },
+    { "path": "/2/1", "kind": "span", "props": { "markua:attributes": "only: book, course" } },
+    { "path": "/2/1/0", "kind": "text", "props": { "content": "to both formats" } }
+  ]
+}

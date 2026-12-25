@@ -3,8 +3,8 @@
 //! XWiki roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with XWiki-compatible constructs,
-//! emits them to XWiki text via rescribe-write-xwiki, parses them back
-//! via rescribe-read-xwiki, and asserts that text content is preserved.
+//! emits them with `xwiki::rescribe::emit`, parses them back with
+//! `xwiki::rescribe::parse`, and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -165,7 +165,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
 
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
-    let Ok(emit_result) = rescribe_write_xwiki::emit(&doc) else {
+    let Ok(emit_result) = xwiki::rescribe::emit(&doc) else {
         return;
     };
     let _xwiki_for_debug = std::str::from_utf8(&emit_result.value)
@@ -175,7 +175,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(xwiki_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_xwiki::parse(xwiki_str) else {
+    let Ok(parse_result) = xwiki::rescribe::parse(xwiki_str) else {
         return;
     };
 

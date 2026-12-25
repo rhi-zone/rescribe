@@ -1,0 +1,10 @@
+{
+  "description": "A cell continues over a line end",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_cell", "children_count": 3 },
+    { "path": "/0/0/0/1", "kind": "line_break" },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

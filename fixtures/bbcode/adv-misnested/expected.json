@@ -1,0 +1,10 @@
+{
+  "description": "The inner of two misnested tags is ended and started again",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "2" } },
+    { "path": "/0/1", "kind": "emphasis" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "3" } }
+  ]
+}

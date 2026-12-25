@@ -1,88 +1,92 @@
-//! Djot tokenizer, AST, and builder.
+//! Djot parser and writer.
 //!
-//! A standalone crate with **no rescribe dependency by default** — usable
-//! as a general Rust Djot library. The optional `rescribe` feature (default
-//! off) adds `crate::rescribe::{parse, emit}`, a thin adapter that
-//! translates `DjotDoc` to and from rescribe's `Document` IR.
+//! The syntax is that of the [Djot syntax reference][spec]. Where that leaves
+//! something open, the crate follows [djot.js], except that:
 //!
-//! # API layers
+//! - Only a blank line or a line with another number of `#` ends a heading.
+//!   In djot.js any block does, but the reference names only the blank line.
+//! - Cells of a table's separator line can be padded, as in `| --- |`. Tables
+//!   are commonly written that way, and pandoc reads them so.
+//! - A second caption is a paragraph. In djot.js it replaces the first, which
+//!   loses text.
+//! - `{%` and `%}` on lines of their own, with unindented text between them,
+//!   are a comment. In djot.js they are text, but the reference lets comments
+//!   in a paragraph span lines.
+//! - Letters that are no well-formed roman numeral, as in `mild.`, are not a
+//!   list marker. In djot.js that is 1449.
 //!
-//! `DjotDoc` implements four of the five shared `rescribe-format-api`
-//! traits — `Emit`, `Events`, `StreamingParse`, `StreamingWrite`:
+//! In these cases djot.js departs from the reference, which the crate follows:
+//! an unindented line ends a caption, link text can contain brackets, a
+//! footnote reference can start a superscript, blanks can follow a reference
+//! definition, and a caption without a table is text.
 //!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, StreamingParse, StreamingWrite};
+//! [`DjotDoc`] implements the five traits of `rescribe-format-api`:
 //!
-//! // Streaming reader
-//! let it: EventIter = DjotDoc::events(input); // input: &[u8]
+//! ```no_run
+//! use djot_fmt::{DjotDoc, Emit, Events, OwnedEvent, Parse, StreamingParse, StreamingWrite};
 //!
-//! // Batch reader — chunk-driven
-//! let mut p = DjotDoc::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
+//! let input = b"# Hello\n\nA _paragraph_.\n";
 //!
-//! // Builder writer
-//! let bytes: Vec<u8> = doc.emit();
+//! // Whole documents
+//! let (doc, diagnostics) = DjotDoc::parse(input);
+//! let bytes = doc.emit();
 //!
-//! // Streaming writer
-//! let mut w = DjotDoc::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish();
+//! // Events, parsed as they are asked for
+//! let mut writer = DjotDoc::writer(Vec::new());
+//! for event in DjotDoc::events(input) {
+//!     writer.write_event(event);
+//! }
+//! let bytes = writer.finish();
+//!
+//! // Input in chunks
+//! let mut parser = DjotDoc::streaming_parser(|event: OwnedEvent| println!("{event:?}"));
+//! parser.feed(input);
+//! parser.finish();
 //! ```
 //!
-//! `Parse` (`DjotDoc::parse(&[u8])`) is also implemented, but its native
-//! parser (`parse::parse_str`) takes `&str`, not `&[u8]` — like
-//! `commonmark-fmt`, the trait impl UTF-8-decodes internally (producing a
-//! `Warning` diagnostic and an empty document on invalid UTF-8) and
-//! delegates to it. `parse_str`/`events_str` remain public, documented
-//! entry points alongside the trait (str input, no UTF-8 check needed) —
-//! they are not redundant duplicates of the trait methods, which take
-//! `&[u8]`.
+//! The AST records which of several equivalent spellings the source used, so
+//! that parsing what was written gives the same AST, apart from spans.
 //!
-//! # Round-trip
+//! Spans are byte ranges of the input and include an element's delimiters and
+//! attributes. Containers nested more than 256 deep, counting a list and its
+//! item separately, are read as text and reported.
 //!
-//! For well-formed documents: `parse_str(emit(parse_str(input).0)).0.strip_spans()`
-//! should equal `parse_str(input).0.strip_spans()`. Verified by the roundtrip
-//! fuzz harness.
+//! Invalid UTF-8 is replaced with U+FFFD. The `rescribe` feature adds
+//! conversion to and from rescribe's document model.
+//!
+//! [spec]: https://htmlpreview.github.io/?https://github.com/jgm/djot/blob/master/doc/syntax.html
+//! [djot.js]: https://github.com/jgm/djot.js
 
 mod ast;
+mod attr;
 pub mod batch;
+mod block;
 mod emit;
 mod events;
+mod inline;
 mod parse;
+mod refs;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
+mod sink;
 pub mod writer;
 
-// ── Public re-exports ─────────────────────────────────────────────────────────
-
 pub use ast::{
-    Alignment, Attr, Block, BulletStyle, DefItem, Diagnostic, DjotDoc, FootnoteDef, Inline,
-    LinkDef, ListItem, ListKind, OrderedDelimiter, OrderedStyle, Span, TableCell, TableRow,
+    Alignment, Attr, Block, BulletStyle, DefItem, Diagnostic, DjotDoc, Fence, FenceMarker,
+    FootnoteDef, Inline, LinkDef, LinkTarget, ListItem, ListKind, OrderedDelimiter, OrderedStyle,
+    QuoteKind, Severity, SmartPunct, Span, TableCell, TableRow, ThematicMarker,
 };
 pub use batch::{BatchParser, BatchSink, StreamingParser};
 pub use events::{Event, EventIter, EventOwned, OwnedEvent};
 pub use parse::parse_str;
+pub use refs::References;
 pub use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
 pub use writer::Writer;
 
-/// Return a streaming event iterator over the parsed document.
-///
-/// Parses the input first, then walks the AST yielding owned events.
-/// For details on the event types, see [`EventOwned`]. Documented separate
-/// entry point alongside [`Events::events`](rescribe_format_api::Events::events):
-/// takes `&str` (no UTF-8 check), where the trait method takes `&[u8]`.
+/// Iterate over the events of a document given as text.
 pub fn events_str(input: &str) -> EventIter<'_> {
-    EventIter::new(input)
+    EventIter::new(input.into())
 }
-
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `DjotDoc` implements the shared API-mode traits directly — no parallel
-// free functions (`djot_fmt::parse(&[u8])`, `djot_fmt::emit(..)`, ...) exist
-// alongside them. `parse_str`/`events_str` above stay public because they
-// have a materially different contract (str vs bytes), matching
-// `commonmark-fmt`'s precedent.
 
 impl Parse for DjotDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
@@ -92,7 +96,7 @@ impl Parse for DjotDoc {
 
 impl Emit for DjotDoc {
     fn emit(&self) -> Vec<u8> {
-        emit::emit(self).into_bytes()
+        emit::emit(self)
     }
 }
 
@@ -100,16 +104,8 @@ impl Events for DjotDoc {
     type Event<'a> = Event<'a>;
     type EventIter<'a> = EventIter<'a>;
 
-    /// Invalid UTF-8 input yields an iterator over an empty document
-    /// (`StartDocument`/`EndDocument` only), mirroring `commonmark-fmt`'s
-    /// handling of the same case — the trait's `events()` is infallible by
-    /// contract. Callers that need to distinguish "empty document" from
-    /// "invalid UTF-8" should use [`events_str`] directly.
     fn events(input: &[u8]) -> EventIter<'_> {
-        match std::str::from_utf8(input) {
-            Ok(s) => EventIter::new(s),
-            Err(_) => EventIter::new(""),
-        }
+        EventIter::new(String::from_utf8_lossy(input))
     }
 }
 
@@ -127,47 +123,5 @@ impl StreamingWrite for DjotDoc {
 
     fn writer<W: std::io::Write>(sink: W) -> Writer<W> {
         Writer::new(sink)
-    }
-}
-
-#[cfg(test)]
-mod smoke {
-    use super::*;
-    #[test]
-    fn smoke_roundtrip() {
-        let input = "# Hello *World*\n\nHere's a paragraph with _emphasis_, *strong*, and `code`.\n\n- Item one\n- Item two\n\n1. First\n2. Second\n\n> A blockquote\n\n```rust\nfn main() {}\n```\n\nHere is a footnote.[^fn1]\n\n[^fn1]: The footnote content.\n\n[link]: https://example.com\n";
-        let (doc, diags) = parse::parse_str(input);
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert!(
-            doc.blocks.len() >= 6,
-            "expected >=6 blocks, got {}",
-            doc.blocks.len()
-        );
-        assert_eq!(doc.footnotes.len(), 1);
-        assert_eq!(doc.link_defs.len(), 1);
-        let emitted = emit::emit(&doc);
-        let (doc2, _) = parse::parse_str(&emitted);
-        assert_eq!(doc.strip_spans(), doc2.strip_spans(), "roundtrip mismatch");
-    }
-    #[test]
-    fn smoke_events() {
-        let input = "# Hello\n\nA paragraph.\n";
-        let evts: Vec<_> = events_str(input).collect();
-        assert!(!evts.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod debug_e2e {
-    use super::*;
-    #[test]
-    fn debug_e2e_rich() {
-        let input = "# Rich Document\n\n::: note\nThis div contains a [styled]{.highlight} span and inline math $`x^2`$.\n:::\n\n## References\n\nSee [example site](https://example.com) for more.\n\nDefinition list:\n\n: Term One\n  :: First definition with _emphasis_.\n\n: Term Two\n  :: Second definition.\n\nFootnote reference.[^ref]\n\n[^ref]: The reference content.\n";
-        let (doc, diags) = parse::parse_str(input);
-        for (i, b) in doc.blocks.iter().enumerate() {
-            eprintln!("{i}: {:?}", std::mem::discriminant(b));
-        }
-        eprintln!("footnotes: {}", doc.footnotes.len());
-        eprintln!("diags: {diags:?}");
     }
 }

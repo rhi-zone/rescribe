@@ -1,176 +1,289 @@
-//! Streaming event types and iterator for OPML documents.
-//!
-//! OPML is well-nested XML (no HTML5-style tree-construction quirks), so
-//! `EventIter` wraps `quick_xml::Reader` *directly* and pulls one token at a
-//! time from the input slice — it never materializes an `OpmlDoc`. This is a
-//! true independent implementation of the reader, not a walk over `parse()`'s
-//! output.
-//!
-//! Unlike a generic-XML event stream, these events carry OPML's own
-//! vocabulary (`StartOutline`/`EndOutline`, `HeadField`, ...) rather than
-//! bare `StartElement`/`EndElement` — a consumer that only cares about "give
-//! me the outline tree as it streams by" (e.g. an incremental feed-list
-//! importer) never has to know OPML is XML at all.
+//! The event vocabulary and the pull reader.
 
 use std::borrow::Cow;
 
-use quick_xml::Reader;
-use quick_xml::events::Event as XmlEvent;
+use crate::ast::{AttrValue, Diagnostic, LeafKind, OpmlDoc, OwnedAttrs, Span};
+use crate::emit::{DocVisitor, walk_doc};
+use crate::encoding::{Utf16, Window};
+use crate::node::Visitor;
+use crate::structure::{Kind, Structure};
+use crate::xml::{Attrs, Cursor, Token, warn_unclosed};
 
-use crate::ast::{Diagnostic, Span};
-
-/// A streaming OPML event.
-#[derive(Debug, PartialEq)]
+/// A piece of an OPML document. Every start event is followed by its end event,
+/// also for a self-closing tag and for an element the input never closes.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event<'a> {
     Decl {
         version: Cow<'a, str>,
         encoding: Option<Cow<'a, str>>,
         standalone: Option<Cow<'a, str>>,
     },
-    /// `<opml version="...">` — start of the document.
     StartOpml {
-        version: Cow<'a, str>,
+        attrs: Attributes<'a>,
+        self_closing: bool,
     },
     EndOpml,
-    StartHead,
-    /// One `<head>` child element, delivered as a single event once its
-    /// closing tag is seen (`name` is the local element name — `title`,
-    /// `ownerName`, or any element outside the fixed OPML 2.0 set).
-    HeadField {
-        name: Cow<'a, str>,
-        value: Cow<'a, str>,
+    StartHead {
+        attrs: Attributes<'a>,
+        self_closing: bool,
     },
     EndHead,
-    StartBody,
-    /// `<outline ...>` with children (or an explicit empty `<outline>
-    /// </outline>` pair) — always paired with a later `EndOutline`.
-    /// Attribute values are `Cow::Borrowed` when the source had no
-    /// character references to unescape, `Cow::Owned` otherwise (same
-    /// zero-copy-where-possible rule `quick_xml`'s own `unescape_value()`
-    /// follows).
-    StartOutline {
-        attrs: Vec<(String, Cow<'a, str>)>,
-    },
-    EndOutline,
-    /// A self-closing `<outline .../>` with no children — delivered as one
-    /// event (not a `StartOutline`/`EndOutline` pair) so a streaming writer
-    /// can reproduce the exact self-closing source form. See
-    /// [`crate::ast::Outline::self_closing`].
-    EmptyOutline {
-        attrs: Vec<(String, Cow<'a, str>)>,
+    StartBody {
+        attrs: Attributes<'a>,
+        self_closing: bool,
     },
     EndBody,
+    StartOutline {
+        attrs: Attributes<'a>,
+        self_closing: bool,
+    },
+    EndOutline,
+    /// Any other element, such as a field in `<head>`.
+    StartElement {
+        name: Cow<'a, str>,
+        attrs: Attributes<'a>,
+        self_closing: bool,
+    },
+    EndElement,
+    Text(Cow<'a, str>),
+    CData(Cow<'a, str>),
+    Comment(Cow<'a, str>),
+    /// The inside of `<?...?>`, starting with the target.
+    Pi(Cow<'a, str>),
+    /// What follows `<!DOCTYPE`.
+    Doctype(Cow<'a, str>),
+    /// A reference to an entity whose text isn't known: the name in `&name;`.
+    EntityRef(Cow<'a, str>),
 }
 
-/// Owned event (all `Cow` fields are `Cow::Owned`).
+/// Names and values in source order.
+pub type Attributes<'a> = Vec<(Cow<'a, str>, AttrValue<'a>)>;
+
 pub type OwnedEvent = Event<'static>;
 
 impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
+        fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+            Cow::Owned(s.into_owned())
+        }
+        fn own_attrs(attrs: Attrs<'_>) -> Attrs<'static> {
+            attrs
+                .into_iter()
+                .map(|(k, v)| (own(k), v.into_owned()))
+                .collect()
+        }
         match self {
             Event::Decl {
                 version,
                 encoding,
                 standalone,
             } => Event::Decl {
-                version: Cow::Owned(version.into_owned()),
-                encoding: encoding.map(|e| Cow::Owned(e.into_owned())),
-                standalone: standalone.map(|s| Cow::Owned(s.into_owned())),
+                version: own(version),
+                encoding: encoding.map(own),
+                standalone: standalone.map(own),
             },
-            Event::StartOpml { version } => Event::StartOpml {
-                version: Cow::Owned(version.into_owned()),
-            },
+            Event::StartOpml {
+                attrs,
+                self_closing,
+            } => start(Kind::Opml, "".into(), own_attrs(attrs), self_closing),
+            Event::StartHead {
+                attrs,
+                self_closing,
+            } => start(Kind::Head, "".into(), own_attrs(attrs), self_closing),
+            Event::StartBody {
+                attrs,
+                self_closing,
+            } => start(Kind::Body, "".into(), own_attrs(attrs), self_closing),
+            Event::StartOutline {
+                attrs,
+                self_closing,
+            } => start(Kind::Outline, "".into(), own_attrs(attrs), self_closing),
+            Event::StartElement {
+                name,
+                attrs,
+                self_closing,
+            } => start(Kind::Other, own(name), own_attrs(attrs), self_closing),
             Event::EndOpml => Event::EndOpml,
-            Event::StartHead => Event::StartHead,
-            Event::HeadField { name, value } => Event::HeadField {
-                name: Cow::Owned(name.into_owned()),
-                value: Cow::Owned(value.into_owned()),
-            },
             Event::EndHead => Event::EndHead,
-            Event::StartBody => Event::StartBody,
-            Event::StartOutline { attrs } => Event::StartOutline {
-                attrs: attrs
-                    .into_iter()
-                    .map(|(k, v)| (k, Cow::Owned(v.into_owned())))
-                    .collect(),
-            },
-            Event::EndOutline => Event::EndOutline,
-            Event::EmptyOutline { attrs } => Event::EmptyOutline {
-                attrs: attrs
-                    .into_iter()
-                    .map(|(k, v)| (k, Cow::Owned(v.into_owned())))
-                    .collect(),
-            },
             Event::EndBody => Event::EndBody,
+            Event::EndOutline => Event::EndOutline,
+            Event::EndElement => Event::EndElement,
+            Event::Text(s) => Event::Text(own(s)),
+            Event::CData(s) => Event::CData(own(s)),
+            Event::Comment(s) => Event::Comment(own(s)),
+            Event::Pi(s) => Event::Pi(own(s)),
+            Event::Doctype(s) => Event::Doctype(own(s)),
+            Event::EntityRef(s) => Event::EntityRef(own(s)),
         }
     }
 }
 
-/// A streaming iterator over OPML events, produced by [`crate::events()`].
-///
-/// Holds the `quick_xml::Reader` directly: `next()` advances the reader by
-/// one or more raw XML tokens per call (a `<head>` child element consumes
-/// its Start/Text/End run in one `next()` call so the domain event carries
-/// its complete text value — this is still O(1) tokens of lookahead, not
-/// tree-building).
+fn start<'a>(kind: Kind, name: Cow<'a, str>, attrs: Attrs<'a>, self_closing: bool) -> Event<'a> {
+    match kind {
+        Kind::Opml => Event::StartOpml {
+            attrs,
+            self_closing,
+        },
+        Kind::Head => Event::StartHead {
+            attrs,
+            self_closing,
+        },
+        Kind::Body => Event::StartBody {
+            attrs,
+            self_closing,
+        },
+        Kind::Outline => Event::StartOutline {
+            attrs,
+            self_closing,
+        },
+        Kind::Other => Event::StartElement {
+            name,
+            attrs,
+            self_closing,
+        },
+    }
+}
+
+fn end(kind: Kind) -> Event<'static> {
+    match kind {
+        Kind::Opml => Event::EndOpml,
+        Kind::Head => Event::EndHead,
+        Kind::Body => Event::EndBody,
+        Kind::Outline => Event::EndOutline,
+        Kind::Other => Event::EndElement,
+    }
+}
+
+fn leaf(kind: LeafKind, content: Cow<'_, str>) -> Event<'_> {
+    match kind {
+        LeafKind::Text => Event::Text(content),
+        LeafKind::CData => Event::CData(content),
+        LeafKind::Comment => Event::Comment(content),
+        LeafKind::Pi => Event::Pi(content),
+        LeafKind::Doctype => Event::Doctype(content),
+        LeafKind::EntityRef => Event::EntityRef(content),
+    }
+}
+
+/// The state behind both event readers.
+#[derive(Debug, Default)]
+pub(crate) struct EventReader {
+    pub(crate) cursor: Cursor,
+    structure: Structure,
+    /// How many elements are still to be closed before reading on.
+    closing: usize,
+    complete: bool,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
+impl EventReader {
+    /// The next event, or `None` if `window` doesn't hold all of it. See
+    /// [`Cursor::next`].
+    pub(crate) fn next<'a>(&mut self, window: Window<'a>) -> Option<Event<'a>> {
+        if self.closing > 0 {
+            self.closing -= 1;
+            return self.structure.nesting.pop().map(end);
+        }
+        let next = self.cursor.next(
+            window,
+            self.structure.in_layout(),
+            &self.structure.nesting,
+            &mut self.diagnostics,
+        );
+        match next {
+            Some((token, span)) => Some(self.event(token, span)),
+            None if window.eof && !self.complete => {
+                self.complete = true;
+                self.close(self.structure.nesting.depth(), self.cursor.pos());
+                self.structure
+                    .check_complete(self.cursor.pos(), &mut self.diagnostics);
+                self.next(window)
+            }
+            None => None,
+        }
+    }
+
+    fn event<'a>(&mut self, token: Token<'a>, span: Span) -> Event<'a> {
+        match token {
+            Token::Decl {
+                version,
+                encoding,
+                standalone,
+            } => Event::Decl {
+                version,
+                encoding,
+                standalone,
+            },
+            Token::Start {
+                raw_name,
+                name,
+                attrs,
+                self_closing,
+            } => {
+                self.closing = usize::from(self_closing);
+                let kind = self
+                    .structure
+                    .open(raw_name, &attrs, span, &mut self.diagnostics);
+                start(kind, name, attrs, self_closing)
+            }
+            Token::End { raw_name } => {
+                // The end tag itself closes the last of these properly.
+                let count = self.structure.nesting.closed_by(raw_name) - 1;
+                let kind = self.structure.nesting.pop();
+                self.close(count, span.start);
+                end(kind.unwrap_or(Kind::Other))
+            }
+            Token::Leaf(kind, content) => leaf(kind, content),
+        }
+    }
+
+    /// Have the next `count` events close elements that have no end tag.
+    fn close(&mut self, count: usize, at: usize) {
+        self.closing = count;
+        for _ in 0..count {
+            warn_unclosed(&mut self.diagnostics, at);
+        }
+    }
+}
+
+/// Pull iterator over the events of an input that is all in memory. Text and
+/// attributes borrow from the input unless they contain references, or the input
+/// isn't in UTF-8.
 pub struct EventIter<'a> {
-    reader: Reader<&'a [u8]>,
-    buf: Vec<u8>,
-    done: bool,
-    diagnostics: Vec<Diagnostic>,
-    in_opml: bool,
-    in_head: bool,
-    in_body: bool,
-    outline_depth: u32,
-    pending: std::collections::VecDeque<OwnedEvent>,
+    source: Source<'a>,
+    reader: EventReader,
+}
+
+enum Source<'a> {
+    Bytes(&'a [u8]),
+    Utf16 {
+        rest: &'a [u8],
+        decoder: Utf16,
+        /// Converted, but not read yet.
+        window: Vec<u8>,
+        eof: bool,
+    },
 }
 
 impl<'a> EventIter<'a> {
     pub fn new(input: &'a [u8]) -> Self {
-        let mut reader = Reader::from_reader(input);
-        reader.config_mut().trim_text(true);
         EventIter {
-            reader,
-            buf: Vec::new(),
-            done: false,
-            diagnostics: Vec::new(),
-            in_opml: false,
-            in_head: false,
-            in_body: false,
-            outline_depth: 0,
-            pending: std::collections::VecDeque::new(),
+            source: match Utf16::detect(input) {
+                Some(decoder) => Source::Utf16 {
+                    rest: input,
+                    decoder,
+                    window: Vec::new(),
+                    eof: false,
+                },
+                None => Source::Bytes(input),
+            },
+            reader: EventReader::default(),
         }
     }
 
+    /// Problems found so far.
     pub fn diagnostics(&self) -> &[Diagnostic] {
-        &self.diagnostics
-    }
-
-    fn finalize(&mut self) -> Option<OwnedEvent> {
-        self.done = true;
-        while self.outline_depth > 0 {
-            self.outline_depth -= 1;
-            self.diagnostics.push(Diagnostic {
-                message: "unclosed element <outline>".to_string(),
-                span: Span::NONE,
-                severity: rescribe_format_api::Severity::Warning,
-                code: "",
-            });
-            self.pending.push_back(Event::EndOutline);
-        }
-        if self.in_head {
-            self.in_head = false;
-            self.pending.push_back(Event::EndHead);
-        }
-        if self.in_body {
-            self.in_body = false;
-            self.pending.push_back(Event::EndBody);
-        }
-        if self.in_opml {
-            self.in_opml = false;
-            self.pending.push_back(Event::EndOpml);
-        }
-        self.pending.pop_front()
+        &self.reader.diagnostics
     }
 }
 
@@ -178,350 +291,128 @@ impl<'a> Iterator for EventIter<'a> {
     type Item = Event<'a>;
 
     fn next(&mut self) -> Option<Event<'a>> {
-        if let Some(ev) = self.pending.pop_front() {
-            return Some(ev.into_owned());
-        }
-        if self.done {
-            return None;
-        }
-
-        loop {
-            self.buf.clear();
-            match self.reader.read_event_into(&mut self.buf) {
-                Ok(XmlEvent::Decl(decl)) => {
-                    let version = decl
-                        .version()
-                        .map(|v| String::from_utf8_lossy(&v).into_owned())
-                        .unwrap_or_else(|_| "1.0".to_string());
-                    let encoding = decl
-                        .encoding()
-                        .and_then(|e| e.ok())
-                        .map(|e| String::from_utf8_lossy(&e).into_owned());
-                    let standalone = decl
-                        .standalone()
-                        .and_then(|s| s.ok())
-                        .map(|s| String::from_utf8_lossy(&s).into_owned());
-                    return Some(Event::Decl {
-                        version: Cow::Owned(version),
-                        encoding: encoding.map(Cow::Owned),
-                        standalone: standalone.map(Cow::Owned),
-                    });
-                }
-                Ok(XmlEvent::Start(e)) => {
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-                    match name.as_str() {
-                        "opml" => {
-                            self.in_opml = true;
-                            let version =
-                                attr_value(&e, "version").unwrap_or_else(|| "2.0".to_string());
-                            return Some(Event::StartOpml {
-                                version: Cow::Owned(version),
-                            });
-                        }
-                        "head" if !self.in_head => {
-                            self.in_head = true;
-                            return Some(Event::StartHead);
-                        }
-                        "body" if !self.in_body => {
-                            self.in_body = true;
-                            return Some(Event::StartBody);
-                        }
-                        "outline" if self.in_body => {
-                            self.outline_depth += 1;
-                            let attrs = read_attrs_owned(&e);
-                            return Some(Event::StartOutline { attrs });
-                        }
-                        other if self.in_head => {
-                            // Pull this head child's complete text content in
-                            // one extra reader call — bounded lookahead, not
-                            // tree building.
-                            let field_name = other.to_string();
-                            let value = match self.reader.read_text(e.to_end().name()) {
-                                Ok(t) => t.into_owned(),
-                                Err(err) => {
-                                    self.diagnostics.push(Diagnostic {
-                                        message: format!(
-                                            "XML parse error reading <{field_name}>: {err}"
-                                        ),
-                                        span: Span::NONE,
-                                        severity: rescribe_format_api::Severity::Warning,
-                                        code: "",
-                                    });
-                                    String::new()
-                                }
-                            };
-                            return Some(Event::HeadField {
-                                name: Cow::Owned(field_name),
-                                value: Cow::Owned(value),
-                            });
-                        }
-                        _ => continue,
-                    }
-                }
-                Ok(XmlEvent::Empty(e)) => {
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-                    match name.as_str() {
-                        "outline" if self.in_body => {
-                            let attrs = read_attrs_owned(&e);
-                            return Some(Event::EmptyOutline { attrs });
-                        }
-                        other if self.in_head => {
-                            return Some(Event::HeadField {
-                                name: Cow::Owned(other.to_string()),
-                                value: Cow::Owned(String::new()),
-                            });
-                        }
-                        _ => continue,
-                    }
-                }
-                Ok(XmlEvent::End(e)) => {
-                    let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
-                    match name.as_str() {
-                        "opml" => {
-                            self.in_opml = false;
-                            return Some(Event::EndOpml);
-                        }
-                        "head" => {
-                            self.in_head = false;
-                            return Some(Event::EndHead);
-                        }
-                        "body" => {
-                            self.in_body = false;
-                            return Some(Event::EndBody);
-                        }
-                        "outline" => {
-                            if self.outline_depth > 0 {
-                                self.outline_depth -= 1;
-                            }
-                            return Some(Event::EndOutline);
-                        }
-                        _ => continue,
-                    }
-                }
-                Ok(XmlEvent::Text(_)) => continue,
-                Ok(XmlEvent::Eof) => return self.finalize(),
-                Ok(_) => continue, // Comments/PIs/CData/DocType: not modeled; see ast.rs docs.
-                Err(e) => {
-                    self.diagnostics.push(Diagnostic {
-                        message: format!("XML parse error: {e}"),
-                        span: Span::NONE,
-                        severity: rescribe_format_api::Severity::Warning,
-                        code: "",
-                    });
-                    return self.finalize();
-                }
+        let (rest, decoder, window, eof) = match &mut self.source {
+            Source::Bytes(bytes) => {
+                return self.reader.next(Window::whole(bytes));
             }
-        }
-    }
-}
-
-fn attr_value(e: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
-    e.attributes().flatten().find_map(|a| {
-        if a.key.local_name().as_ref() == name.as_bytes() {
-            Some(
-                a.unescape_value()
-                    .map(|v| v.into_owned())
-                    .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned()),
-            )
-        } else {
-            None
-        }
-    })
-}
-
-fn read_attrs_owned(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, Cow<'static, str>)> {
-    let mut attrs = Vec::new();
-    for attr in e.attributes().flatten() {
-        let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-        let value = attr
-            .unescape_value()
-            .map(|v| Cow::Owned(v.into_owned()))
-            .unwrap_or_else(|_| Cow::Owned(String::from_utf8_lossy(&attr.value).into_owned()));
-        attrs.push((key, value));
-    }
-    attrs
-}
-
-/// Project an already-parsed [`crate::ast::OpmlDoc`] into the same event
-/// shape [`crate::events()`] would stream — used by the streaming writer's
-/// builder path and by round-trip/equivalence tests, not by `events()`
-/// itself (which streams directly from bytes).
-pub fn events_from_doc(doc: &crate::ast::OpmlDoc) -> Vec<OwnedEvent> {
-    let mut events = Vec::new();
-    if let Some(decl) = &doc.xml_decl {
-        events.push(Event::Decl {
-            version: Cow::Owned(decl.version.clone()),
-            encoding: decl.encoding.clone().map(Cow::Owned),
-            standalone: decl.standalone.clone().map(Cow::Owned),
-        });
-    }
-    events.push(Event::StartOpml {
-        version: Cow::Owned(doc.version.clone()),
-    });
-    // See `Head::is_empty`'s doc comment (ast.rs): an empty `Head` is
-    // indistinguishable from a source with no `<head>` element at all, so
-    // this omits the Start/EndHead pair in that case — matching `emit`
-    // (emit.rs) and, in turn, what `events()` actually produces when
-    // streaming a headless document from bytes.
-    if !doc.head.is_empty() {
-        events.push(Event::StartHead);
-        push_head_fields(&doc.head, &mut events);
-        events.push(Event::EndHead);
-    }
-    events.push(Event::StartBody);
-    for o in &doc.body.outlines {
-        walk_outline(o, &mut events);
-    }
-    events.push(Event::EndBody);
-    events.push(Event::EndOpml);
-    events
-}
-
-fn push_head_fields(head: &crate::ast::Head, events: &mut Vec<OwnedEvent>) {
-    macro_rules! field {
-        ($opt:expr, $name:literal) => {
-            if let Some(v) = &$opt {
-                events.push(Event::HeadField {
-                    name: Cow::Borrowed($name),
-                    value: Cow::Owned(v.clone()),
-                });
-            }
+            Source::Utf16 {
+                rest,
+                decoder,
+                window,
+                eof,
+            } => (rest, decoder, window, eof),
         };
+        loop {
+            let event = self.reader.next(Window {
+                bytes: window,
+                eof: *eof,
+                utf16: true,
+            });
+            if let Some(event) = event {
+                return Some(event.into_owned());
+            }
+            if *eof {
+                return None;
+            }
+            window.drain(..self.reader.cursor.advance_window());
+            let (piece, after) = rest.split_at(rest.len().min(4096));
+            decoder.push(piece, window);
+            *rest = after;
+            if rest.is_empty() {
+                decoder.finish(window);
+                *eof = true;
+            }
+        }
     }
-    field!(head.title, "title");
-    field!(head.date_created, "dateCreated");
-    field!(head.date_modified, "dateModified");
-    field!(head.owner_name, "ownerName");
-    field!(head.owner_email, "ownerEmail");
-    field!(head.owner_id, "ownerId");
-    field!(head.docs, "docs");
-    field!(head.expansion_state, "expansionState");
-    field!(head.vert_scroll_state, "vertScrollState");
-    field!(head.window_top, "windowTop");
-    field!(head.window_left, "windowLeft");
-    field!(head.window_bottom, "windowBottom");
-    field!(head.window_right, "windowRight");
-    for (name, value) in &head.extra {
-        events.push(Event::HeadField {
-            name: Cow::Owned(name.clone()),
-            value: Cow::Owned(value.clone()),
+}
+
+/// The events that reading `doc.emit()` would produce.
+pub fn events_from_doc(doc: &OpmlDoc) -> Vec<OwnedEvent> {
+    #[derive(Default)]
+    struct Collector {
+        events: Vec<OwnedEvent>,
+        open: Vec<Kind>,
+    }
+
+    impl Collector {
+        fn push_start(&mut self, kind: Kind, name: &str, attrs: &OwnedAttrs, sc: bool) {
+            let attrs = attrs
+                .iter()
+                .map(|(k, v)| (Cow::Owned(k.clone()), v.clone()))
+                .collect();
+            self.events
+                .push(start(kind, Cow::Owned(name.to_string()), attrs, sc));
+            self.open.push(kind);
+        }
+    }
+
+    impl Visitor for Collector {
+        fn start(&mut self, name: &str, attrs: &OwnedAttrs, self_closing: bool) {
+            self.push_start(Kind::Other, name, attrs, self_closing);
+        }
+
+        fn end(&mut self) {
+            self.events.extend(self.open.pop().map(end));
+        }
+
+        fn leaf(&mut self, kind: LeafKind, content: &str) {
+            self.events
+                .push(leaf(kind, Cow::Owned(content.to_string())));
+        }
+    }
+
+    impl DocVisitor for Collector {
+        fn decl(&mut self, decl: &crate::ast::XmlDecl) {
+            self.events.push(Event::Decl {
+                version: Cow::Owned(decl.version.clone()),
+                encoding: decl.encoding.clone().map(Cow::Owned),
+                standalone: decl.standalone.clone().map(Cow::Owned),
+            });
+        }
+
+        fn start_typed(&mut self, kind: Kind, attrs: &OwnedAttrs, self_closing: bool) {
+            self.push_start(kind, "", attrs, self_closing);
+        }
+    }
+
+    let mut collector = Collector::default();
+    walk_doc(doc, &mut collector);
+    collector.events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_match_the_tree() {
+        let input = b"<!--a--><opml version=\"2.0\"><head><title>x <b>y</b></title></head>\
+                      stray<body><outline text=\"1\"><outline text=\"2\"/></body></opml><!--z-->";
+        let events: Vec<_> = EventIter::new(input).collect();
+        let (doc, _) = crate::parse::parse(input);
+        assert_eq!(events, events_from_doc(&doc));
+    }
+
+    #[test]
+    fn plain_text_is_borrowed() {
+        let input = b"<opml><body><outline text=\"plain\"/></body></opml>";
+        let outline = EventIter::new(input).find_map(|e| match e {
+            Event::StartOutline { attrs, .. } => Some(attrs),
+            _ => None,
         });
-    }
-}
-
-fn walk_outline(o: &crate::ast::Outline, events: &mut Vec<OwnedEvent>) {
-    let attrs = || -> Vec<(String, Cow<'static, str>)> {
-        o.attrs
-            .iter()
-            .map(|(k, v)| (k.clone(), Cow::Owned(v.clone())))
-            .collect()
-    };
-    if o.children.is_empty() && o.self_closing {
-        events.push(Event::EmptyOutline { attrs: attrs() });
-        return;
-    }
-    events.push(Event::StartOutline { attrs: attrs() });
-    for child in &o.children {
-        walk_outline(child, events);
-    }
-    events.push(Event::EndOutline);
-}
-
-/// Reconstruct an [`crate::ast::OpmlDoc`] from an event stream. Used by the
-/// streaming writer's AST fallback and round-trip tests.
-pub fn collect_doc(events: impl IntoIterator<Item = OwnedEvent>) -> crate::ast::OpmlDoc {
-    use crate::ast::{Body, Head, OpmlDoc, Outline, Span};
-
-    let mut xml_decl = None;
-    let mut version = "2.0".to_string();
-    let mut head = Head::default();
-    let mut body = Body::default();
-    type StackFrame = (Vec<(String, String)>, Vec<Outline>);
-    let mut outline_stack: Vec<StackFrame> = Vec::new();
-
-    fn assign(head: &mut Head, name: &str, value: String) {
-        match name {
-            "title" => head.title = Some(value),
-            "dateCreated" => head.date_created = Some(value),
-            "dateModified" => head.date_modified = Some(value),
-            "ownerName" => head.owner_name = Some(value),
-            "ownerEmail" => head.owner_email = Some(value),
-            "ownerId" => head.owner_id = Some(value),
-            "docs" => head.docs = Some(value),
-            "expansionState" => head.expansion_state = Some(value),
-            "vertScrollState" => head.vert_scroll_state = Some(value),
-            "windowTop" => head.window_top = Some(value),
-            "windowLeft" => head.window_left = Some(value),
-            "windowBottom" => head.window_bottom = Some(value),
-            "windowRight" => head.window_right = Some(value),
-            other => head.extra.push((other.to_string(), value)),
-        }
+        assert!(
+            input
+                .as_ptr_range()
+                .contains(&outline.unwrap()[0].1.as_ptr())
+        );
     }
 
-    for event in events {
-        match event {
-            Event::Decl {
-                version: v,
-                encoding,
-                standalone,
-            } => {
-                xml_decl = Some(crate::ast::XmlDecl {
-                    version: v.into_owned(),
-                    encoding: encoding.map(|e| e.into_owned()),
-                    standalone: standalone.map(|s| s.into_owned()),
-                });
-            }
-            Event::StartOpml { version: v } => version = v.into_owned(),
-            Event::EndOpml | Event::StartHead | Event::EndHead | Event::StartBody => {}
-            Event::HeadField { name, value } => assign(&mut head, &name, value.into_owned()),
-            Event::StartOutline { attrs } => {
-                let owned: Vec<(String, String)> = attrs
-                    .into_iter()
-                    .map(|(k, v)| (k, v.into_owned()))
-                    .collect();
-                outline_stack.push((owned, Vec::new()));
-            }
-            Event::EndOutline => {
-                if let Some((attrs, children)) = outline_stack.pop() {
-                    let o = Outline {
-                        attrs,
-                        children,
-                        self_closing: false,
-                        span: Span::NONE,
-                    };
-                    if let Some((_, parent_children)) = outline_stack.last_mut() {
-                        parent_children.push(o);
-                    } else {
-                        body.outlines.push(o);
-                    }
-                }
-            }
-            Event::EmptyOutline { attrs } => {
-                let owned: Vec<(String, String)> = attrs
-                    .into_iter()
-                    .map(|(k, v)| (k, v.into_owned()))
-                    .collect();
-                let o = Outline {
-                    attrs: owned,
-                    children: Vec::new(),
-                    self_closing: true,
-                    span: Span::NONE,
-                };
-                if let Some((_, parent_children)) = outline_stack.last_mut() {
-                    parent_children.push(o);
-                } else {
-                    body.outlines.push(o);
-                }
-            }
-            Event::EndBody => {}
-        }
-    }
-
-    OpmlDoc {
-        xml_decl,
-        version,
-        head,
-        body,
-        span: Span::NONE,
+    #[test]
+    fn first_event_reads_only_the_first_token() {
+        let mut input = b"<opml version=\"2.0\">".to_vec();
+        input.resize(1 << 20, b' ');
+        let mut events = EventIter::new(&input);
+        assert!(matches!(events.next(), Some(Event::StartOpml { .. })));
+        assert_eq!(events.reader.cursor.pos(), 20);
     }
 }

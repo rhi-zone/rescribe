@@ -1,0 +1,6 @@
+%title My books
+%date 2017-07-08
+%template plain
+%nohtml
+
+Text

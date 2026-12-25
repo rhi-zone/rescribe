@@ -1,0 +1,9 @@
+{
+  "description": "\\\\(...\\\\) is inline math and \\\\[...\\\\] display math; nothing in it is markup",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/0","kind":"math_inline","props":{"content":"a^2"}},
+    {"path":"/1","kind":"paragraph","children_count":1},
+    {"path":"/1/0","kind":"math_display","props":{"content":" e = mc^2 [x] "}}
+  ]
+}

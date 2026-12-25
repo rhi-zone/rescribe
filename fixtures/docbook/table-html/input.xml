@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns="http://docbook.org/ns/docbook">
+  <informaltable>
+    <tr><th>Name</th><td colspan="2">Both</td></tr>
+    <tr><td rowspan="2">Down</td><td>1</td><td>2</td></tr>
+    <tr><td>3</td><td>4</td></tr>
+  </informaltable>
+</article>

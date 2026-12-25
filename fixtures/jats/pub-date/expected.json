@@ -1,8 +1,9 @@
 {
-  "description": "<pub-date> (day/month/year — no dedicated semantic mapping) is raw-preserved verbatim (pub-date_raw) alongside a flattened text summary; the day/month/year internal structure survives losslessly in the raw XML even though the flattened text copy loses it",
+  "description": "the date of publication is an ISO 8601 date as flat metadata, and the text of <pub-date> is kept under its name",
   "metadata": {
     "title": "Sample",
-    "pub-date": "27072026"
+    "pub-date": "27 07 2026",
+    "date": "2026-07-27"
   },
   "assertions": [
     { "path": "/0",   "kind": "div" },

@@ -1,4 +1,12 @@
-{ "description": "Blockquote containing list-like content via <quote> tag", "category": "composition", "assertions": [
-  { "path": "/0", "kind": "blockquote" },
-  { "path": "/0/0", "kind": "paragraph" }
-]}
+{
+  "description": "List inside a quote",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote" },
+    { "path": "/0/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/0", "kind": "list_item" },
+    { "path": "/0/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "item one" } },
+    { "path": "/0/0/1", "kind": "list_item" }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "attribute values can be in single quotes; an unquoted value (legal in SGML DocBook only) is recovered",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": { "id": "one" } },
+    { "path": "/0/1", "kind": "div", "props": { "id": "two" } }
+  ]
+}

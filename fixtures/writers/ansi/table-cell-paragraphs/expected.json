@@ -1,0 +1,4 @@
+{
+  "description": "Paragraphs in a table cell stay on the row's line, separated by a space",
+  "output_contains": ["│ one two │"]
+}

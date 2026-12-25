@@ -1,0 +1,8 @@
+{
+  "description": "Text markup in a link label is literal",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "**label**" } }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Emphasis is written in asterisks",
+  "output_contains": ["*italic*"]
+}

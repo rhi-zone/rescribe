@@ -1,0 +1,8 @@
+{
+  "description": "Phrase with a source URL, which isn't shown",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "textile:cite-url": "http://x.org/" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Title" } }
+  ]
+}

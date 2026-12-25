@@ -1,0 +1,8 @@
+{
+  "description": "A code block without a closing fence runs to the end",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "# not a heading" } }
+  ]
+}

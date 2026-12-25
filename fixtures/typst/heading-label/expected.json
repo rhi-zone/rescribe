@@ -1,0 +1,8 @@
+{
+  "description": "A label after a heading is its id",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "children_count": 1, "props": { "level": 1, "id": "intro" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Title" } }
+  ]
+}

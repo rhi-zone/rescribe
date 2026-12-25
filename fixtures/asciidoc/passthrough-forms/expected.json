@@ -1,0 +1,8 @@
+{
+  "description": "Literal text in double plus marks and raw output in triple ones",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "*a*" } },
+    { "path": "/0/2", "kind": "raw_inline", "props": { "format": "html", "content": "<u>b</u>" } }
+  ]
+}

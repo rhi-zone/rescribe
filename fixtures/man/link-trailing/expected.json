@@ -1,0 +1,10 @@
+{
+  "description": "The argument of .UE follows the link without a space",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/2", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "this site" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "." } }
+  ]
+}

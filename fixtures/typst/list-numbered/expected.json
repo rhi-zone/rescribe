@@ -1,0 +1,7 @@
+{
+  "description": "An explicit number sets the start of a numbered list",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2, "props": { "ordered": true, "start": 5 } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Table lines that do not form cells are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "| a |" } }
+  ]
+}

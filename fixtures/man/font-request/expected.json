@@ -1,0 +1,9 @@
+{
+  "description": ".ft selects a font, and without an argument the one before",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "plain" } }
+  ]
+}

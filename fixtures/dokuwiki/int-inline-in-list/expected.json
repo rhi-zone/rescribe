@@ -2,8 +2,10 @@
   "description": "Inline markup inside list items",
   "category": "integration",
   "assertions": [
-    { "path": "/0", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
     { "path": "/0/0", "kind": "list_item" },
-    { "path": "/0/0/0", "kind": "strong" }
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "strong" },
+    { "path": "/0/1/0/0", "kind": "emphasis" }
   ]
 }

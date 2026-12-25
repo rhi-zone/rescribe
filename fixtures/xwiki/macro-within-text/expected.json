@@ -1,0 +1,8 @@
+{
+  "description": "Macro within text is inline",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "xwiki:macro-name": "kbd", "content": "x" } }
+  ]
+}

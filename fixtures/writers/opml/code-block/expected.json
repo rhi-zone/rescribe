@@ -1,0 +1,4 @@
+{
+  "description": "A code block's text is kept, with its line feed written as a reference so that attribute normalization doesn't turn it into a space",
+  "output_contains": ["text=\"a &lt; b&#10;c\""]
+}

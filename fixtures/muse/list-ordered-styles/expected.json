@@ -1,0 +1,11 @@
+{
+  "description": "Alphabetic and Roman numbering, and a start other than 1",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "list_style": "lower-alpha", "ordered": true } },
+    { "path": "/0/1", "kind": "list_item" },
+    { "path": "/2", "kind": "list", "props": { "list_style": "upper-roman", "ordered": true } },
+    { "path": "/2/1", "kind": "list_item" },
+    { "path": "/4", "kind": "list", "props": { "ordered": true, "start": 3 } }
+  ]
+}

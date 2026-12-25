@@ -1,0 +1,8 @@
+{
+  "description": "The Unicode form of a title is preferred",
+  "category": "happy",
+  "metadata": { "title": "\u20ac" },
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

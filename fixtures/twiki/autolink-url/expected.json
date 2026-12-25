@@ -1,0 +1,10 @@
+{
+  "description": "URLs are linked automatically, without trailing punctuation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "See (" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://twiki.org/x" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "http://twiki.org/x" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ")." } }
+  ]
+}

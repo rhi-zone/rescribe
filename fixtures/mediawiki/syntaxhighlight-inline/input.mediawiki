@@ -1,0 +1,1 @@
+x <syntaxhighlight lang="c" inline>int i;</syntaxhighlight>

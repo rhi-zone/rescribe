@@ -1,0 +1,8 @@
+{
+  "description": "Macro names ignore case",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "a[0]" } }
+  ]
+}

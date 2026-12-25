@@ -1,7 +1,7 @@
 {
-  "description": "Unknown tag preserved as literal text",
+  "description": "Unknown tags are text",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "text", "props": { "content": "[foo]unknown tag content[/foo]" } }
   ]
 }

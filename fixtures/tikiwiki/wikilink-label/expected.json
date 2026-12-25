@@ -1,0 +1,9 @@
+{
+  "description": "Wiki link with a label",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "Page" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "see " } },
+    { "path": "/0/0/1", "kind": "strong" }
+  ]
+}

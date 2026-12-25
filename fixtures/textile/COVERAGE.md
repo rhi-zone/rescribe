@@ -25,11 +25,22 @@ spec.
 - [x] code block (bc.) — `code-block`
 - [x] table — `table`
 - [x] horizontal rule (---) — `horizontal-rule`
-- [x] definition list (;term :definition) — `definition-list`
+- [x] definition list (; term, : description) — `definition-list`
 - [x] pre block (pre.) — `pre-block` (maps to code_block)
 - [x] notextile block (notextile.) — `notextile-block`
 - [x] extended block (bq..) — `rare-blockquote-extended` (multi-paragraph bq..)
 - [x] footnote definition (fn1.) — `footnote`
+- [x] extended code block (bc..) — `code-block-extended`
+- [x] extended paragraph (p..) — `rare-paragraph-extended`
+- [x] blockquote source (bq.:url) — `rare-blockquote-cite`
+- [x] nested definition list (;; ::) — `definition-list-nested`
+- [x] RedCloth definition list (- term := description) — `definition-list-redcloth`, `definition-list-redcloth-continued`
+- [x] HTML block — `html-block`
+- [x] text without a paragraph around it — `paragraph-bare`
+- [x] comment (###.) — `rare-comment`
+- [x] endnote definition and list (note#x. notelist.) — `rare-endnote`
+- [x] link alias ([name]url) — `link-alias`
+- [x] table signature, caption, row groups, columns — `table-signature`, `table-caption`, `table-row-groups`, `rare-table-columns`
 
 ## Inline constructs
 - [x] italic (_text_ or __text__) — `italic`
@@ -49,6 +60,14 @@ spec.
 - [x] span (%text%) — `span`
 - [x] notextile inline (==raw==) — `notextile-inline`
 - [x] line break (newline within paragraph) — `line-break`
+- [x] soft break (newline, then space) — `soft-break`
+- [x] bold and italic (** __) as opposed to strong and emphasis — `bold-italic-double`
+- [x] endnote reference ([#x]) — `rare-endnote`
+- [x] unlinked footnote reference ([1!]) — `rare-footnote-unlinked`
+- [x] HTML tag and comment — `html-inline`
+- [x] character reference — `entity`
+- [x] source of a phrase (??:url text??) — `phrase-cite`
+- [x] link showing its URL ("$":url) — `rare-link-self`
 - [x] em dash (--) — not applicable: Textile transforms `--` to `&mdash;` at render time; lossless library keeps as-is
 - [x] en dash (-) — not applicable: same as em dash; text passthrough preserves original
 - [x] ellipsis (...) — not applicable: Textile renders `...` to `&hellip;`; library keeps literal text
@@ -70,6 +89,13 @@ spec.
 - [x] code block language (bc(lang).) — `code-block-lang`
 - [x] paragraph alignment (p<. p>. p=. p<>.) — `paragraph-align`
 - [x] indentation (p(. p).) — covered by `block-attrs` (parsed as indent_left/indent_right props)
+- [x] phrase attributes — `phrase-attrs`
+- [x] link attributes — `link-attrs`
+- [x] image alignment, class and link — `image-attrs`
+- [x] list and list item attributes — `list-attrs`
+- [x] attribute values with unusual characters — `attrs-any-characters`
+- [x] list start and continuation (#5 #_) — `list-start`, `rare-list-continued`
+- [x] colspan, rowspan, vertical alignment — `table-spans`
 
 ## Composition (integration)
 - [x] nested blockquotes — `rare-blockquote-extended` (blockquote holds Vec<Block>, enabling multi-paragraph and nested content)
@@ -78,6 +104,14 @@ spec.
 - [x] nested lists (unordered inside ordered) — `list-nested`, `nested-list-mixed`
 - [x] heading with inline formatting — `heading-inline`
 - [x] link containing formatted text — `link-formatted`
+- [x] list directly after text — `list-after-text`
+- [x] line break in table cell — `table-multiline-cell`
+- [x] pipe within code in a cell — `table-code-pipe`
+- [x] pipe within a link, comment or image in a cell — `table-pipe-in-link`
+- [x] list in a table cell — `table-cell-list`
+- [x] link alias in a list — `link-alias-in-list`
+- [x] punctuation and brackets around links — `link-punctuation`
+- [x] CRLF line ends — `crlf`
 
 ## Adversarial
 - [x] empty document — `adv-empty`
@@ -86,6 +120,13 @@ spec.
 - [x] unclosed span — `adv-unclosed-span` (treated as plain text, no panic)
 - [x] block type with invalid attribute — `adv-invalid-block-attr` (h7., h0. treated as paragraphs)
 - [x] deeply nested inline markup — `adv-deeply-nested` (parsed without panic)
+- [x] definition markers without space — `adv-definition-no-space`
+- [x] delimiters within words — `adv-delimiters-in-words`
+- [x] overlapping phrases — `adv-phrase-overlap`
+- [x] signature within a block — `adv-signature-mid-block`
+- [x] link overlapping a phrase — `adv-link-over-phrase`
+- [x] list that starts below the first level — `adv-list-starts-nested`
+- [x] unclosed table row — `adv-unclosed-row`
 
 ## Pathological
 - [x] document with hundreds of sections — `path-many-sections` (50 sections)

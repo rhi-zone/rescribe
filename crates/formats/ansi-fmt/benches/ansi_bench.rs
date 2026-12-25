@@ -78,17 +78,7 @@ fn bench_writer(c: &mut Criterion) {
     let sample = build_sample();
     let evs: Vec<_> = AnsiDoc::events(&sample).map(|e| e.into_owned()).collect();
     c.bench_function("ansi_writer", |b| {
-        // `write_event` takes `OwnedEvent` by value (`Cow<'static, str>` payloads on
-        // several variants, e.g. `Hyperlink`), so replaying the same pre-parsed event
-        // stream across many timed iterations needs a fresh owned copy each time.
-        // Cloning that copy *inside* the measured closure — the pattern this bench used
-        // before — bills the clone (a real allocation for `Cow::Owned` fields, not just a
-        // fat-pointer copy) to `Writer`, inflating the measured time with a cost that
-        // doesn't exist in real usage (a live event stream is consumed once, never
-        // cloned). `iter_batched` does the clone in the untimed setup closure instead, so
-        // only `Writer::write_event` itself is measured. See
-        // `docs/format-audit.md`'s rst-fmt streaming-writer entries for the same defect
-        // found (and fixed) via `perf`, where it accounted for ~40% of measured time.
+        // Cloning the events is setup, not part of what the writer costs.
         b.iter_batched(
             || evs.clone(),
             |evs| {

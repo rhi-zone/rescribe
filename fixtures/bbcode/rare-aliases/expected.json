@@ -1,0 +1,13 @@
+{
+  "description": "Alternative names of tags",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "strikeout" },
+    { "path": "/0/1", "kind": "code", "props": { "content": "b" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "[b]" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "[i]" } },
+    { "path": "/1", "kind": "code_block", "props": { "language": "php", "content": "c" } },
+    { "path": "/2", "kind": "code_block", "props": { "language": "html", "content": "d" } },
+    { "path": "/3", "kind": "heading", "props": { "level": 2 } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "A variable's arguments may span lines, whatever those look like",
+  "category": "integration",
+  "assertions": [
+    { "path": "/", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "twiki", "content": "%SEARCH{\n\"x\"\n| $topic |\n}%" } }
+  ]
+}

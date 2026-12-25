@@ -1,0 +1,4 @@
+{
+  "description": "a footnote is written where it is referred to",
+  "output_contains": ["<p>a<fn><p>b</p></fn></p>"]
+}

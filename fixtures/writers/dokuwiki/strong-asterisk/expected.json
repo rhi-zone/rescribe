@@ -1,0 +1,4 @@
+{
+  "description": "Asterisks at the edges of strong text stay in it",
+  "output_contains": ["**%%%%*a*%%%%**"]
+}

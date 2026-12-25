@@ -1,0 +1,12 @@
+{
+  "description": "Page, column and section breaks are kept",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "\\page", "format": "rtf", "layout:page_break": true } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "content": "\\column", "format": "rtf" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "\\sect", "format": "rtf" } },
+    { "path": "/2/0", "kind": "raw_inline", "props": { "content": "\\sectd", "format": "rtf" } },
+    { "path": "/2/1", "kind": "raw_inline", "props": { "content": "\\cols2", "format": "rtf" } },
+    { "path": "/2/2", "kind": "text", "props": { "content": "d" } }
+  ]
+}

@@ -3,6 +3,6 @@
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "mmd:citation", "props": { "locator": "p. 23", "label": "Doe:2006" } }
+    { "path": "/0/1", "kind": "mmd:citation", "props": { "locator": "p. 23", "label": "Doe:2006" }, "children_count": 1 }
   ]
 }

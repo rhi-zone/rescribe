@@ -1,0 +1,8 @@
+{
+  "description": "Four spaces of indentation make a code block; blank lines inside it are kept",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\n\n  b", "language": null } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

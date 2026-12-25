@@ -1,0 +1,7 @@
+{
+  "description": "A malformed hexadecimal escape is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a\\'zz" } }
+  ]
+}

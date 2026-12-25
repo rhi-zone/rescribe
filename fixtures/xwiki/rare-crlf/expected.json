@@ -1,0 +1,12 @@
+{
+  "description": "CRLF line terminators",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1", "kind": "soft_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "two" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "x" } }
+  ]
+}

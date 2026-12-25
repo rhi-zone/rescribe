@@ -1,0 +1,9 @@
+{
+  "description": "A signature counts only at the start of a block",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "heading", "props": { "level": 2 }, "children_count": 3 },
+    { "path": "/0/2", "kind": "text", "props": { "content": "h3. Two" } }
+  ]
+}

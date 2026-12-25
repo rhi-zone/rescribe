@@ -1,0 +1,7 @@
+{
+  "description": "An embedded object has the syntax of an image",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "movie.mov" } }
+  ]
+}

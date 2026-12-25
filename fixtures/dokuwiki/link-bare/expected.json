@@ -1,0 +1,11 @@
+{
+  "description": "URLs in text are links, without the punctuation that follows them",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://www.example.com/a" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ". Or " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "http://www.example.org" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "www.example.org" } }
+  ]
+}

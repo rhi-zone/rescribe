@@ -1,4 +1,4 @@
 {
-  "description": "Blockquote emits as #quote[...] function syntax",
-  "output_contains": ["#quote[", "quoted text"]
+  "description": "Blockquote emits as a #quote call with block: true",
+  "output_contains": ["#quote(block: true)[", "quoted text"]
 }

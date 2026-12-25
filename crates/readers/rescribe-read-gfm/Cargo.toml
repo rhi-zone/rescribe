@@ -6,4 +6,14 @@ edition = "2024"
 [dependencies]
 rescribe-core = { path = "../../rescribe-core" }
 rescribe-std = { path = "../../nodes/rescribe-std" }
-pulldown-cmark = "0.12"
+rescribe-format-api = { path = "../../formats/rescribe-format-api" }
+# `translate` covers every extension; which ones are read is chosen at run time.
+commonmark-fmt = { path = "../../formats/commonmark-fmt", features = [
+    "frontmatter",
+    "tables",
+    "task-lists",
+    "strikethrough",
+    "footnotes",
+    "definition-lists",
+    "math",
+] }

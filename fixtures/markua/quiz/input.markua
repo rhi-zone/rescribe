@@ -1,0 +1,9 @@
+{quiz, id: q1}
+? How many?
+a) One
+B) Two
+
+? The answer is ____.
+! 42
+% Read the book.
+{/quiz}

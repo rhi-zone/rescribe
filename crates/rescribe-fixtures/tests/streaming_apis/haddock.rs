@@ -1,113 +1,73 @@
-//! Streaming-API cross-checks for haddock. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for haddock.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use crate::common::{find_input, fixtures_root};
+use haddock_fmt::{Block, Event, HaddockDoc, Inline, OwnedEvent, TableRow};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------
-// haddock-fmt: `haddock_fmt::events()` (src/lib.rs) is `events::events(input)`
-// which is `parse(input)` then a lazy frame-stack `EventIter::expand_block`
-// walk of the AST parse() already built — the same events()-is-parse()+
-// AST-walk pattern already documented for t2t/pod/asciidoc above, not an
-// independently-implemented reader. The ast_to_events-vs-events() check
-// below is real and passes, but validates the AST->event expansion layer.
-//
-// StreamingParser (batch.rs) genuinely flushes events per accumulated block
-// as fed (blank line or EOF triggers emit_block(), which re-parses just
-// that block's text via crate::events::events()) — architecturally the same
-// "re-parse each block alone" shape as t2t/org/asciidoc's StreamingParsers.
-// Unlike those, every haddock block-termination rule in parse.rs (heading,
-// paragraph, code block, @-code block, doctest, lists, definition list,
-// property) depends only on the content of lines within the block being
-// scanned — never on cross-block state or document position (no
-// document-start-only special case the way t2t's 3-line header lookahead
-// is) — so re-parsing an isolated block's text from scratch recovers
-// exactly the same block boundaries parse() would find inline. This harness
-// found no fixture where StreamingParser disagrees with events() under
-// adversarial chunking, so streaming_parser is Wired, not KnownFailure.
-//
-// Writer buffers all fed events into a Vec<OwnedEvent> and only
-// reconstructs the AST + calls emit::build() inside finish() (writer.rs's
-// own module doc: "This implementation buffers all events, reconstructs the
-// AST, then emits") — the same fake-streaming-writer pattern as
-// t2t/pod/textile/commonmark/org/texinfo.
-// ---------------------------------------------------------------------------
-
-fn haddock_ast_to_events(doc: &haddock_fmt::HaddockDoc) -> Vec<haddock_fmt::OwnedEvent> {
+fn haddock_ast_to_events(doc: &HaddockDoc) -> Vec<OwnedEvent> {
     let mut out = Vec::new();
-    for b in &doc.blocks {
-        haddock_block_events(b, &mut out);
-    }
+    haddock_blocks_events(&doc.blocks, &mut out);
     out
 }
 
-fn haddock_block_events(b: &haddock_fmt::Block, out: &mut Vec<haddock_fmt::OwnedEvent>) {
-    use haddock_fmt::{Block, Event};
-    match b {
+fn haddock_blocks_events(blocks: &[Block], out: &mut Vec<OwnedEvent>) {
+    for block in blocks {
+        haddock_block_events(block, out);
+    }
+}
+
+fn haddock_block_events(block: &Block, out: &mut Vec<OwnedEvent>) {
+    match block {
         Block::Heading { level, inlines, .. } => {
             out.push(Event::StartHeading { level: *level });
-            for i in inlines {
-                haddock_inline_events(i, out);
-            }
+            haddock_inlines_events(inlines, out);
             out.push(Event::EndHeading);
         }
         Block::Paragraph { inlines, .. } => {
             out.push(Event::StartParagraph);
-            for i in inlines {
-                haddock_inline_events(i, out);
-            }
+            haddock_inlines_events(inlines, out);
             out.push(Event::EndParagraph);
         }
         Block::CodeBlock { content, .. } => out.push(Event::CodeBlock {
             content: content.clone().into(),
         }),
-        Block::AtCodeBlock { content, .. } => out.push(Event::AtCodeBlock {
-            content: content.clone().into(),
-        }),
-        Block::UnorderedList { items, .. } => {
-            out.push(Event::StartUnorderedList);
-            for item in items {
-                out.push(Event::StartListItem);
-                for i in item {
-                    haddock_inline_events(i, out);
-                }
-                out.push(Event::EndListItem);
-            }
-            out.push(Event::EndUnorderedList);
+        Block::AtCodeBlock {
+            inlines, fenced, ..
+        } => {
+            out.push(Event::StartAtCodeBlock { fenced: *fenced });
+            haddock_inlines_events(inlines, out);
+            out.push(Event::EndAtCodeBlock);
         }
-        Block::OrderedList { items, .. } => {
-            out.push(Event::StartOrderedList);
+        Block::UnorderedList { items, .. } | Block::OrderedList { items, .. } => {
+            let ordered = matches!(block, Block::OrderedList { .. });
+            out.push(if ordered {
+                Event::StartOrderedList
+            } else {
+                Event::StartUnorderedList
+            });
             for item in items {
-                out.push(Event::StartListItem);
-                for i in item {
-                    haddock_inline_events(i, out);
-                }
+                out.push(Event::StartListItem {
+                    marker: item.marker.clone(),
+                });
+                haddock_blocks_events(&item.blocks, out);
                 out.push(Event::EndListItem);
             }
-            out.push(Event::EndOrderedList);
+            out.push(if ordered {
+                Event::EndOrderedList
+            } else {
+                Event::EndUnorderedList
+            });
         }
         Block::DefinitionList { items, .. } => {
             out.push(Event::StartDefinitionList);
-            for (term, desc) in items {
-                out.push(Event::StartDefinitionTerm);
-                for i in term {
-                    haddock_inline_events(i, out);
-                }
+            for item in items {
+                out.push(Event::StartDefinitionTerm { colon: item.colon });
+                haddock_inlines_events(&item.term, out);
                 out.push(Event::EndDefinitionTerm);
                 out.push(Event::StartDefinitionDesc);
-                for i in desc {
-                    haddock_inline_events(i, out);
-                }
+                haddock_blocks_events(&item.blocks, out);
                 out.push(Event::EndDefinitionDesc);
             }
             out.push(Event::EndDefinitionList);
@@ -118,61 +78,107 @@ fn haddock_block_events(b: &haddock_fmt::Block, out: &mut Vec<haddock_fmt::Owned
             expression: expression.clone().into(),
             result: result.clone().map(Into::into),
         }),
-        Block::Blockquote { inlines, .. } => {
-            out.push(Event::StartBlockquote);
-            for i in inlines {
-                haddock_inline_events(i, out);
-            }
-            out.push(Event::EndBlockquote);
-        }
-        Block::Property {
-            key,
-            name,
-            description,
-            ..
-        } => {
-            out.push(Event::Property {
-                key: key.clone().into(),
-                name: name.clone().map(Into::into),
-            });
-            for i in description {
-                haddock_inline_events(i, out);
-            }
-            out.push(Event::EndProperty);
+        Block::Property { content, .. } => out.push(Event::Property {
+            content: content.clone().into(),
+        }),
+        Block::Since { version, .. } => out.push(Event::Since {
+            version: version.clone().into(),
+        }),
+        Block::Table { header, body, .. } => {
+            out.push(Event::StartTable);
+            haddock_rows_events(header, true, out);
+            haddock_rows_events(body, false, out);
+            out.push(Event::EndTable);
         }
     }
 }
 
-fn haddock_inline_events(i: &haddock_fmt::Inline, out: &mut Vec<haddock_fmt::OwnedEvent>) {
-    use haddock_fmt::{Event, Inline};
-    match i {
-        Inline::Text(s, _) => out.push(Event::Text(s.clone().into())),
-        Inline::Code(s, _) => out.push(Event::InlineCode(s.clone().into())),
-        Inline::Strong(children, _) => {
-            out.push(Event::StartStrong);
-            for c in children {
-                haddock_inline_events(c, out);
-            }
-            out.push(Event::EndStrong);
-        }
-        Inline::Emphasis(children, _) => {
-            out.push(Event::StartEmphasis);
-            for c in children {
-                haddock_inline_events(c, out);
-            }
-            out.push(Event::EndEmphasis);
-        }
-        Inline::Link { url, text, .. } => {
-            out.push(Event::StartLink {
-                url: url.clone(),
-                text: text.clone(),
+fn haddock_rows_events(rows: &[TableRow], header: bool, out: &mut Vec<OwnedEvent>) {
+    for row in rows {
+        out.push(Event::StartTableRow { header });
+        for cell in &row.cells {
+            out.push(Event::StartTableCell {
+                colspan: cell.colspan,
+                rowspan: cell.rowspan,
             });
-            out.push(Event::Text(text.clone().into()));
-            out.push(Event::EndLink);
+            haddock_inlines_events(&cell.inlines, out);
+            out.push(Event::EndTableCell);
         }
-        Inline::ModuleLink { module, .. } => out.push(Event::ModuleLink {
-            module: module.clone(),
-        }),
+        out.push(Event::EndTableRow);
+    }
+}
+
+fn haddock_inlines_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
+    for inline in inlines {
+        let (start, children, end) = match inline {
+            Inline::Text(s, _) => {
+                out.push(Event::Text(s.clone().into()));
+                continue;
+            }
+            Inline::Identifier {
+                namespace,
+                open,
+                name,
+                close,
+                ..
+            } => {
+                out.push(Event::Identifier {
+                    namespace: *namespace,
+                    open: *open,
+                    name: name.clone().into(),
+                    close: *close,
+                });
+                continue;
+            }
+            Inline::Anchor(name, _) => {
+                out.push(Event::Anchor(name.clone().into()));
+                continue;
+            }
+            Inline::MathInline(tex, _) => {
+                out.push(Event::MathInline(tex.clone().into()));
+                continue;
+            }
+            Inline::MathDisplay(tex, _) => {
+                out.push(Event::MathDisplay(tex.clone().into()));
+                continue;
+            }
+            Inline::Code(children, _) => (Event::StartCode, &children[..], Event::EndCode),
+            Inline::Strong(children, _) => (Event::StartStrong, &children[..], Event::EndStrong),
+            Inline::Emphasis(children, _) => {
+                (Event::StartEmphasis, &children[..], Event::EndEmphasis)
+            }
+            Inline::ModuleLink { module, label, .. } => (
+                Event::StartModuleLink {
+                    module: module.clone().into(),
+                    labeled: label.is_some(),
+                },
+                label.as_deref().unwrap_or_default(),
+                Event::EndModuleLink,
+            ),
+            Inline::Link {
+                url, label, syntax, ..
+            } => (
+                Event::StartLink {
+                    url: url.clone().into(),
+                    syntax: *syntax,
+                },
+                &label[..],
+                Event::EndLink,
+            ),
+            Inline::Image {
+                url, alt, syntax, ..
+            } => (
+                Event::StartImage {
+                    url: url.clone().into(),
+                    syntax: *syntax,
+                },
+                &alt[..],
+                Event::EndImage,
+            ),
+        };
+        out.push(start);
+        haddock_inlines_events(children, out);
+        out.push(end);
     }
 }
 
@@ -208,9 +214,6 @@ fn haddock_events_equals_ast_projection_over_all_fixtures() {
     );
 }
 
-/// `StreamingParser` flushes events per accumulated block as fed, re-parsing
-/// each block's text in isolation via `crate::events::events()`. Checked via
-/// adversarial-chunking equivalence against `events()` over the whole input.
 #[test]
 fn haddock_streaming_parser_matches_events_under_adversarial_chunking() {
     let root = fixtures_root().join("haddock");
@@ -259,11 +262,6 @@ fn haddock_streaming_parser_matches_events_under_adversarial_chunking() {
     assert_or_known_failure("haddock", "streaming_parser", result);
 }
 
-/// `Writer` buffers all fed events into a `Vec<OwnedEvent>` and only
-/// reconstructs the AST + calls `emit::build()` inside `finish()` (see
-/// `crates/formats/haddock-fmt/src/writer.rs`'s own module doc). Checked via
-/// byte-identical comparison against the builder path, plus an
-/// incrementality probe.
 #[test]
 fn haddock_streaming_writer_matches_builder_over_all_fixtures() {
     let root = fixtures_root().join("haddock");
@@ -301,10 +299,7 @@ fn haddock_streaming_writer_matches_builder_over_all_fixtures() {
         "expected to check a substantial number of haddock fixtures, got {checked}"
     );
 
-    // Incrementality probe: byte-identical final content (checked above)
-    // only proves correctness, not genuine streaming.
     if result.is_ok() {
-        use haddock_fmt::Event;
         let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
         let mut w = haddock_fmt::Writer::new(ObservableSink(observed.clone()));
         w.write_event(Event::StartParagraph);
@@ -313,15 +308,7 @@ fn haddock_streaming_writer_matches_builder_over_all_fixtures() {
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
-            result = Err(
-                "Writer wrote zero bytes to the sink after a full StartParagraph/Text/\
-                 EndParagraph sequence and before finish() — haddock_fmt::writer::Writer \
-                 buffers all events into a Vec<OwnedEvent> and only reconstructs the AST + \
-                 calls emit::build() inside finish() (crates/formats/haddock-fmt/src/writer.rs, \
-                 self-admitted in its own module doc), so it is not a genuine incremental \
-                 streaming writer despite content round-tripping correctly"
-                    .to_string(),
-            );
+            result = Err("Writer wrote nothing before finish()".to_string());
         }
     }
     assert_or_known_failure("haddock", "streaming_writer", result);

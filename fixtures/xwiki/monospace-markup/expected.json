@@ -1,0 +1,9 @@
+{
+  "description": "Monospace containing other formats",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "xwiki:monospace": true } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a " } },
+    { "path": "/0/0/1", "kind": "strong" }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A reference link gets the URL and title of its definition",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com", "title": "c", "md:link_kind": "full", "md:link_label": "b" } }
+  ]
+}

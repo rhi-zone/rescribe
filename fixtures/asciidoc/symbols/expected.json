@@ -1,0 +1,11 @@
+{
+  "description": "Character replacements and references",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "text", "props": { "content": "—" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "…" } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "©" } },
+    { "path": "/0/7", "kind": "text", "props": { "content": "→" } },
+    { "path": "/0/9", "kind": "text", "props": { "content": "&" } }
+  ]
+}

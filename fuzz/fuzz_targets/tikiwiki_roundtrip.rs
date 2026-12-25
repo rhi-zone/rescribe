@@ -3,13 +3,13 @@
 //! TikiWiki roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with TikiWiki-compatible constructs,
-//! emits them to TikiWiki text via rescribe-write-tikiwiki, parses them back
-//! via rescribe-read-tikiwiki, and asserts that text content is preserved.
+//! emits them to TikiWiki text with `tikiwiki::rescribe`, parses them back and
+//! asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
 //! TikiWiki uses:
-//! - `__bold__`, `''italic''`, `===strike===`, `--deleted--` for inline markup
+//! - `__bold__`, `''italic''`, `===underline===`, `--strike--` for inline markup
 //! - `!` through `!!!!!!` for headings (bang-prefix)
 //! - `*` / `#` for unordered/ordered list items
 //! - links with `[url]` or `[url|label]`
@@ -103,13 +103,12 @@ fn make_para_children(inlines: &[FuzzInline]) -> Vec<Node> {
 }
 
 fn make_list_item(inlines: &[FuzzInline]) -> Option<Node> {
-    // TikiWiki writer calls nodes_to_inlines directly on LIST_ITEM children,
-    // so we must NOT wrap in a PARAGRAPH — use direct inline children.
     let children = make_para_children(inlines);
     if children.is_empty() {
         return None;
     }
-    Some(Node::new(node::LIST_ITEM).children(children))
+    let para = Node::new(node::PARAGRAPH).children(children);
+    Some(Node::new(node::LIST_ITEM).child(para))
 }
 
 fuzz_target!(|blocks: Vec<FuzzBlock>| {
@@ -159,7 +158,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
 
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
-    let Ok(emit_result) = rescribe_write_tikiwiki::emit(&doc) else {
+    let Ok(emit_result) = tikiwiki::rescribe::emit(&doc) else {
         return;
     };
     let _tikiwiki_for_debug = std::str::from_utf8(&emit_result.value)
@@ -169,7 +168,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(tikiwiki_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_tikiwiki::parse(tikiwiki_str) else {
+    let Ok(parse_result) = tikiwiki::rescribe::parse(tikiwiki_str) else {
         return;
     };
 

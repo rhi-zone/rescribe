@@ -1,0 +1,7 @@
+{
+  "description": "Blanks after the URL of a reference definition are ignored",
+  "category": "rare",
+  "assertions": [
+    { "path": "/1/0", "kind": "link", "props": { "url": "/x" } }
+  ]
+}

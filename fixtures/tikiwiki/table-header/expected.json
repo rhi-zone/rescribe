@@ -1,9 +1,11 @@
 {
-  "description": "Table with header row using ^content^ syntax",
+  "description": "Tiki has no syntax for header cells: ^content^ is a box",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/1", "kind": "table_row" }
+    { "path": "/0/0/0", "kind": "table_cell" },
+    { "path": "/0/0/0/0", "kind": "span", "props": { "tikiwiki:box": true } },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "Name" } },
+    { "path": "/1", "kind": "table" }
   ]
 }

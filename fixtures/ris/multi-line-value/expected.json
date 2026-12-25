@@ -1,0 +1,9 @@
+{
+  "description": "Lines without a tag continue the field above, blank lines between them included",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:type": "JOUR" }, "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "First line\nsecond line\n\nnew paragraph" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "title", "ris:field": "TI" } }
+  ]
+}

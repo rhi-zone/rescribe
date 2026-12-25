@@ -1,0 +1,13 @@
+{
+  "description": "An {html} tag that is never closed is a lone tag, and what follows is read as usual",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "The " } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "jira", "content": "{html}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " macro is off." } },
+    { "path": "/1", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Rest" } }
+  ]
+}

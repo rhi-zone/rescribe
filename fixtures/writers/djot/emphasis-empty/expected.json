@@ -1,0 +1,5 @@
+{
+  "description": "Strong emphasis without content is left out, as its delimiters would be read as text",
+  "category": "rare",
+  "output_contains": ["abcd"]
+}

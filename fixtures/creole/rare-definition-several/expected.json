@@ -1,0 +1,10 @@
+{
+  "description": "Several definitions for one title",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 3 },
+    { "path": "/0/1", "kind": "definition_desc" },
+    { "path": "/0/2", "kind": "definition_desc" },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "Two" } }
+  ]
+}

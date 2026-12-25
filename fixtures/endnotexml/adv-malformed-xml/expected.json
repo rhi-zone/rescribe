@@ -1,6 +1,9 @@
 {
-  "description": "Truncated XML (unclosed title/record/records/xml) must not panic; the reader recovers whatever was parsed so far",
+  "description": "Input that ends inside a title: the open elements are closed at the end of the input and the record is kept",
   "category": "adversarial",
-  "expect_error": true,
-  "assertions": []
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "endnote:type": "17" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "title", "endnote:field": "titles/title" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "An Unclosed Record" } }
+  ]
 }

@@ -1,0 +1,7 @@
+{
+  "description": "Code between three backticks, with a language",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "rust", "content": "fn main() {}" } }
+  ]
+}

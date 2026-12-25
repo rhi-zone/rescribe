@@ -1,0 +1,9 @@
+{
+  "description": "The bar inside a link does not end the table cell",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "link", "props": { "url": "Page" } },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

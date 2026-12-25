@@ -1,0 +1,7 @@
+{
+  "description": "A visible index term is part of the text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "text", "props": { "content": "term" } }
+  ]
+}

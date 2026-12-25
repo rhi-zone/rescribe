@@ -1,0 +1,7 @@
+{
+  "description": "Code loses the indentation of its fence and keeps the rest",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "code_block", "props": { "content": "a\n  b\n\nc\n" } }
+  ]
+}

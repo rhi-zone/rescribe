@@ -1,0 +1,9 @@
+{
+  "description": "Recovery policy of this suite, not defined by ECMA-48: a byte that cannot be in a control sequence ends it, and both are kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "\u001b[1" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "é" } }
+  ]
+}

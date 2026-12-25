@@ -1,0 +1,7 @@
+{
+  "description": "The heading level is the number of equals signs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 6 } }
+  ]
+}

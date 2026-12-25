@@ -1,0 +1,11 @@
+<biblio>
+A
+</biblio>
+
+<play>
+B
+</play>
+
+<div id="i" style="color: red">
+C
+</div>

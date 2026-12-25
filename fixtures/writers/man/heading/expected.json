@@ -1,4 +1,4 @@
 {
-  "description": "Heading emits with .SH macro, uppercased",
-  "output_contains": [".SH SECTION TITLE"]
+  "description": "Heading of level 2 is a .SS, with its text as it is",
+  "output_contains": [".SS Section Title"]
 }

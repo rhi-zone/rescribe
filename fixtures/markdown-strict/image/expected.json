@@ -1,0 +1,6 @@
+{
+  "description": "Image with URL, alt text and title",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "https://example.com/b.png", "alt": "a", "title": "c" } }
+  ]
+}

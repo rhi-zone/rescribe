@@ -1,340 +1,148 @@
-//! Streaming ANSI writer — converts a stream of events to ANSI text.
+//! Streaming ANSI writer: each event becomes bytes in the sink at once.
 //!
-//! # Example
-//! ```no_run
-//! use ansi_fmt::writer::Writer;
-//! use ansi_fmt::OwnedEvent;
-//! use ansi_fmt::ast::Style;
+//! ```
+//! use ansi_fmt::{Event, Style, Writer};
 //!
+//! let bold = Style { bold: true, ..Style::default() };
 //! let mut w = Writer::new(Vec::<u8>::new());
-//! let mut s = Style::default();
-//! s.bold = true;
-//! w.write_event(OwnedEvent::SetStyle(s.clone()));
-//! w.write_event(OwnedEvent::Text { text: "Hello".to_string().into(), style: s });
-//! w.write_event(OwnedEvent::ResetStyle);
-//! let bytes = w.finish();
+//! w.write_event(Event::Text { text: "Hello".into(), style: bold });
+//! assert_eq!(w.finish(), b"\x1b[1mHello\x1b[0m");
 //! ```
 
-use crate::ast::{Color, CursorDirection, EraseMode, Style};
-use crate::events::OwnedEvent;
 use std::io::Write;
+
+use crate::ast::{CursorDirection, CursorSaveForm, EraseMode, PositionForm};
+use crate::events::Event;
+use crate::style::{Style, StyleState};
 
 /// Streaming ANSI writer.
 ///
-/// Feed events with [`write_event`](Writer::write_event), then call
-/// [`finish`](Writer::finish) to flush and recover the sink.
+/// Text whose style differs from what the preceding [`Event::SetStyle`]s add
+/// up to gets the SGR sequences it needs, which are undone before the next
+/// event that isn't such text. A parsed stream never needs any, so it is
+/// written with exactly its own.
+///
+/// Strings are written verbatim, which is what makes a parsed stream come out
+/// unchanged. A caller that puts control characters in text or URLs, C1 controls
+/// (U+0080-U+009F) included, is writing control functions; untrusted strings
+/// must be cleaned first. [`crate::rescribe`] does that for documents.
 pub struct Writer<W: Write> {
     sink: W,
-    current_style: Style,
+    /// The rendition set by the events themselves.
+    explicit: StyleState,
+    /// The rendition in effect in the output.
+    active: Style,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
         Writer {
             sink,
-            current_style: Style::default(),
+            explicit: StyleState::default(),
+            active: Style::default(),
         }
     }
 
-    /// Feed one event to the writer.
-    pub fn write_event(&mut self, event: OwnedEvent) {
-        match event {
-            OwnedEvent::Text { text, style, .. } => {
-                self.transition_style(&style);
-                let _ = self.sink.write_all(text.as_bytes());
-                self.current_style = style;
-            }
-            OwnedEvent::Newline => {
-                let _ = self.sink.write_all(b"\n");
-            }
-            OwnedEvent::SetStyle(style) => {
-                self.transition_style(&style);
-                self.current_style = style;
-            }
-            OwnedEvent::ResetStyle => {
-                let _ = self.sink.write_all(b"\x1b[0m");
-                self.current_style = Style::default();
-            }
-            OwnedEvent::CursorMove { direction, count } => {
-                let letter = match direction {
-                    CursorDirection::Up => 'A',
-                    CursorDirection::Down => 'B',
-                    CursorDirection::Forward => 'C',
-                    CursorDirection::Back => 'D',
-                };
-                let _ = write!(self.sink, "\x1b[{}{}", count, letter);
-            }
-            OwnedEvent::CursorPosition { row, col } => {
-                let _ = write!(self.sink, "\x1b[{};{}H", row, col);
-            }
-            OwnedEvent::EraseDisplay(mode) => {
-                let n = match mode {
-                    EraseMode::ToEnd => 0,
-                    EraseMode::ToBeginning => 1,
-                    EraseMode::All => 2,
-                };
-                let _ = write!(self.sink, "\x1b[{}J", n);
-            }
-            OwnedEvent::EraseLine(mode) => {
-                let n = match mode {
-                    EraseMode::ToEnd => 0,
-                    EraseMode::ToBeginning => 1,
-                    EraseMode::All => 2,
-                };
-                let _ = write!(self.sink, "\x1b[{}K", n);
-            }
-            OwnedEvent::CursorVisibility(visible) => {
-                if visible {
-                    let _ = self.sink.write_all(b"\x1b[?25h");
-                } else {
-                    let _ = self.sink.write_all(b"\x1b[?25l");
-                }
-            }
-            OwnedEvent::SaveCursor => {
-                let _ = self.sink.write_all(b"\x1b[s");
-            }
-            OwnedEvent::RestoreCursor => {
-                let _ = self.sink.write_all(b"\x1b[u");
-            }
-            OwnedEvent::ScrollRegion { top, bottom } => {
-                let _ = write!(self.sink, "\x1b[{};{}r", top, bottom);
-            }
-            OwnedEvent::Hyperlink { url, text, style } => {
-                self.transition_style(&style);
-                self.current_style = style;
-                let _ = write!(self.sink, "\x1b]8;;{}\x07{}\x1b]8;;\x07", url, text);
-            }
-            OwnedEvent::RawEscape(raw) => {
-                let _ = self.sink.write_all(raw.as_bytes());
-            }
+    pub fn write_event(&mut self, event: Event<'_>) {
+        let style = match &event {
+            Event::Text { style, .. } => *style,
+            _ => self.explicit.current,
+        };
+        self.activate(style);
+        let _ = write_event(&mut self.sink, &event);
+        if !matches!(event, Event::Text { .. }) {
+            self.explicit.observe(&event);
+            self.active = self.explicit.current;
         }
     }
 
-    fn transition_style(&mut self, target: &Style) {
-        if &self.current_style == target {
-            return;
-        }
-
-        if target.is_empty() {
-            let _ = self.sink.write_all(b"\x1b[0m");
-            return;
-        }
-
-        // Build SGR codes.
-        let mut codes = Vec::new();
-
-        // If we need to turn off any attribute, reset first.
-        let needs_reset = (self.current_style.bold && !target.bold)
-            || (self.current_style.dim && !target.dim)
-            || (self.current_style.italic && !target.italic)
-            || (self.current_style.underline && !target.underline)
-            || (self.current_style.double_underline && !target.double_underline)
-            || (self.current_style.blink && !target.blink)
-            || (self.current_style.rapid_blink && !target.rapid_blink)
-            || (self.current_style.reverse && !target.reverse)
-            || (self.current_style.hidden && !target.hidden)
-            || (self.current_style.strikethrough && !target.strikethrough)
-            || (self.current_style.overline && !target.overline)
-            || (self.current_style.fg.is_some() && target.fg.is_none())
-            || (self.current_style.bg.is_some() && target.bg.is_none())
-            || (self.current_style.underline_color.is_some() && target.underline_color.is_none());
-
-        if needs_reset {
-            codes.push("0".to_string());
-            append_all_style_codes(target, &mut codes);
-        } else {
-            if target.bold && !self.current_style.bold {
-                codes.push("1".to_string());
-            }
-            if target.dim && !self.current_style.dim {
-                codes.push("2".to_string());
-            }
-            if target.italic && !self.current_style.italic {
-                codes.push("3".to_string());
-            }
-            if target.underline && !self.current_style.underline {
-                codes.push("4".to_string());
-            }
-            if target.blink && !self.current_style.blink {
-                codes.push("5".to_string());
-            }
-            if target.rapid_blink && !self.current_style.rapid_blink {
-                codes.push("6".to_string());
-            }
-            if target.reverse && !self.current_style.reverse {
-                codes.push("7".to_string());
-            }
-            if target.hidden && !self.current_style.hidden {
-                codes.push("8".to_string());
-            }
-            if target.strikethrough && !self.current_style.strikethrough {
-                codes.push("9".to_string());
-            }
-            if target.double_underline && !self.current_style.double_underline {
-                codes.push("21".to_string());
-            }
-            if target.overline && !self.current_style.overline {
-                codes.push("53".to_string());
-            }
-            if target.fg != self.current_style.fg
-                && let Some(ref c) = target.fg
-            {
-                append_color_codes(c, true, &mut codes);
-            }
-            if target.bg != self.current_style.bg
-                && let Some(ref c) = target.bg
-            {
-                append_color_codes(c, false, &mut codes);
-            }
-            if target.underline_color != self.current_style.underline_color
-                && let Some(ref c) = target.underline_color
-            {
-                append_underline_color_codes(c, &mut codes);
-            }
-        }
-
-        if !codes.is_empty() {
-            let _ = write!(self.sink, "\x1b[{}m", codes.join(";"));
-        }
-    }
-
-    /// Flush and return the underlying sink.
+    /// Undo any style added for the last text and return the sink.
     pub fn finish(mut self) -> W {
-        if !self.current_style.is_empty() {
-            let _ = self.sink.write_all(b"\x1b[0m");
-        }
+        self.activate(self.explicit.current);
+        let _ = self.sink.flush();
         self.sink
     }
-}
 
-fn append_all_style_codes(style: &Style, codes: &mut Vec<String>) {
-    if style.bold {
-        codes.push("1".to_string());
-    }
-    if style.dim {
-        codes.push("2".to_string());
-    }
-    if style.italic {
-        codes.push("3".to_string());
-    }
-    if style.underline {
-        codes.push("4".to_string());
-    }
-    if style.blink {
-        codes.push("5".to_string());
-    }
-    if style.rapid_blink {
-        codes.push("6".to_string());
-    }
-    if style.reverse {
-        codes.push("7".to_string());
-    }
-    if style.hidden {
-        codes.push("8".to_string());
-    }
-    if style.strikethrough {
-        codes.push("9".to_string());
-    }
-    if style.double_underline {
-        codes.push("21".to_string());
-    }
-    if style.overline {
-        codes.push("53".to_string());
-    }
-    if let Some(ref c) = style.fg {
-        append_color_codes(c, true, codes);
-    }
-    if let Some(ref c) = style.bg {
-        append_color_codes(c, false, codes);
-    }
-    if let Some(ref c) = style.underline_color {
-        append_underline_color_codes(c, codes);
+    fn activate(&mut self, style: Style) {
+        if let Some(params) = self.active.transition(&style) {
+            let _ = write!(self.sink, "\x1b[{params}m");
+        }
+        self.active = style;
     }
 }
 
-fn append_color_codes(color: &Color, foreground: bool, codes: &mut Vec<String>) {
-    let base = if foreground { 30 } else { 40 };
-    match color {
-        Color::Standard(n) => codes.push(format!("{}", base + n)),
-        Color::Bright(n) => codes.push(format!("{}", base + 60 + n)),
-        Color::Palette(n) => {
-            codes.push(format!("{}", base + 8));
-            codes.push("5".to_string());
-            codes.push(format!("{}", n));
+fn write_event(sink: &mut impl Write, event: &Event<'_>) -> std::io::Result<()> {
+    match event {
+        Event::Text { text, .. } => sink.write_all(text.as_bytes()),
+        Event::Newline(ending) => sink.write_all(ending.as_str().as_bytes()),
+        Event::Control(byte) => sink.write_all(&[*byte]),
+        Event::SetStyle { params, .. } => write!(sink, "\x1b[{params}m"),
+        Event::CursorMove { direction, count } => {
+            let last = match direction {
+                CursorDirection::Up => 'A',
+                CursorDirection::Down => 'B',
+                CursorDirection::Forward => 'C',
+                CursorDirection::Back => 'D',
+            };
+            write!(sink, "\x1b[{count}{last}")
         }
-        Color::Rgb(r, g, b) => {
-            codes.push(format!("{}", base + 8));
-            codes.push("2".to_string());
-            codes.push(format!("{}", r));
-            codes.push(format!("{}", g));
-            codes.push(format!("{}", b));
+        Event::CursorPosition { row, col, form } => {
+            let last = match form {
+                PositionForm::Cup => 'H',
+                PositionForm::Hvp => 'f',
+            };
+            write!(sink, "\x1b[{row};{col}{last}")
         }
-        Color::Default => codes.push(format!("{}", base + 9)),
+        Event::EraseDisplay(mode) => write!(sink, "\x1b[{}J", erase_param(*mode)),
+        Event::EraseLine(mode) => write!(sink, "\x1b[{}K", erase_param(*mode)),
+        Event::CursorVisibility(true) => sink.write_all(b"\x1b[?25h"),
+        Event::CursorVisibility(false) => sink.write_all(b"\x1b[?25l"),
+        Event::SaveCursor(CursorSaveForm::Csi) => sink.write_all(b"\x1b[s"),
+        Event::SaveCursor(CursorSaveForm::Dec) => sink.write_all(b"\x1b7"),
+        Event::RestoreCursor(CursorSaveForm::Csi) => sink.write_all(b"\x1b[u"),
+        Event::RestoreCursor(CursorSaveForm::Dec) => sink.write_all(b"\x1b8"),
+        Event::ScrollRegion { top, bottom: None } => write!(sink, "\x1b[{top}r"),
+        Event::ScrollRegion {
+            top,
+            bottom: Some(bottom),
+        } => write!(sink, "\x1b[{top};{bottom}r"),
+        Event::Hyperlink {
+            params,
+            url,
+            terminator,
+        } => write!(sink, "\x1b]8;{params};{url}{}", terminator.as_str()),
+        Event::ControlString { data, .. } => sink.write_all(data),
+        Event::RawEscape(raw) => sink.write_all(raw.as_bytes()),
+        Event::RawBytes(bytes) => sink.write_all(bytes),
     }
 }
 
-fn append_underline_color_codes(color: &Color, codes: &mut Vec<String>) {
-    match color {
-        Color::Palette(n) => {
-            codes.push("58".to_string());
-            codes.push("5".to_string());
-            codes.push(format!("{}", n));
-        }
-        Color::Rgb(r, g, b) => {
-            codes.push("58".to_string());
-            codes.push("2".to_string());
-            codes.push(format!("{}", r));
-            codes.push(format!("{}", g));
-            codes.push(format!("{}", b));
-        }
-        _ => {
-            // Standard/bright/default don't apply to underline color.
-        }
+fn erase_param(mode: EraseMode) -> u8 {
+    match mode {
+        EraseMode::ToEnd => 0,
+        EraseMode::ToBeginning => 1,
+        EraseMode::All => 2,
+        EraseMode::Scrollback => 3,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::Style;
+    use crate::ast::LineEnding;
 
     #[test]
-    fn test_writer_plain() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedEvent::Text {
-            text: "Hello".to_string().into(),
-            style: Style::default(),
-        });
-        let out = w.finish();
-        assert_eq!(String::from_utf8_lossy(&out), "Hello");
-    }
-
-    #[test]
-    fn test_writer_bold() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        let s = Style {
-            bold: true,
+    fn added_style_does_not_leak_past_the_text() {
+        let style = Style {
+            italic: true,
             ..Style::default()
         };
-        w.write_event(OwnedEvent::Text {
-            text: "Bold".to_string().into(),
-            style: s,
+        let mut w = Writer::new(Vec::new());
+        w.write_event(Event::Text {
+            text: "a".into(),
+            style,
         });
-        let out = w.finish();
-        let text = String::from_utf8_lossy(&out);
-        assert!(text.contains("\x1b[1m"));
-        assert!(text.contains("Bold"));
-        assert!(text.contains("\x1b[0m"));
-    }
-
-    #[test]
-    fn test_writer_cursor_move() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(OwnedEvent::CursorMove {
-            direction: CursorDirection::Up,
-            count: 3,
-        });
-        let out = w.finish();
-        assert_eq!(String::from_utf8_lossy(&out), "\x1b[3A");
+        w.write_event(Event::Newline(LineEnding::Lf));
+        assert_eq!(w.sink, b"\x1b[3ma\x1b[0m\n");
     }
 }

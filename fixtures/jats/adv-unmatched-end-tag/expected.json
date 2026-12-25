@@ -1,5 +1,12 @@
 {
-  "description": "a stray closing tag with no corresponding open tag at all (</p> after the document's own root has already closed) does not panic the parser; it reports a diagnostic rather than being silently accepted",
+  "description": "an end tag without a start tag, after the root element: it is reported and kept, and the text before it is unaffected",
   "category": "adversarial",
-  "assertions": []
+  "metadata": {
+    "jats:epilog": "</p>"
+  },
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Hello" } }
+  ]
 }

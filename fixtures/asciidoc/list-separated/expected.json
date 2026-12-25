@@ -1,0 +1,9 @@
+{
+  "description": "An empty attribute line separates two lists",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/1", "kind": "list", "children_count": 1 }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A dash as code language means no language",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": null, "content": "x", "dokuwiki:filename": "a.txt" } }
+  ]
+}

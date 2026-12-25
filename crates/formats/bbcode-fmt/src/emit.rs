@@ -1,258 +1,130 @@
-//! BBCode emitter — build a BBCode string from a [`BbcodeDoc`].
+//! Full-tree writing: walks the AST and calls the formatter that the
+//! streaming writer uses too.
 
-use crate::ast::{AlignKind, BbcodeDoc, Block, Inline, TableRow};
+use crate::ast::{BbcodeDoc, Block, Inline};
+use crate::syntax::{BlockKind, FormatKind, UriKind};
+use crate::writer::Formatter;
 
-/// Build a BBCode string from a [`BbcodeDoc`].
-///
-/// Reached externally only via [`crate::Emit::emit`] (`rescribe_format_api`'s
-/// trait, which wraps this and returns `Vec<u8>`) — this `String`-returning
-/// helper is `pub(crate)` internal plumbing, not a parallel public API.
 pub(crate) fn emit(doc: &BbcodeDoc) -> String {
-    let mut output = String::new();
-    for block in &doc.blocks {
-        emit_block(block, &mut output);
-    }
-    output
+    let mut out = Formatter::default();
+    blocks(&doc.blocks, &mut out);
+    out.finish()
 }
 
-fn emit_block(block: &Block, output: &mut String) {
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            emit_inlines(inlines, output);
-            output.push_str("\n\n");
-        }
+fn blocks(children: &[Block], out: &mut Formatter) {
+    for child in children {
+        block(child, out);
+    }
+}
 
-        Block::CodeBlock {
-            language, content, ..
+fn inlines(children: &[Inline], out: &mut Formatter) {
+    for child in children {
+        inline(child, out);
+    }
+}
+
+fn block(block: &Block, out: &mut Formatter) {
+    let (kind, tag, children) = match block {
+        Block::Paragraph {
+            inlines: children, ..
         } => {
-            if let Some(lang) = language {
-                output.push_str(&format!("[code={}]\n", lang));
-            } else {
-                output.push_str("[code]\n");
-            }
-            output.push_str(content);
-            if !content.ends_with('\n') {
-                output.push('\n');
-            }
-            output.push_str("[/code]\n\n");
+            out.open_paragraph();
+            inlines(children, out);
+            out.close();
+            return;
         }
-
-        Block::Blockquote {
-            author, children, ..
-        } => {
-            if let Some(author) = author {
-                output.push_str(&format!("[quote={}]\n", author));
-            } else {
-                output.push_str("[quote]\n");
-            }
-            for child in children {
-                if let Block::Paragraph { inlines, .. } = child {
-                    emit_inlines(inlines, output);
-                    output.push('\n');
-                } else {
-                    emit_block(child, output);
-                }
-            }
-            output.push_str("[/quote]\n\n");
-        }
-
-        Block::List { ordered, items, .. } => {
-            if *ordered {
-                output.push_str("[list=1]\n");
-            } else {
-                output.push_str("[list]\n");
-            }
-
-            for item_inlines in items {
-                output.push_str("[*]");
-                emit_inlines(item_inlines, output);
-                output.push('\n');
-            }
-
-            output.push_str("[/list]\n\n");
-        }
-
-        Block::Table { rows, .. } => {
-            emit_table(rows, output);
-        }
-
-        Block::HorizontalRule { .. } => {
-            output.push_str("[hr]\n\n");
-        }
-
+        Block::BlankLines { count, .. } => return out.blank_lines(*count),
+        Block::CodeBlock { tag, content, .. } => return out.code_block(tag, content),
+        Block::Preformatted { tag, content, .. } => return out.preformatted(tag, content),
+        Block::HorizontalRule {
+            tag, has_end_tag, ..
+        } => return out.rule(tag, *has_end_tag),
         Block::Heading {
-            level, children, ..
-        } => {
-            output.push_str(&format!("[h{}]", level));
-            emit_inlines(children, output);
-            output.push_str(&format!("[/h{}]\n\n", level));
-        }
-
-        Block::Alignment { kind, children, .. } => {
-            let tag = match kind {
-                AlignKind::Center => "center",
-                AlignKind::Left => "left",
-                AlignKind::Right => "right",
-            };
-            output.push_str(&format!("[{}]\n", tag));
-            for child in children {
-                emit_block(child, output);
-            }
-            output.push_str(&format!("[/{}]\n\n", tag));
-        }
-
-        Block::Spoiler { children, .. } => {
-            output.push_str("[spoiler]\n");
-            for child in children {
-                emit_block(child, output);
-            }
-            output.push_str("[/spoiler]\n\n");
-        }
-
-        Block::Preformatted { content, .. } => {
-            output.push_str("[pre]");
-            output.push_str(content);
-            output.push_str("[/pre]\n\n");
-        }
-
-        Block::Indent { children, .. } => {
-            output.push_str("[indent]\n");
-            for child in children {
-                emit_block(child, output);
-            }
-            output.push_str("[/indent]\n\n");
-        }
-    }
-}
-
-pub(crate) fn emit_table(rows: &[TableRow], output: &mut String) {
-    output.push_str("[table]\n");
-    for row in rows {
-        output.push_str("[tr]");
-        for (is_header, inlines) in &row.cells {
-            let tag = if *is_header { "th" } else { "td" };
-            output.push_str(&format!("[{}]", tag));
-            emit_inlines(inlines, output);
-            output.push_str(&format!("[/{}]", tag));
-        }
-        output.push_str("[/tr]\n");
-    }
-    output.push_str("[/table]\n\n");
-}
-
-fn emit_inlines(inlines: &[Inline], output: &mut String) {
-    for inline in inlines {
-        emit_inline(inline, output);
-    }
-}
-
-pub(crate) fn emit_inline(inline: &Inline, output: &mut String) {
-    match inline {
-        Inline::Text(s, _) => output.push_str(s),
-
-        Inline::Bold(children, _) => {
-            output.push_str("[b]");
-            emit_inlines(children, output);
-            output.push_str("[/b]");
-        }
-
-        Inline::Italic(children, _) => {
-            output.push_str("[i]");
-            emit_inlines(children, output);
-            output.push_str("[/i]");
-        }
-
-        Inline::Underline(children, _) => {
-            output.push_str("[u]");
-            emit_inlines(children, output);
-            output.push_str("[/u]");
-        }
-
-        Inline::Strikethrough(children, _) => {
-            output.push_str("[s]");
-            emit_inlines(children, output);
-            output.push_str("[/s]");
-        }
-
-        Inline::Code(s, _) => {
-            output.push_str("[code]");
-            output.push_str(s);
-            output.push_str("[/code]");
-        }
-
-        Inline::Link { url, children, .. } => {
-            output.push_str(&format!("[url={}]", url));
-            emit_inlines(children, output);
-            output.push_str("[/url]");
-        }
-
-        Inline::Image {
-            url, width, height, ..
-        } => {
-            if let (Some(w), Some(h)) = (width, height) {
-                output.push_str(&format!("[img={}x{}]", w, h));
-            } else {
-                output.push_str("[img]");
-            }
-            output.push_str(url);
-            output.push_str("[/img]");
-        }
-
-        Inline::Subscript(children, _) => {
-            output.push_str("[sub]");
-            emit_inlines(children, output);
-            output.push_str("[/sub]");
-        }
-
-        Inline::Superscript(children, _) => {
-            output.push_str("[sup]");
-            emit_inlines(children, output);
-            output.push_str("[/sup]");
-        }
-
-        Inline::Color {
-            value, children, ..
-        } => {
-            output.push_str(&format!("[color={}]", value));
-            emit_inlines(children, output);
-            output.push_str("[/color]");
-        }
-
-        Inline::Size {
-            value, children, ..
-        } => {
-            output.push_str(&format!("[size={}]", value));
-            emit_inlines(children, output);
-            output.push_str("[/size]");
-        }
-
-        Inline::Font { name, children, .. } => {
-            output.push_str(&format!("[font={}]", name));
-            emit_inlines(children, output);
-            output.push_str("[/font]");
-        }
-
-        Inline::Email { addr, children, .. } => {
-            output.push_str(&format!("[email={}]", addr));
-            emit_inlines(children, output);
-            output.push_str("[/email]");
-        }
-
-        Inline::Noparse(s, _) => {
-            output.push_str("[noparse]");
-            output.push_str(s);
-            output.push_str("[/noparse]");
-        }
-
-        Inline::Span {
-            attr,
-            value,
+            level,
+            tag,
             children,
             ..
         } => {
-            output.push_str(&format!("[{}={}]", attr, value));
-            emit_inlines(children, output);
-            output.push_str(&format!("[/{}]", attr));
+            out.open_heading(*level, tag);
+            inlines(children, out);
+            out.close();
+            return;
         }
-    }
+        Block::List { tag, items, .. } => {
+            out.open_block(BlockKind::List, false, tag);
+            for item in items {
+                out.open_block(BlockKind::Item, false, &item.tag);
+                blocks(&item.children, out);
+                out.close();
+            }
+            out.close();
+            return;
+        }
+        Block::Table { tag, rows, .. } => {
+            out.open_block(BlockKind::Table, false, tag);
+            for row in rows {
+                out.open_block(BlockKind::Row, false, &row.tag);
+                for cell in &row.cells {
+                    out.open_block(BlockKind::Cell, cell.is_header, &cell.tag);
+                    blocks(&cell.children, out);
+                    out.close();
+                }
+                out.close();
+            }
+            out.close();
+            return;
+        }
+        Block::Blockquote { tag, children, .. } => (BlockKind::Quote, tag, children),
+        Block::Alignment {
+            kind,
+            tag,
+            children,
+            ..
+        } => (BlockKind::Align(*kind), tag, children),
+        Block::Spoiler { tag, children, .. } => (BlockKind::Spoiler, tag, children),
+        Block::Indent { tag, children, .. } => (BlockKind::Indent, tag, children),
+    };
+    out.open_block(kind, false, tag);
+    blocks(children, out);
+    out.close();
+}
+
+fn inline(inline: &Inline, out: &mut Formatter) {
+    let (kind, tag, children) = match inline {
+        Inline::Text(text, _) => return out.text(text),
+        Inline::LineBreak(_) => return out.line_break(),
+        Inline::Code { tag, content, .. } => return out.inline_code(tag, content),
+        Inline::Noparse { tag, content, .. } => return out.noparse(tag, content),
+        Inline::BareLink { tag, url, .. } => return out.uri(UriKind::Url, tag, url),
+        Inline::BareEmail { tag, addr, .. } => return out.uri(UriKind::Email, tag, addr),
+        Inline::Image { tag, url, .. } => return out.image(tag, url.as_deref()),
+        Inline::Media {
+            name, tag, content, ..
+        } => return out.media(name, tag, content),
+        Inline::Span {
+            name,
+            tag,
+            children,
+            ..
+        } => {
+            out.open_span(name, tag);
+            inlines(children, out);
+            out.close();
+            return;
+        }
+        Inline::Bold { tag, children, .. } => (FormatKind::Bold, tag, children),
+        Inline::Italic { tag, children, .. } => (FormatKind::Italic, tag, children),
+        Inline::Underline { tag, children, .. } => (FormatKind::Underline, tag, children),
+        Inline::Strikethrough { tag, children, .. } => (FormatKind::Strikethrough, tag, children),
+        Inline::Subscript { tag, children, .. } => (FormatKind::Subscript, tag, children),
+        Inline::Superscript { tag, children, .. } => (FormatKind::Superscript, tag, children),
+        Inline::Link { tag, children, .. } => (FormatKind::Link, tag, children),
+        Inline::Email { tag, children, .. } => (FormatKind::Email, tag, children),
+        Inline::Color { tag, children, .. } => (FormatKind::Color, tag, children),
+        Inline::Size { tag, children, .. } => (FormatKind::Size, tag, children),
+        Inline::Font { tag, children, .. } => (FormatKind::Font, tag, children),
+    };
+    out.open_format(kind, tag);
+    inlines(children, out);
+    out.close();
 }

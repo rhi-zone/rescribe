@@ -1,0 +1,8 @@
+{
+  "description": "\\E is the escape character, not a backslash",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "bold" } }
+  ]
+}

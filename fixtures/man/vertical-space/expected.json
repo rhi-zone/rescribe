@@ -1,0 +1,8 @@
+{
+  "description": ".sp separates paragraphs and is kept verbatim",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "man", "content": ".sp 2" } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

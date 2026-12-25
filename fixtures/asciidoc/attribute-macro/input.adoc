@@ -1,0 +1,3 @@
+:home: https://example.org[Home]
+
+Go {home}.

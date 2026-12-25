@@ -1,0 +1,7 @@
+{
+  "description": "custom metadata, as flat metadata",
+  "metadata": {
+    "custom-meta-group": "status draft"
+  },
+  "assertions": []
+}

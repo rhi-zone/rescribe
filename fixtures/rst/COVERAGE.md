@@ -21,7 +21,7 @@ spec.
 - [x] unordered list — `list-unordered`
 - [x] ordered list — `list-ordered`
 - [x] ordered list, items separated by blank lines — `list-ordered-blank-separated`
-- [x] nested list (flattened by parser) — `nested-list`
+- [x] nested list — `nested-list`
 - [x] definition list — `definition-list`
 - [x] blockquote — `blockquote`
 - [x] code block (fenced / `::`) — `code-block`
@@ -50,65 +50,93 @@ spec.
 - [x] simple table (parsed; first row is header before second ===== border) — `table-simple`
 - [x] line block (| prefix) — `line-block`
 - [x] bullet list with auto-enumeration (#.) — `list-auto-enum`
-- [x] field list (parsed as paragraph; no field-list support) — `field-list`
-- [x] option list (falls through to paragraph; no dedicated parser support) — `option-list`
+- [x] field list — `field-list`
+- [x] option list — `option-list`
 - [x] footnote definition (numbered, auto-symbol `[*]`, auto-numbered `[#]`, named `[#label]`) — `footnote-def`, `footnote`
-- [x] citation definition (dropped as comment; ref stays as text) — `citation`
+- [x] citation definition — `citation`
 - [x] comment (.. ) — `comment`
 - [x] section numbering (.. sectnum:: → div with rst:directive; heading preserved) — `sectnum`
 - [ ] include directive (.. include::) — (N/A: requires filesystem; out of scope for fixture testing)
 - [x] class directive (.. class:: → div with rst:directive=class) — `class-directive`
+- [x] definition classifiers — `definition-classifier`
+- [x] enumerator styles, formats and start values — `list-enum-styles`
+- [x] doctest block — `doctest-block`
+- [x] quoted literal block — `literal-block-quoted`
+- [x] block quote attribution — `blockquote-attribution`
+- [x] line block indentation, continuation and empty lines — `line-block-nested`
+- [x] table column and row spans — `table-spans`
+- [x] internal and indirect hyperlink targets — `indirect-target`, `indirect-target-multiline`
+- [x] parsed-literal — `parsed-literal`
+- [x] docinfo (bibliographic fields: document metadata, and still a field list) — `docinfo`
+- [x] block quote whose first paragraph is indented more than a later one — `blockquote-deeper-first`
+- [x] the same in definition and field bodies — `body-deeper-first`
+- [x] option list with plus signs — `option-list-plus`
 
 ## Inline constructs
 - [x] emphasis (*text*) — `emphasis`
 - [x] strong (**text**) — `strong`
 - [x] inline code (``text``) — `code-inline`
-- [x] hyperlink (standalone URL or `text <url>`_) — `link`
+- [x] hyperlink (`text <url>`_) — `link`
 - [x] named hyperlink reference — `rare-link-named`
 - [x] subscript (:sub:`text`) — `subscript`
 - [x] superscript (:sup:`text`) — `superscript`
 - [x] strikeout — `strikeout`
 - [x] underline — `underline`
 - [x] small-caps — `small-caps`
+- [x] role at the start of a paragraph (not a field) — `paragraph-role-first`
 - [x] math inline (:math:`expr`) — `math-inline`
 - [x] custom role span (.. role:: or :role:`text`) — `rst-span`
 - [x] anonymous hyperlink (`text`__) — `anonymous-link`
 - [x] embedded URI (`text <url>`_) — `link`
 - [x] footnote reference (numbered, auto-symbol, auto-numbered, named) — `footnote-def`, `footnote`
-- [x] citation reference ([label]_ stays as literal text) — `citation`
+- [x] citation reference — `citation`
 - [x] substitution reference (|sub|) — `substitution`
-- [x] substitution definition (.. |sub| replace::) — `substitution`
-- [x] interpreted text (`:role:`text`` with unknown role → span; default role → emphasis) — covered by `rst-span` and `emphasis`
+- [x] substitution definition (.. |sub| replace::) — `substitution`, `substitution-unused`
+- [x] interpreted text, unknown role — `rst-span`
+- [x] interpreted text, default role — `role-default`
+- [x] interpreted text, role as suffix — `role-suffix`
+- [x] inline internal target — `inline-target`
+- [x] reference with embedded alias — `alias-reference`, `embedded-alias-name`
+- [x] standalone URL and email address — `standalone-hyperlink`
+- [x] unicode substitution — `substitution-unicode`
+- [ ] date substitution (N/A: depends on the current time)
 - [x] escaped markup (`\*`, `` \` ``, `\\` → literal characters, no markup) — `escaped-markup`
 - [x] escaped whitespace (`word\ *markup*` → escape removed, markup adjacent) — `escaped-whitespace`
-- [x] image inline (|image_sub| → literal text; image:: substitutions not expanded) — `image-inline`
+- [x] image substitution, inline — `image-inline`
 - [ ] line break (hard) — (N/A: RST has no hard line break outside line blocks)
 
 ## Properties
-- [x] image URI and alt (width/height present in source but not modeled in IR) — `image-props`
-- [x] figure caption and legend — `figure-caption`
+
+Options of a directive that no other property expresses are in `rst:options`, a map from
+option name to value. Values are strings, as written: `{ "width": "200px" }`.
+
+- [x] image URI, alt and other options — `image-props`, `image-uri-wrapped`
+- [x] image target (the image is in a link) — `image-target`
+- [x] csv-table delimiter, escape character and title — `csv-table-dialect`
+- [x] figure caption and legend — `figure-caption`, `figure-legend`
 - [x] code block language — `code-block-directive`
-- [x] link target URL — `link-target-url`
+- [x] link target URL — `link-target-url`, `link-url-underscore`
 - [x] admonition title (custom) — `admonition-custom-title`
-- [x] list item continuation (produces blockquote) — `integration-list-item-blockquote`
+- [x] list item continuation — `integration-list-item-blockquote`
 - [x] heading overline style — `heading-overline`
 - [x] raw directive format attribute — `raw-format-attr`
-- [x] table widths, header-rows, stub-columns (csv-table options not modeled; div with rst:directive) — `table-props`
-- [x] role options (.. role:: with :language: → div with rst:directive=role; usage becomes span) — `role-options`
+- [x] table widths, header-rows — `table-props`
+- [x] role options (.. role:: with :language: or :format: → div with rst:directive=role; usage becomes code or raw_inline) — `role-options`, `role-raw`
 
 ## Composition (integration)
-- [x] nested blockquotes (produces sequential blockquotes, not nested) — `integration-nested-blockquote`
-- [x] list item containing a blockquote — `integration-list-item-blockquote`
+- [x] nested blockquotes — `integration-nested-blockquote`
+- [x] list item with a second paragraph — `integration-list-item-blockquote`
 - [x] list item containing a code block — `integration-code-in-list`
 - [x] heading followed immediately by a list — `integration-heading-then-list`
 - [x] inline markup inside a link label — `integration-inline-in-link`
-- [x] admonition containing a list (content flattened to paragraph) — `integration-list-in-admonition`
-- [x] table cell with inline formatting (not parsed as table) — `integration-inline-in-table`
+- [x] admonition containing a list — `integration-list-in-admonition`
+- [x] table cell with inline formatting — `integration-inline-in-table`
+- [x] table cell containing a list — `integration-list-in-table-cell`
 - [x] figure with alt text and caption — `figure-caption`
 
 ## Adversarial
 - [x] empty document — `adv-empty`
-- [x] unknown directive — `adv-unknown-directive`
+- [x] unknown directive — `adv-unknown-directive`, `adv-unknown-directive-content`
 - [x] unmatched emphasis delimiter — `adv-unmatched-emphasis`
 - [x] malformed hyperlink target — `adv-malformed-hyperlink`
 - [x] overline/underline mismatch — `adv-heading-mismatch`

@@ -1,0 +1,4 @@
+{
+  "description": "A header row is marked with \\trhdr",
+  "output_contains": ["\\trowd\\trhdr\\cellx2000\\cellx4000", "\\trowd\\cellx2000\\cellx4000"]
+}

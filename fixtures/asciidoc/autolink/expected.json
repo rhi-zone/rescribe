@@ -1,0 +1,10 @@
+{
+  "description": "URLs and email addresses in text are links; punctuation after them is not part of them",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.org" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "https://example.org" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ". Mail " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "mailto:a@example.org" } }
+  ]
+}

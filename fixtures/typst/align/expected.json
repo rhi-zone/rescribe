@@ -1,0 +1,8 @@
+{
+  "description": "Alignment is a call with its arguments",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "typst:call": "align", "typst:args": "center" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Middle" } }
+  ]
+}

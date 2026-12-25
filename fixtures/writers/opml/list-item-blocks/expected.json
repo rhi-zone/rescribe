@@ -1,0 +1,4 @@
+{
+  "description": "Blocks after the first one in a list item become outlines below it",
+  "output_contains": ["<outline text=\"First\">\n      <outline text=\"Second\"/>\n    </outline>"]
+}

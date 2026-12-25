@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body><p><ref target="&base;/x">a</ref> <ref target="&amp;base;/x">b</ref></p></body></text></TEI>

@@ -1,0 +1,8 @@
+<article>
+  <informaltable>
+    <tgroup cols="1">
+      <thead><row><entry>Name</entry></row></thead>
+      <tbody><row><entry>Alice</entry></row></tbody>
+    </tgroup>
+  </informaltable>
+</article>

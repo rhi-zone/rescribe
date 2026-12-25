@@ -1,0 +1,9 @@
+{
+  "description": "the title of an SVG drawing is not the document title",
+  "category": "adversarial",
+  "metadata": { "title": "Page" },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "<svg><title>Icon</title></svg>" } }
+  ]
+}

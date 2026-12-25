@@ -1,0 +1,9 @@
+{
+  "description": "*** is bold and italic",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "emphasis" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

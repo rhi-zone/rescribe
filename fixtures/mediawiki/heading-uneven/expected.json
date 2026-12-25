@@ -1,0 +1,8 @@
+{
+  "description": "The shorter run of = sets the level and the surplus is text",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"heading","props":{"level":2}},
+    {"path":"/0/0","kind":"text","props":{"content":"a ="}}
+  ]
+}

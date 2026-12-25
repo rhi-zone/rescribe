@@ -1,0 +1,8 @@
+{
+  "description": "vBulletin highlight",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "bbcode:tag": "highlight" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "marked" } }
+  ]
+}

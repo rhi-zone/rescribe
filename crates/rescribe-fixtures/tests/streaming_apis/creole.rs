@@ -1,82 +1,89 @@
-//! Streaming-API cross-checks for creole. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for creole.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use std::borrow::Cow;
+
+use creole::{Block, Emit as _, Event, Inline, OwnedEvent, StreamingParser, Writer};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------
-// creole: events() vs. an AST projection, StreamingParser adversarial
-// chunking, streaming writer vs. builder
-// ---------------------------------------------------------------------------
+use crate::common::{find_input, fixtures_root};
 
-/// Reconstruct the exact [`creole::Event`] sequence `events()` must produce
-/// for `doc`, directly from the AST `parse()` returned. Mirrors
-/// `creole::events::{collect_block_events, collect_inline_events}`
-/// structurally (unavoidable: `creole::events::EventIter::new` is literally
-/// `crate::parse::parse(input)` followed by `collect_events(&doc)`, a
-/// depth-first walk over the AST — see `crates/formats/creole/src/events.rs`
-/// lines 123-127 — the same non-independent shape as bbcode-fmt's and
-/// html-fmt's `events()`. Per the bbcode/asciidoc precedent this is still
-/// wired as `Wired` rather than `NotApplicable`, since nothing in the
-/// Creole format itself forces the coupling (unlike html5ever's tree
-/// construction) — it is an implementation choice, not a structural
-/// necessity. This check therefore pins the AST<->Event correspondence
-/// (and would catch a `collect_events` that dropped or reordered a field)
-/// rather than proving two independent implementations agree; the `Event`
-/// enum's own `PartialEq` gives exact equality, not merely a lossy shape
-/// comparison.
-fn creole_ast_to_events(doc: &creole::CreoleDoc) -> Vec<creole::OwnedEvent> {
-    let mut out = Vec::new();
-    for block in &doc.blocks {
-        creole_block_events(block, &mut out);
-    }
-    out
+/// Name and content of every creole fixture's input.
+fn inputs() -> Vec<(String, String)> {
+    let root = fixtures_root().join("creole");
+    let inputs: Vec<_> = std::fs::read_dir(root)
+        .expect("fixtures/creole dir")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| {
+            let input = std::fs::read_to_string(find_input(&path)?).expect("read fixture input");
+            Some((path.file_name()?.to_string_lossy().into_owned(), input))
+        })
+        .collect();
+    assert!(inputs.len() > 10, "found only {} fixtures", inputs.len());
+    inputs
 }
 
-fn creole_block_events(block: &creole::Block, out: &mut Vec<creole::OwnedEvent>) {
-    use creole::Block;
-    use creole::Event;
-    use std::borrow::Cow;
+fn owned_events(input: &str) -> Vec<OwnedEvent> {
+    creole::events(input).map(Event::into_owned).collect()
+}
+
+fn owned(s: &str) -> Cow<'static, str> {
+    Cow::Owned(s.to_owned())
+}
+
+fn blocks(children: &[Block], out: &mut Vec<OwnedEvent>) {
+    for child in children {
+        block(child, out);
+    }
+}
+
+fn inlines(children: &[Inline], out: &mut Vec<OwnedEvent>) {
+    for child in children {
+        inline(child, out);
+    }
+}
+
+fn block(block: &Block, out: &mut Vec<OwnedEvent>) {
     match block {
-        Block::Paragraph { inlines, .. } => {
+        Block::Paragraph {
+            inlines: children, ..
+        } => {
             out.push(Event::StartParagraph);
-            creole_inline_events(inlines, out);
+            inlines(children, out);
             out.push(Event::EndParagraph);
         }
-        Block::Heading { level, inlines, .. } => {
+        Block::Heading {
+            level,
+            inlines: children,
+            ..
+        } => {
             out.push(Event::StartHeading { level: *level });
-            creole_inline_events(inlines, out);
+            inlines(children, out);
             out.push(Event::EndHeading);
         }
         Block::CodeBlock { content, .. } => {
-            out.push(Event::CodeBlock {
-                content: Cow::Owned(content.clone()),
-            });
+            out.push(Event::StartCodeBlock);
+            out.extend(
+                content
+                    .split_inclusive('\n')
+                    .map(|line| Event::Text(owned(line))),
+            );
+            out.push(Event::EndCodeBlock);
         }
-        Block::Blockquote { children, .. } => {
-            out.push(Event::StartBlockquote);
-            for child in children {
-                creole_block_events(child, out);
-            }
+        Block::Blockquote {
+            marker, children, ..
+        } => {
+            out.push(Event::StartBlockquote { marker: *marker });
+            blocks(children, out);
             out.push(Event::EndBlockquote);
         }
         Block::List { ordered, items, .. } => {
             out.push(Event::StartList { ordered: *ordered });
             for item in items {
                 out.push(Event::StartListItem);
-                for child in item {
-                    creole_block_events(child, out);
-                }
+                blocks(&item.blocks, out);
                 out.push(Event::EndListItem);
             }
             out.push(Event::EndList);
@@ -89,7 +96,7 @@ fn creole_block_events(block: &creole::Block, out: &mut Vec<creole::OwnedEvent>)
                     out.push(Event::StartTableCell {
                         is_header: cell.is_header,
                     });
-                    creole_inline_events(&cell.inlines, out);
+                    inlines(&cell.inlines, out);
                     out.push(Event::EndTableCell);
                 }
                 out.push(Event::EndTableRow);
@@ -100,246 +107,149 @@ fn creole_block_events(block: &creole::Block, out: &mut Vec<creole::OwnedEvent>)
             out.push(Event::StartDefinitionList);
             for item in items {
                 out.push(Event::StartDefinitionTerm);
-                creole_inline_events(&item.term, out);
+                inlines(&item.term.inlines, out);
                 out.push(Event::EndDefinitionTerm);
-                out.push(Event::StartDefinitionDesc);
-                creole_inline_events(&item.desc, out);
-                out.push(Event::EndDefinitionDesc);
+                for desc in &item.descs {
+                    out.push(Event::StartDefinitionDesc {
+                        same_line: desc.same_line,
+                    });
+                    inlines(&desc.inlines, out);
+                    out.push(Event::EndDefinitionDesc);
+                }
             }
             out.push(Event::EndDefinitionList);
         }
-        Block::HorizontalRule(_) => {
-            out.push(Event::HorizontalRule);
-        }
+        Block::HorizontalRule(_) => out.push(Event::HorizontalRule),
     }
 }
 
-fn creole_inline_events(inlines: &[creole::Inline], out: &mut Vec<creole::OwnedEvent>) {
-    use creole::Event;
-    use creole::Inline;
-    use std::borrow::Cow;
-    for inline in inlines {
-        match inline {
-            Inline::Text(s, _) => {
-                out.push(Event::Text(Cow::Owned(s.clone())));
-            }
-            Inline::LineBreak(_) => {
-                out.push(Event::LineBreak);
-            }
-            Inline::Code(s, _) => {
-                out.push(Event::InlineCode(Cow::Owned(s.clone())));
-            }
-            Inline::Bold(children, _) => {
-                out.push(Event::StartBold);
-                creole_inline_events(children, out);
-                out.push(Event::EndBold);
-            }
-            Inline::Italic(children, _) => {
-                out.push(Event::StartItalic);
-                creole_inline_events(children, out);
-                out.push(Event::EndItalic);
-            }
-            Inline::Link { url, children, .. } => {
-                out.push(Event::StartLink { url: url.clone() });
-                creole_inline_events(children, out);
-                out.push(Event::EndLink);
-            }
-            Inline::Image { url, alt, .. } => {
-                out.push(Event::InlineImage {
-                    url: url.clone(),
-                    alt: alt.clone(),
-                });
-            }
+fn inline(inline: &Inline, out: &mut Vec<OwnedEvent>) {
+    let (start, children, end) = match inline {
+        Inline::Text(s, _) => return out.push(Event::Text(owned(s))),
+        Inline::Code(s, _) => return out.push(Event::InlineCode(owned(s))),
+        Inline::Placeholder(s, _) => return out.push(Event::Placeholder(owned(s))),
+        Inline::Plugin(s, _) => return out.push(Event::Plugin(owned(s))),
+        Inline::LineBreak(_) => return out.push(Event::LineBreak),
+        Inline::SoftBreak(_) => return out.push(Event::SoftBreak),
+        Inline::Image { url, alt, .. } => {
+            return out.push(Event::InlineImage {
+                url: owned(url),
+                alt: alt.as_deref().map(owned),
+            });
         }
-    }
+        Inline::Bold(ch, _) => (Event::StartBold, ch, Event::EndBold),
+        Inline::Italic(ch, _) => (Event::StartItalic, ch, Event::EndItalic),
+        Inline::Monospace(ch, _) => (Event::StartMonospace, ch, Event::EndMonospace),
+        Inline::Superscript(ch, _) => (Event::StartSuperscript, ch, Event::EndSuperscript),
+        Inline::Subscript(ch, _) => (Event::StartSubscript, ch, Event::EndSubscript),
+        Inline::Underline(ch, _) => (Event::StartUnderline, ch, Event::EndUnderline),
+        Inline::Link {
+            url,
+            children,
+            syntax,
+            ..
+        } => (
+            Event::StartLink {
+                url: owned(url),
+                syntax: *syntax,
+            },
+            children,
+            Event::EndLink,
+        ),
+    };
+    out.push(start);
+    inlines(children, out);
+    out.push(end);
 }
 
 #[test]
 fn creole_events_equals_ast_projection_over_all_fixtures() {
-    let root = fixtures_root().join("creole");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/creole dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
+    let result = inputs().iter().try_for_each(|(name, input)| {
+        let mut expected = Vec::new();
+        blocks(&creole::parse(input).0.blocks, &mut expected);
+        let actual = owned_events(input);
+        if expected == actual {
+            return Ok(());
         }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = creole::parse(&input);
-        let expected = creole_ast_to_events(&doc);
-        let actual: Vec<_> = creole::events(&input).collect();
-        checked += 1;
-        if expected != actual && result.is_ok() {
-            result = Err(format!(
-                "events() diverged from the AST projection for fixture {name}:\n  \
-                 ast-derived: {expected:?}\n  events():    {actual:?}"
-            ));
-        }
-    }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of creole fixtures, got {checked}"
-    );
+        Err(format!(
+            "events() differs from the AST for fixture {name}:\n  AST:      {expected:?}\n  \
+             events(): {actual:?}"
+        ))
+    });
     assert_or_known_failure("creole", "events", result);
 }
 
-/// `creole::batch::StreamingParser` accumulates lines into blocks and calls
-/// `emit_block()` (which re-parses just the accumulated block text via
-/// `crate::events::events()`) as soon as a block boundary is recognized —
-/// see `crates/formats/creole/src/batch.rs`'s `feed_line`/`emit_block` — so
-/// unlike texinfo/fb2/textile's `StreamingParser` it is not a hollow
-/// buffer-then-`finish()` stub. Both halves of this check pass for real:
-/// the adversarial-chunking equivalence check against `events()` holds over
-/// every creole fixture, and a hand-built probe (see the incrementality
-/// check inline below) confirms `feed()` alone delivers events before
-/// `finish()` is ever called. One inspected-but-unobserved edge case:
-/// `feed_line`'s in-nowiki close test (batch.rs, `is_end = line.trim() ==
-/// "}}}"`) requires the closing marker to be the *entire* trimmed line,
-/// while `parse.rs`'s `parse_nowiki_block` finds `"}}}"` anywhere in the
-/// line (dropping any trailing text after it) — so a nowiki block closed by
-/// a line like `"tail}}}"` never trips the streaming splitter's boundary
-/// and everything from that opener onward is swept into one oversized
-/// block, delivered only at `finish()`. Verified by hand
-/// (`{{{\ncode\nsome}}}\nmore\n`) that this degrades *incrementality*, not
-/// *correctness*: the oversized block is still handed whole to
-/// `crate::events::events()`, which re-derives the identical block split a
-/// bulk `parse()` over that span would produce, so the final event sequence
-/// still matches `events()` exactly — not a tracked `KnownFailure`, since
-/// nothing observable diverges.
-#[test]
-fn creole_streaming_parser_matches_events_under_adversarial_chunking() {
-    let root = fixtures_root().join("creole");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/creole dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read(&input_path).expect("read fixture input");
-        let Ok(input_str) = std::str::from_utf8(&input) else {
-            continue;
-        };
-        let bulk: Vec<creole::OwnedEvent> = creole::events(input_str).collect();
-        checked += 1;
-
-        for (chunking_name, chunks) in adversarial_chunkings(&input) {
+fn check_streaming_parser() -> Result<(), String> {
+    for (name, input) in inputs() {
+        let expected = owned_events(&input);
+        for (chunking, chunks) in adversarial_chunkings(input.as_bytes()) {
             let mut streamed = Vec::new();
-            let mut parser =
-                creole::batch::StreamingParser::new(|e: creole::OwnedEvent| streamed.push(e));
+            let mut parser = StreamingParser::new(|e: OwnedEvent| streamed.push(e));
             for chunk in &chunks {
                 parser.feed(chunk);
             }
             parser.finish();
-            if bulk != streamed && result.is_ok() {
-                result = Err(format!(
-                    "StreamingParser diverged from events() for fixture {name} under chunking \
-                     {chunking_name}:\n  events():        {bulk:?}\n  StreamingParser: \
-                     {streamed:?}"
+            if streamed != expected {
+                return Err(format!(
+                    "StreamingParser differs from events() for fixture {name}, chunking \
+                     {chunking}:\n  events():        {expected:?}\n  StreamingParser: {streamed:?}"
                 ));
             }
         }
     }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of creole fixtures, got {checked}"
-    );
 
-    // Incrementality probe: confirm the completed first block's events reach
-    // the handler before finish() is ever called, for a multi-block input
-    // (a completed heading, a blank line, then unterminated trailing text).
-    if result.is_ok() {
-        let probe_input = b"= Hello\n\nUnterminated tail with no blank line after it";
-        let mut delivered: Vec<creole::OwnedEvent> = Vec::new();
-        let mut parser = creole::batch::StreamingParser::new(|e| delivered.push(e));
-        parser.feed(probe_input);
-        if delivered.is_empty() {
-            result = Err(
-                "StreamingParser delivered zero events to the handler after feed() with a \
-                 complete `= Hello` heading followed by a blank line and unterminated trailing \
-                 text, and before finish() was called — expected the completed first block to \
-                 have been flushed as soon as its terminating blank line arrived"
-                    .to_string(),
-            );
-        }
-        // `parser` intentionally dropped without `finish()`: this probe only
-        // needs to observe pre-finish handler state.
+    let mut delivered = Vec::new();
+    let mut parser = StreamingParser::new(|e: OwnedEvent| delivered.push(e));
+    parser.feed(b"= Hello\n\nUnterminated tail");
+    // Dropped without finish(): only what feed() delivered counts.
+    drop(parser);
+    if !delivered.contains(&Event::EndHeading) {
+        return Err(format!(
+            "a finished heading wasn't delivered before finish(): {delivered:?}"
+        ));
     }
-    assert_or_known_failure("creole", "streaming_parser", result);
+    Ok(())
 }
 
-/// `creole::writer::Writer` buffers all fed events into an internal
-/// `Vec<OwnedEvent>` (`write_event()`, writer.rs:38-40, only pushes) and
-/// only reconstructs the AST (`events_to_doc`) + calls `crate::emit::build`
-/// inside `finish()` (writer.rs:43-48) — a hollow buffer-then-finish
-/// implementation, not a genuine incremental streaming writer. Checked the
-/// same way as bbcode/textile/commonmark's writers: byte-identical-to-builder
-/// content correctness (expected to pass, since `finish()` ultimately drives
-/// the same `build()` the builder path uses) plus an incrementality probe.
 #[test]
-fn creole_streaming_writer_matches_builder_over_all_fixtures() {
-    let root = fixtures_root().join("creole");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/creole dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = creole::parse(&input);
-        let built = String::from_utf8(doc.emit()).expect("build() output is UTF-8");
+fn creole_streaming_parser_matches_events_under_adversarial_chunking() {
+    assert_or_known_failure("creole", "streaming_parser", check_streaming_parser());
+}
 
-        let mut w = creole::writer::Writer::new(Vec::<u8>::new());
-        for e in creole::events(&input) {
-            w.write_event(e);
+fn check_streaming_writer() -> Result<(), String> {
+    for (name, input) in inputs() {
+        let built = String::from_utf8(creole::parse(&input).0.emit()).expect("output is UTF-8");
+        let mut writer = Writer::new(Vec::new());
+        for event in creole::events(&input) {
+            writer.write_event(event);
         }
-        let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
-        checked += 1;
-
-        if built != streamed && result.is_ok() {
-            result = Err(format!(
-                "streaming Writer diverged from build() for fixture {name}:\n  build():  \
-                 {built:?}\n  streamed: {streamed:?}"
+        let streamed = String::from_utf8(writer.finish()).expect("output is UTF-8");
+        if streamed != built {
+            return Err(format!(
+                "Writer differs from emit() for fixture {name}:\n  emit(): {built:?}\n  \
+                 Writer: {streamed:?}"
             ));
         }
     }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of creole fixtures, got {checked}"
-    );
 
-    if result.is_ok() {
-        let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
-        let mut w = creole::writer::Writer::new(ObservableSink(observed.clone()));
-        w.write_event(creole::OwnedEvent::StartParagraph);
-        w.write_event(creole::OwnedEvent::StartBold);
-        w.write_event(creole::OwnedEvent::Text("Hello".to_string().into()));
-        w.write_event(creole::OwnedEvent::EndBold);
-        w.write_event(creole::OwnedEvent::EndParagraph);
-        let pre_finish = observed.borrow().len();
-        let _ = w.finish();
-        if pre_finish == 0 {
-            result = Err("Writer wrote zero bytes to the sink after a complete \
-                 StartParagraph/StartBold/Text/EndBold/EndParagraph sequence and before \
-                 finish() — creole::writer::Writer buffers all events into a Vec<OwnedEvent> \
-                 and only reconstructs the AST + calls build() inside finish() \
-                 (crates/formats/creole/src/writer.rs), so it is not a genuine incremental \
-                 streaming writer despite content round-tripping correctly"
-                .to_string());
-        }
+    let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
+    let mut writer = Writer::new(ObservableSink(observed.clone()));
+    for event in [
+        Event::StartParagraph,
+        Event::StartBold,
+        Event::Text("Hello".into()),
+        Event::EndBold,
+        Event::EndParagraph,
+    ] {
+        writer.write_event(event);
     }
-    assert_or_known_failure("creole", "streaming_writer", result);
+    if observed.borrow().is_empty() {
+        return Err("Writer wrote nothing before finish()".to_owned());
+    }
+    Ok(())
+}
+
+#[test]
+fn creole_streaming_writer_matches_builder_over_all_fixtures() {
+    assert_or_known_failure("creole", "streaming_writer", check_streaming_writer());
 }

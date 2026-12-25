@@ -1,0 +1,11 @@
+<xml>
+  <records>
+    <record>
+      <database name="Lib.enl" path="/tmp/Lib.enl">Lib.enl</database>
+      <source-app name="EndNote" version="20.0">EndNote</source-app>
+      <rec-number>7</rec-number>
+      <ref-source>x</ref-source>
+      <custom7>c7</custom7>
+    </record>
+  </records>
+</xml>

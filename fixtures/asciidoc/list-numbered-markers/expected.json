@@ -1,0 +1,9 @@
+{
+  "description": "Explicit numbers, letters and roman numerals",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 4 }, "children_count": 2 },
+    { "path": "/1", "kind": "list", "props": { "ordered": true, "list:style": "loweralpha" } },
+    { "path": "/2", "kind": "list", "props": { "ordered": true, "list:style": "lowerroman" } }
+  ]
+}

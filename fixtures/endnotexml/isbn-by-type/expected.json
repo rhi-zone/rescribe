@@ -1,0 +1,10 @@
+{
+  "description": "What <isbn> holds depends on the reference type: articles have an ISSN, reports and patents a number of their own",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "isbn", "field:scheme": "issn" } },
+    { "path": "/0/1/0", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "isbn", "field:scheme": "isbn" } },
+    { "path": "/0/2/0", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "isbn", "field:scheme": "report-number" } },
+    { "path": "/0/3/0", "kind": "bibliography_field", "props": { "field:role": "identifier", "endnote:field": "isbn", "field:scheme": "patent-number" } }
+  ]
+}

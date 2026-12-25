@@ -1,5 +1,5 @@
 {
-  "description": "<volume>/<issue>/<fpage>/<lpage> (article pagination metadata, no dedicated semantic mapping) each raw-preserve verbatim alongside a flattened text summary, exercising the general <article-meta> front-matter fallback for four sibling fields at once",
+  "description": "<volume>, <issue>, <fpage> and <lpage> are flat metadata under their names",
   "metadata": {
     "title": "Sample",
     "volume": "12",

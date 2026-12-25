@@ -1,0 +1,8 @@
+{
+  "description": "An HTML comment may contain blank lines and markup, and is not text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<!-- a\n\n   * b -->" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

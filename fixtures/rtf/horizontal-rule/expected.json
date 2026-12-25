@@ -1,0 +1,7 @@
+{
+  "description": "An empty paragraph with a bottom border is a rule",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "horizontal_rule", "props": { "rtf:para-props": "\\brdrb\\brdrs" } }
+  ]
+}

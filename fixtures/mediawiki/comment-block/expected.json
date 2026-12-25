@@ -1,0 +1,9 @@
+{
+  "description": "Comment on its own, spanning lines",
+  "category": "happy",
+  "assertions": [
+    {"path":"","kind":"document","children_count":2},
+    {"path":"/0","kind":"raw_block","props":{"format":"mediawiki","content":"<!-- one\n\ntwo -->"}},
+    {"path":"/1","kind":"paragraph"}
+  ]
+}

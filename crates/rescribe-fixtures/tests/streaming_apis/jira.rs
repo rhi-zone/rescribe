@@ -1,410 +1,292 @@
-//! Streaming-API cross-checks for jira. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Cross-checks between the APIs of jira-fmt over all jira fixtures.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use crate::common::{find_input, fixtures_root};
+use jira_fmt::{Block, Event, Inline, JiraDoc, OwnedEvent, StreamingParser, Writer, events_str};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rescribe_format_api::{Emit, Parse};
 
-// ---------------------------------------------------------------------------
-// jira-fmt: events() vs AST projection, StreamingParser vs events(),
-// streaming Writer vs build()
-// ---------------------------------------------------------------------------
-//
-// jira-fmt's `events()` (`crates/formats/jira-fmt/src/events.rs::events`) is
-// `crate::parse::parse(input)` followed by a full walk of the resulting
-// `JiraDoc` into a `Vec<OwnedEvent>` (`emit_doc_events`/`emit_block_events`/
-// `emit_inline_events`) — the same "parse() then walk the tree" shape as
-// bbcode-fmt's, creole's, and dokuwiki's `events()`, not two independent
-// implementations. Nothing in the Jira wiki markup format forces this shape,
-// but per the bbcode/creole/dokuwiki precedent established earlier in this
-// file it is still wired as `Wired` rather than `NotApplicable` — the check
-// below still pins the real AST<->Event correspondence (a hand-written
-// projection built independently from `ast.rs`, not by calling the crate's
-// own private `emit_*_events` helpers). `jira_fmt::Event` has a variant
-// carrying every field every `Block`/`Inline` variant holds (checked by
-// exhaustive match below) — no expressiveness gap was found for this crate.
-//
-// `jira_fmt::batch::StreamingParser` (`batch.rs`) is a genuine incremental
-// line-buffered state machine, not a hollow buffer-then-`finish()` stub:
-// `feed_line` dispatches per line into `{code:.../{quote}/{noformat}/{panel`
-// delimited-block accumulation or blank-line-terminated block accumulation,
-// and `emit_block()` re-parses just the accumulated block text via
-// `crate::events::events()` as soon as a boundary is seen — real `Wired`,
-// confirmed below by an adversarial-chunking equivalence check against
-// `events()` over every jira fixture plus an incrementality probe. This
-// holds with no coarser-boundary caveat (unlike bbcode/creole's
-// `detect_block_tag`): `parse.rs`'s `Parser` has no state that spans a blank
-// line or a delimited-block boundary (no loose-list joining, no reference
-// resolution, no title/attribute line preceding a fence — the `{code:lang}`
-// language and `{panel:title=...}` title are both encoded on the fence line
-// itself, so there is no "flush a decorator line away from its target"
-// construct for this format's grammar to trigger the class of bug found in
-// org-fmt/asciidoc/djot-fmt), so every boundary `feed_line` flushes on is
-// one `parse.rs`'s own `parse_paragraph`/`parse_list_at_depth`/`parse_table`
-// stop conditions would also treat as a block boundary — re-parsing a
-// flushed chunk in isolation always reproduces the identical block/inline
-// structure a bulk `parse()` over that span would.
-//
-// `jira_fmt::writer::Writer` self-admits (module doc, `writer.rs:1-3`)
-// "This implementation buffers all events, reconstructs the AST, then
-// emits" — `write_event()` (`writer.rs:40-42`) only pushes onto an internal
-// `Vec<OwnedEvent>`, and all real work (`events_to_doc` + `crate::emit::
-// build`) happens inside `finish()` (`writer.rs:45-50`). Checked the same
-// way as bbcode/creole/dokuwiki's writers: byte-identical-to-builder content
-// correctness (expected to pass, since `finish()` ultimately drives the same
-// `build()` path the builder uses) plus an incrementality probe that is
-// expected to fail (zero bytes reach the sink before `finish()`).
-// ---------------------------------------------------------------------------
-
-/// Reconstruct the exact [`jira_fmt::OwnedEvent`] sequence `events()` must
-/// produce for `doc`, directly from the AST `parse()` returned. Mirrors
-/// `jira_fmt::events::{emit_block_events, emit_inline_events}` structurally
-/// (unavoidable: `events()` is `parse()` + a walk over the resulting
-/// `JiraDoc` — see the module comment above for why that means this check
-/// pins the AST<->Event correspondence rather than proving two independent
-/// implementations agree), but built independently from `jira_fmt::ast`
-/// rather than by calling those private crate-internal helpers.
-fn jira_ast_to_events(doc: &jira_fmt::JiraDoc) -> Vec<jira_fmt::OwnedEvent> {
+/// The events that `events()` must produce for `doc`, derived from the AST independently of the
+/// crate.
+fn ast_to_events(doc: &JiraDoc) -> Vec<OwnedEvent> {
     let mut out = Vec::new();
-    for block in &doc.blocks {
-        jira_block_events(block, &mut out);
-    }
+    block_events(&doc.blocks, &mut out);
     out
 }
 
-fn jira_block_events(block: &jira_fmt::Block, out: &mut Vec<jira_fmt::OwnedEvent>) {
-    use jira_fmt::Block;
-    use jira_fmt::Event;
-    use jira_fmt::ListItemContent;
-    use std::borrow::Cow;
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            out.push(Event::StartParagraph);
-            jira_inline_events_all(inlines, out);
-            out.push(Event::EndParagraph);
-        }
-        Block::Heading { level, inlines, .. } => {
-            out.push(Event::StartHeading { level: *level });
-            jira_inline_events_all(inlines, out);
-            out.push(Event::EndHeading);
-        }
-        Block::CodeBlock {
-            content, language, ..
-        } => {
-            out.push(Event::CodeBlock {
+fn block_events(blocks: &[Block], out: &mut Vec<OwnedEvent>) {
+    for block in blocks {
+        match block {
+            Block::Paragraph { inlines, .. } => {
+                out.push(Event::StartParagraph);
+                inline_events(inlines, out);
+                out.push(Event::EndParagraph);
+            }
+            Block::Heading { level, inlines, .. } => {
+                out.push(Event::StartHeading { level: *level });
+                inline_events(inlines, out);
+                out.push(Event::EndHeading);
+            }
+            Block::QuoteLine { inlines, .. } => {
+                out.push(Event::StartQuoteLine);
+                inline_events(inlines, out);
+                out.push(Event::EndQuoteLine);
+            }
+            Block::CodeBlock {
+                content,
+                language,
+                params,
+                ..
+            } => out.push(Event::CodeBlock {
                 language: language.clone(),
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Noformat { content, .. } => {
-            out.push(Event::Noformat {
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Blockquote { children, .. } => {
-            out.push(Event::StartBlockquote);
-            for child in children {
-                jira_block_events(child, out);
+                params: params.clone(),
+                content: content.clone().into(),
+            }),
+            Block::Noformat {
+                content, params, ..
+            } => out.push(Event::Noformat {
+                params: params.clone(),
+                content: content.clone().into(),
+            }),
+            Block::Blockquote {
+                params, children, ..
+            } => {
+                out.push(Event::StartBlockquote {
+                    params: params.clone(),
+                });
+                block_events(children, out);
+                out.push(Event::EndBlockquote);
             }
-            out.push(Event::EndBlockquote);
-        }
-        Block::Panel {
-            title, children, ..
-        } => {
-            out.push(Event::StartPanel {
-                title: title.clone(),
-            });
-            for child in children {
-                jira_block_events(child, out);
+            Block::Panel {
+                title,
+                params,
+                children,
+                ..
+            } => {
+                out.push(Event::StartPanel {
+                    title: title.clone(),
+                    params: params.clone(),
+                });
+                block_events(children, out);
+                out.push(Event::EndPanel);
             }
-            out.push(Event::EndPanel);
-        }
-        Block::List { ordered, items, .. } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                out.push(Event::StartListItem);
-                for content in &item.children {
-                    match content {
-                        ListItemContent::Inline(inlines) => {
-                            out.push(Event::StartParagraph);
-                            jira_inline_events_all(inlines, out);
-                            out.push(Event::EndParagraph);
-                        }
-                        ListItemContent::NestedList(nested) => {
-                            jira_block_events(nested, out);
-                        }
+            Block::List { marker, items, .. } => {
+                out.push(Event::StartList { marker: *marker });
+                for item in items {
+                    out.push(Event::StartListItem);
+                    block_events(&item.children, out);
+                    out.push(Event::EndListItem);
+                }
+                out.push(Event::EndList);
+            }
+            Block::Table { rows, .. } => {
+                out.push(Event::StartTable);
+                for row in rows {
+                    out.push(Event::StartTableRow);
+                    for cell in &row.cells {
+                        out.push(Event::StartTableCell {
+                            is_header: cell.is_header,
+                        });
+                        block_events(&cell.children, out);
+                        out.push(Event::EndTableCell);
                     }
+                    out.push(Event::EndTableRow);
                 }
-                out.push(Event::EndListItem);
+                out.push(Event::EndTable);
             }
-            out.push(Event::EndList);
-        }
-        Block::Table { rows, .. } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow);
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell {
-                        is_header: cell.is_header,
-                    });
-                    jira_inline_events_all(&cell.inlines, out);
-                    out.push(Event::EndTableCell);
-                }
-                out.push(Event::EndTableRow);
-            }
-            out.push(Event::EndTable);
-        }
-        Block::HorizontalRule { .. } => {
-            out.push(Event::HorizontalRule);
+            Block::HorizontalRule { .. } => out.push(Event::HorizontalRule),
         }
     }
 }
 
-fn jira_inline_events_all(inlines: &[jira_fmt::Inline], out: &mut Vec<jira_fmt::OwnedEvent>) {
+fn inline_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
     for inline in inlines {
-        jira_inline_events(inline, out);
+        let (start, children, end) = match inline {
+            Inline::Text(s, _) => {
+                out.push(Event::Text(s.clone().into()));
+                continue;
+            }
+            Inline::Code(s, _) => {
+                out.push(Event::InlineCode(s.clone().into()));
+                continue;
+            }
+            Inline::Image {
+                url, attributes, ..
+            } => {
+                out.push(Event::InlineImage {
+                    url: url.clone().into(),
+                    attributes: attributes.clone(),
+                });
+                continue;
+            }
+            Inline::Mention(s, _) => {
+                out.push(Event::Mention(s.clone().into()));
+                continue;
+            }
+            Inline::Anchor(s, _) => {
+                out.push(Event::Anchor(s.clone().into()));
+                continue;
+            }
+            Inline::Emoticon(s, _) => {
+                out.push(Event::Emoticon(s.clone().into()));
+                continue;
+            }
+            Inline::Entity(s, _) => {
+                out.push(Event::Entity(s.clone().into()));
+                continue;
+            }
+            Inline::Macro(s, _) => {
+                out.push(Event::Macro(s.clone().into()));
+                continue;
+            }
+            Inline::LineBreak(_) => {
+                out.push(Event::LineBreak);
+                continue;
+            }
+            Inline::Newline(_) => {
+                out.push(Event::Newline);
+                continue;
+            }
+            Inline::EnDash(_) => {
+                out.push(Event::EnDash);
+                continue;
+            }
+            Inline::EmDash(_) => {
+                out.push(Event::EmDash);
+                continue;
+            }
+            Inline::Bold(c, _) => (Event::StartBold, c, Event::EndBold),
+            Inline::Italic(c, _) => (Event::StartItalic, c, Event::EndItalic),
+            Inline::Underline(c, _) => (Event::StartUnderline, c, Event::EndUnderline),
+            Inline::Strikethrough(c, _) => (Event::StartStrikethrough, c, Event::EndStrikethrough),
+            Inline::Superscript(c, _) => (Event::StartSuperscript, c, Event::EndSuperscript),
+            Inline::Subscript(c, _) => (Event::StartSubscript, c, Event::EndSubscript),
+            Inline::Citation(c, _) => (Event::StartCitation, c, Event::EndCitation),
+            Inline::Link {
+                url,
+                title,
+                form,
+                children,
+                ..
+            } => {
+                let start = Event::StartLink {
+                    url: url.clone().into(),
+                    title: title.clone().map(Into::into),
+                    form: *form,
+                };
+                (start, children, Event::EndLink)
+            }
+            Inline::ColorSpan {
+                color, children, ..
+            } => {
+                let start = Event::StartColorSpan {
+                    color: color.clone().into(),
+                };
+                (start, children, Event::EndColorSpan)
+            }
+        };
+        out.push(start);
+        inline_events(children, out);
+        out.push(end);
     }
 }
 
-fn jira_inline_events(inline: &jira_fmt::Inline, out: &mut Vec<jira_fmt::OwnedEvent>) {
-    use jira_fmt::Event;
-    use jira_fmt::Inline;
-    use std::borrow::Cow;
-    match inline {
-        Inline::Text(s, _) => {
-            out.push(Event::Text(Cow::Owned(s.clone())));
-        }
-        Inline::Bold(children, _) => {
-            out.push(Event::StartBold);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndBold);
-        }
-        Inline::Italic(children, _) => {
-            out.push(Event::StartItalic);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndItalic);
-        }
-        Inline::Underline(children, _) => {
-            out.push(Event::StartUnderline);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndUnderline);
-        }
-        Inline::Strikethrough(children, _) => {
-            out.push(Event::StartStrikethrough);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndStrikethrough);
-        }
-        Inline::Code(s, _) => {
-            out.push(Event::InlineCode(Cow::Owned(s.clone())));
-        }
-        Inline::Link { url, children, .. } => {
-            out.push(Event::StartLink { url: url.clone() });
-            jira_inline_events_all(children, out);
-            out.push(Event::EndLink);
-        }
-        Inline::Image { url, alt, .. } => {
-            out.push(Event::InlineImage {
-                url: url.clone(),
-                alt: alt.clone(),
-            });
-        }
-        Inline::Superscript(children, _) => {
-            out.push(Event::StartSuperscript);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndSuperscript);
-        }
-        Inline::Subscript(children, _) => {
-            out.push(Event::StartSubscript);
-            jira_inline_events_all(children, out);
-            out.push(Event::EndSubscript);
-        }
-        Inline::ColorSpan {
-            color, children, ..
-        } => {
-            out.push(Event::StartColorSpan {
-                color: color.clone(),
-            });
-            jira_inline_events_all(children, out);
-            out.push(Event::EndColorSpan);
-        }
-        Inline::Mention(name, _) => {
-            out.push(Event::Mention(Cow::Owned(name.clone())));
+/// Name and input of every jira fixture.
+fn inputs() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(fixtures_root().join("jira")).expect("fixtures/jira dir") {
+        let path = entry.unwrap().path();
+        if let Some(input) = path.is_dir().then(|| find_input(&path)).flatten() {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            out.push((name, std::fs::read_to_string(input).expect("read input")));
         }
     }
+    assert!(out.len() > 10, "found only {} jira fixtures", out.len());
+    out
 }
 
 #[test]
 fn jira_events_equals_ast_projection_over_all_fixtures() {
-    let root = fixtures_root().join("jira");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/jira dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
+    let result = inputs().iter().try_for_each(|(name, input)| {
+        let (doc, _) = JiraDoc::parse(input.as_bytes());
+        let expected = ast_to_events(&doc);
+        let actual: Vec<_> = events_str(input).collect();
+        if expected == actual {
+            return Ok(());
         }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = jira_fmt::JiraDoc::parse(input.as_bytes());
-        let expected = jira_ast_to_events(&doc);
-        let actual: Vec<_> = jira_fmt::events_str(&input).collect();
-        checked += 1;
-        if expected != actual && result.is_ok() {
-            result = Err(format!(
-                "events() diverged from the AST projection for fixture {name}:\n  \
-                 ast-derived: {expected:?}\n  events():    {actual:?}"
-            ));
-        }
-    }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of jira fixtures, got {checked}"
-    );
+        Err(format!(
+            "events() diverged from the AST projection for fixture {name}:\n  \
+             ast-derived: {expected:?}\n  events():    {actual:?}"
+        ))
+    });
     assert_or_known_failure("jira", "events", result);
 }
 
 #[test]
 fn jira_streaming_parser_matches_events_under_adversarial_chunking() {
-    let root = fixtures_root().join("jira");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/jira dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read(&input_path).expect("read fixture input");
-        let Ok(input_str) = std::str::from_utf8(&input) else {
-            continue;
-        };
-        let bulk: Vec<jira_fmt::OwnedEvent> = jira_fmt::events_str(input_str).collect();
-        checked += 1;
-
-        for (chunking_name, chunks) in adversarial_chunkings(&input) {
+    let mut result = inputs().iter().try_for_each(|(name, input)| {
+        let bulk: Vec<OwnedEvent> = events_str(input).map(Event::into_owned).collect();
+        for (chunking, chunks) in adversarial_chunkings(input.as_bytes()) {
             let mut streamed = Vec::new();
-            let mut parser =
-                jira_fmt::StreamingParser::new(|e: jira_fmt::OwnedEvent| streamed.push(e));
+            let mut parser = StreamingParser::new(|e: OwnedEvent| streamed.push(e));
             for chunk in &chunks {
                 parser.feed(chunk);
             }
             parser.finish();
-            if bulk != streamed && result.is_ok() {
-                result = Err(format!(
+            if bulk != streamed {
+                return Err(format!(
                     "StreamingParser diverged from events() for fixture {name} under chunking \
-                     {chunking_name}:\n  events():        {bulk:?}\n  StreamingParser: \
-                     {streamed:?}"
+                     {chunking}:\n  events():        {bulk:?}\n  StreamingParser: {streamed:?}"
                 ));
             }
         }
-    }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of jira fixtures, got {checked}"
-    );
+        Ok(())
+    });
 
-    // Incrementality probe: confirm a completed block's events reach the
-    // handler as soon as its terminating blank line arrives, before
-    // finish() is ever called.
     if result.is_ok() {
-        let probe_input = b"*Hello*\n\nUnterminated tail with no blank line after it";
-        let mut delivered: Vec<jira_fmt::OwnedEvent> = Vec::new();
-        let mut parser = jira_fmt::StreamingParser::new(|e| delivered.push(e));
-        parser.feed(probe_input);
-        if delivered.is_empty() {
-            result = Err(
-                "StreamingParser delivered zero events to the handler after feed() with a \
-                 complete `*Hello*` paragraph followed by a blank line and unterminated \
-                 trailing text, and before finish() was called — expected the completed first \
-                 block to have been flushed as soon as its terminating blank line arrived"
-                    .to_string(),
-            );
+        let mut delivered = 0;
+        let mut parser = StreamingParser::new(|_: OwnedEvent| delivered += 1);
+        parser.feed(b"*Hello*\n\nUnterminated tail with no blank line after it");
+        drop(parser);
+        if delivered == 0 {
+            result = Err("no events before finish() for a complete paragraph".to_string());
         }
-        // `parser` intentionally dropped without `finish()`: this probe only
-        // needs to observe pre-finish handler state.
     }
     assert_or_known_failure("jira", "streaming_parser", result);
 }
 
-/// `jira_fmt::writer::Writer` self-admits (module doc, `writer.rs:1-3`) that
-/// "this implementation buffers all events, reconstructs the AST, then
-/// emits" — `write_event()` (`writer.rs:40-42`) only pushes onto an internal
-/// `Vec<OwnedEvent>`, and all real work (`events_to_doc` + `crate::emit::
-/// build`) happens inside `finish()` (`writer.rs:45-50`). Checked the same
-/// way as bbcode/creole/dokuwiki's writers: byte-identical-to-builder
-/// content correctness (expected to pass, since `finish()` ultimately drives
-/// the same `build()` path the builder uses) plus an incrementality probe.
 #[test]
 fn jira_streaming_writer_matches_builder_over_all_fixtures() {
-    let root = fixtures_root().join("jira");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/jira dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = jira_fmt::JiraDoc::parse(input.as_bytes());
+    let mut result = inputs().iter().try_for_each(|(name, input)| {
+        let (doc, _) = JiraDoc::parse(input.as_bytes());
         let built = String::from_utf8(doc.emit()).expect("emit produces UTF-8");
-
-        let mut w = jira_fmt::Writer::new(Vec::<u8>::new());
-        for e in jira_fmt::events_str(&input) {
+        let mut w = Writer::new(Vec::<u8>::new());
+        for e in events_str(input) {
             w.write_event(e);
         }
         let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
-        checked += 1;
-
-        if built != streamed && result.is_ok() {
-            result = Err(format!(
-                "streaming Writer diverged from build() for fixture {name}:\n  build():  \
-                 {built:?}\n  streamed: {streamed:?}"
-            ));
+        if built == streamed {
+            return Ok(());
         }
-    }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of jira fixtures, got {checked}"
-    );
+        Err(format!(
+            "streaming Writer diverged from emit() for fixture {name}:\n  emit():   {built:?}\n  \
+             streamed: {streamed:?}"
+        ))
+    });
 
     if result.is_ok() {
         let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
-        let mut w = jira_fmt::Writer::new(ObservableSink(observed.clone()));
-        w.write_event(jira_fmt::OwnedEvent::StartParagraph);
-        w.write_event(jira_fmt::OwnedEvent::StartBold);
-        w.write_event(jira_fmt::OwnedEvent::Text("Hello".to_string().into()));
-        w.write_event(jira_fmt::OwnedEvent::EndBold);
-        w.write_event(jira_fmt::OwnedEvent::EndParagraph);
-        let pre_finish = observed.borrow().len();
+        let mut w = Writer::new(ObservableSink(observed.clone()));
+        w.write_event(Event::StartParagraph);
+        w.write_event(Event::StartBold);
+        w.write_event(Event::Text("Hello".into()));
+        w.write_event(Event::EndBold);
+        w.write_event(Event::EndParagraph);
+        let before_finish = observed.borrow().len();
         let _ = w.finish();
-        if pre_finish == 0 {
-            result = Err("Writer wrote zero bytes to the sink after a complete \
-                 StartParagraph/StartBold/Text/EndBold/EndParagraph sequence and before \
-                 finish() — jira_fmt::writer::Writer buffers all events into a Vec<OwnedEvent> \
-                 and only reconstructs the AST + calls crate::emit::build inside finish() \
-                 (crates/formats/jira-fmt/src/writer.rs, self-admitted in its own module doc), \
-                 so it is not a genuine incremental streaming writer despite content \
-                 round-tripping correctly"
-                .to_string());
+        if before_finish == 0 {
+            result = Err("no bytes reached the sink before finish()".to_string());
         }
     }
     assert_or_known_failure("jira", "streaming_writer", result);

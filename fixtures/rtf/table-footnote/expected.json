@@ -1,0 +1,9 @@
+{
+  "description": "A note in a table cell is outside of the table",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/0/1", "kind": "footnote_ref", "children_count": 2 },
+    { "path": "/0/0/0/1/1/0", "kind": "text", "props": { "content": "m" } }
+  ]
+}

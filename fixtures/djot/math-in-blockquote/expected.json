@@ -1,8 +1,9 @@
 {
-  "description": "Inline math inside a blockquote is parsed correctly",
+  "description": "Inline math inside a block quote",
   "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "blockquote" },
-    { "path": "/0/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "math_inline", "props": { "math:source": "E = mc^2" } }
   ]
 }

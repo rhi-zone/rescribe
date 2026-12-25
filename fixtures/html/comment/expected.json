@@ -1,0 +1,10 @@
+{
+  "description": "comments are preserved as raw HTML, inside a paragraph and between blocks",
+  "category": "rare",
+  "assertions": [
+    { "path": "",     "kind": "document", "children_count": 2 },
+    { "path": "/0",   "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "html", "content": "<!-- note -->" } },
+    { "path": "/1",   "kind": "raw_inline", "props": { "format": "html", "content": "<!-- end -->" } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "A HYPERLINK field is a link around the field result",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a", "rtf:field": null } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "the " } },
+    { "path": "/0/1/1", "kind": "strong" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

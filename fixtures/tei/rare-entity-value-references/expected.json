@@ -1,0 +1,9 @@
+{
+  "description": "references in an entity value are replaced where the entity is used, also repeated ones; an escaped less-than sign or ampersand in it is a character, not markup",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a < b" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "R&D" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "ZZ" } }
+  ]
+}

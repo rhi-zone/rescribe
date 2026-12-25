@@ -1,0 +1,8 @@
+{
+  "description": "Link whose description is an image",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://e.org/" } },
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "a.png" } }
+  ]
+}

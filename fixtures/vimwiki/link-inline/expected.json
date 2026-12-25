@@ -1,0 +1,11 @@
+{
+  "description": "Inline markup in the description of a link",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "some " } },
+    { "path": "/0/0/1", "kind": "strong" },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "bold" } },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": " text" } }
+  ]
+}

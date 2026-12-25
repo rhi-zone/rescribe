@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record><ref-type name="Journal Article">17</ref-type><isbn>1234-5679</isbn></record>
+    <record><ref-type name="Book">6</ref-type><isbn>978-0-13-468599-1</isbn></record>
+    <record><ref-type name="Report">27</ref-type><isbn>TR-7</isbn></record>
+    <record><ref-type name="Patent">25</ref-type><isbn>US123</isbn></record>
+  </records>
+</xml>

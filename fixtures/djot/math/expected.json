@@ -1,8 +1,8 @@
 {
-  "description": "Inline math node using Djot dollar-backtick syntax",
+  "description": "Inline math: $ before a verbatim span",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "math:inline", "props": { "content": "x^2" } }
+    { "path": "/0/0", "kind": "math_inline", "props": { "math:source": "x^2", "math:format": "latex" } }
   ]
 }

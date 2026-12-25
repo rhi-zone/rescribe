@@ -106,10 +106,10 @@ TEI All tagset (tei_all). Primary module focus: tei, core, textstructure, linkin
 - [x] keywords (in profileDesc) — `header-keywords`
 - [x] msDesc (manuscript description) — `header-ms-desc` (raw-preserved
   verbatim via `msDesc_raw` metadata, alongside a flattened `msDesc` summary)
+- [x] repeated header elements, and subtitle — `header-repeated-fields`
 - [x] any other teiHeader element with no dedicated semantic mapping —
   `header-partic-desc` (`<profileDesc><particDesc>`) exercises the general
-  raw-preservation fallback (`{tag}_raw` metadata), not just the two
-  historically hardcoded `msDesc`/`encodingDesc` names
+  raw-preservation fallback (`{tag}_raw` metadata)
 
 ## Properties
 
@@ -118,6 +118,8 @@ TEI All tagset (tei_all). Primary module focus: tei, core, textstructure, linkin
 - [x] figure description — `figure` (`<figDesc>`)
 - [x] table row role ("label") — `table` (`<row role="label">`)
 - [x] table cell rend ("header") — `table-header`
+- [x] table cell role ("label") — `table-cell-role-label`
+- [x] attributes without a mapping, and MathML in a formula — `rare-math-mathml`
 - [x] xml:id on div — `prop-xml-id-div`
 - [x] xml:lang on element — `prop-xml-lang`
 - [x] rend values beyond covered set — `prop-rend-align` (`rend="center"`, `rend="right"`)
@@ -211,10 +213,9 @@ like docbook-fmt's/jats-fmt's) — all the work is in
 ## Adversarial
 
 - [x] empty document — `adv-empty`
-- [x] malformed XML (unclosed tag) — `adv-malformed-xml`
-- [x] stray closing tag with no matching open tag at all — `adv-unmatched-end-tag`
-  (reported as a diagnostic, not silently accepted; exercised across `parse()`,
-  `events()`, and `StreamingParser` — all three now reject it identically)
+- [x] malformed XML (unclosed element) — `adv-malformed-xml`
+- [x] malformed start tag — `adv-malformed-tag`
+- [x] stray closing tag, kept as text — `adv-unmatched-end-tag`
 - [x] missing TEI namespace — `adv-no-namespace`
 - [x] unknown element — `adv-unknown-element` (non-block-vocabulary element at
   block-dispatch position, stays a bare span), `adv-unknown-block-element`
@@ -222,6 +223,18 @@ like docbook-fmt's/jats-fmt's) — all the work is in
   round-trip drift), `adv-unknown-inline-element` (unrecognized element nested
   inline within running text, stays a tagged span in place)
 - [x] entity references — `adv-entity-references`
+- [x] `&` that starts no reference — `adv-malformed-reference`
+- [x] CDATA section — `rare-cdata`
+- [x] comments and processing instructions — `rare-comment-and-instruction`
+- [x] entity values that contain references — `rare-entity-value-references`
+- [x] entity whose value contains markup — `adv-entity-with-markup`
+- [x] undeclared entity in an attribute — `adv-unresolvable-entity-in-attribute`
+- [x] white space as the only content — `rare-space-as-content`
+- [x] namespace prefix declared on the root — `rare-namespace-prefix`
+- [ ] encodings other than UTF-8 — (missing: the fixture runner decodes inputs as UTF-8;
+  tei-fmt's own tests cover them)
+- [x] white space between inline elements — `rare-space-between-inlines`
+- [x] attribute value normalization — `rare-attribute-normalization`
 - [x] numeric character references — `adv-numeric-char-ref`
 - [x] entity declared in the document's own DOCTYPE internal subset,
   resolved via the `xml-entities` crate — `dtd-entity-resolution`

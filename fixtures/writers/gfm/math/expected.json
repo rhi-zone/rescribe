@@ -1,0 +1,4 @@
+{
+  "description": "Without math, a formula is written as text",
+  "output_contains": ["\\$x\\_1\\$"]
+}

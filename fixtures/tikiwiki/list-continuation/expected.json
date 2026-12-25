@@ -1,0 +1,10 @@
+{
+  "description": "Lines starting with + continue a list item",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 3 },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/0/2/0/1/0", "kind": "text", "props": { "content": "d" } }
+  ]
+}

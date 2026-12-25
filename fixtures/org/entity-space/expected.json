@@ -1,0 +1,9 @@
+{
+  "description": "A backslash and underscore followed by spaces are that many en spaces",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u2002\u2002", "org:source": "\\_  " } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } }
+  ]
+}

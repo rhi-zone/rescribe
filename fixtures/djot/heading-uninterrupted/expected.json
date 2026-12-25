@@ -1,0 +1,10 @@
+{
+  "description": "Markers of other blocks do not end a heading",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "heading", "children_count": 5 },
+    { "path": "/0/2", "kind": "text", "props": { "content": "- item" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "> quote" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "[#name] links to an anchor and {anchor:name} makes one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "link", "props": { "url": "#top" } },
+    { "path": "/0/2", "kind": "span", "props": { "id": "top" }, "children_count": 0 }
+  ]
+}

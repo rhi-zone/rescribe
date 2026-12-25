@@ -1,0 +1,7 @@
+{
+  "description": "Three backticks without a newline are inline code with a language",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "code", "props": { "content": "fn x()", "language": "rust" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Quote with two paragraphs",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "two" } }
+  ]
+}

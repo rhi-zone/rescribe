@@ -1,0 +1,9 @@
+{
+  "description": "Extended paragraph (p..) applies its attributes to the paragraphs that follow",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "classes": "note" } },
+    { "path": "/1", "kind": "paragraph", "props": { "classes": "note" } },
+    { "path": "/2", "kind": "paragraph", "props": { "classes": null } }
+  ]
+}

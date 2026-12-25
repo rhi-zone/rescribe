@@ -1,0 +1,8 @@
+{
+  "description": "The header option makes the first row a header",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_header" },
+    { "path": "/0/1", "kind": "table_row" }
+  ]
+}

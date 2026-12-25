@@ -1,0 +1,4 @@
+{
+  "description": "Text that looks like markup is escaped",
+  "output_contains": ["\\# a \\*b\\* \\{c: d}"]
+}

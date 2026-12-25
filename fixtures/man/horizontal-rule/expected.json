@@ -1,5 +1,5 @@
 {
-  "description": "Horizontal rule via .sp macro",
+  "description": "A line drawn over the line length, \\l'\\n(.lu', is a horizontal rule",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
     { "path": "/1", "kind": "horizontal_rule" },

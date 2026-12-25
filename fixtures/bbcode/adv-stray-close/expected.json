@@ -1,7 +1,7 @@
 {
-  "description": "Stray closing tag with no matching open",
+  "description": "End tag without a start tag is text",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "text", "props": { "content": "[/b]stray close tag" } }
   ]
 }

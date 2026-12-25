@@ -1,0 +1,4 @@
+{
+  "description": "Links and images keep their titles",
+  "output_contains": ["[a](/b \"c\") ![d](/e \"f\")"]
+}

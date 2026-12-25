@@ -1,0 +1,7 @@
+{
+  "description": "\\~ is a no-break space",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a\u00a0b" } }
+  ]
+}

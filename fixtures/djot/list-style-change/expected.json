@@ -1,0 +1,11 @@
+{
+  "description": "A different marker style starts a new list",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 4 },
+    { "path": "/0", "kind": "list", "props": { "ordered": true } },
+    { "path": "/1", "kind": "list", "props": { "ordered": true } },
+    { "path": "/2", "kind": "list", "props": { "ordered": false } },
+    { "path": "/3", "kind": "list", "props": { "ordered": false } }
+  ]
+}

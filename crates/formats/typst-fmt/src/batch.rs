@@ -1,92 +1,63 @@
-//! Chunk-driven (batch) Typst parser.
+//! Chunk-driven readers.
 //!
-//! Feed input in arbitrarily-sized chunks with [`StreamingParser::feed`],
-//! then call [`StreamingParser::finish`] to deliver all events to the
-//! handler; [`BatchParser`] does the same but returns the full
-//! [`crate::ast::TypstDoc`] instead of dispatching events.
-//!
-//! # Limitation — sanctioned exemption
-//!
-//! This implementation buffers all input until `finish()` is called, then
-//! parses the complete buffer with `typst_syntax::parse`. True incremental
-//! chunked streaming is not possible: `typst-syntax`'s only from-scratch
-//! parse entry points (`parse`, `parse_code`, `parse_math`) require the
-//! full input as a `&str` — there is no chunk-fed parse API upstream.
-//! (`typst_syntax::reparse`/`Source::edit` are edit-based *re*parsing of an
-//! already-built tree for editor-style incremental updates, not applicable
-//! to parsing from nothing.) This mirrors `commonmark-fmt`'s identical
-//! exemption for pulldown-cmark (see its `batch.rs` module docs) — see
-//! CLAUDE.md's "-fmt crates are not rescribe internals" section for the
-//! two sanctioned "buffer all input" exceptions and why each is allowed.
-//! For large-file use cases where the whole document must not be resident
-//! at once, prefer loading the full input and using
-//! [`crate::events::events_str`] directly, or the upstream `typst-syntax`
-//! crate's own edit-based incremental reparsing for the editor use case.
-//!
-//! # Example
+//! Both collect the whole input before parsing it: `typst-syntax` has no
+//! chunk-fed parser. (`typst_syntax::Source::edit` reparses around an edit of
+//! a tree that exists already; appending chunk by chunk would revisit the
+//! unfinished end of the document each time.) This is one of the two
+//! exceptions from incremental `feed` listed in this repository's CLAUDE.md.
+//! Events are still delivered one by one, without collecting them first.
 //!
 //! ```
-//! use typst_fmt::batch::StreamingParser;
-//! use typst_fmt::Event;
+//! use typst_fmt::{Event, StreamingParser};
 //!
-//! let mut collected = Vec::new();
-//! let mut p = StreamingParser::new(|ev: Event| collected.push(ev));
-//! p.feed(b"= Hello\n\n");
-//! p.feed(b"A paragraph.\n");
-//! p.finish();
-//! assert!(collected.contains(&Event::StartHeading { level: 1 }));
+//! let mut headings = 0;
+//! let mut parser = StreamingParser::new(|event: Event<'static>| {
+//!     if let Event::StartHeading { .. } = event {
+//!         headings += 1;
+//!     }
+//! });
+//! parser.feed(b"= He");
+//! parser.feed(b"llo\n");
+//! parser.finish();
+//! assert_eq!(headings, 1);
 //! ```
 
-use crate::ast::{Diagnostic, TypstDoc};
-use crate::events::{Event, EventIter};
+use crate::ast::Diagnostic;
+#[cfg(feature = "reader-ast")]
+use crate::ast::TypstDoc;
+use crate::events::{Event, EventSink};
+use crate::walk::Walker;
 
-/// Chunk-driven Typst parser that returns the full AST on `finish()`.
+pub use rescribe_format_api::Handler;
+
+#[cfg(feature = "reader-ast")]
 #[derive(Default)]
 pub struct BatchParser {
     buf: Vec<u8>,
 }
 
+#[cfg(feature = "reader-ast")]
 impl BatchParser {
     pub fn new() -> Self {
-        BatchParser { buf: Vec::new() }
+        Self::default()
     }
 
     pub fn feed(&mut self, chunk: &[u8]) {
         self.buf.extend_from_slice(chunk);
     }
 
-    /// Parse all buffered input. If the buffer is not valid UTF-8, returns
-    /// an empty document with a single diagnostic (Typst source is always
-    /// text).
     pub fn finish(self) -> (TypstDoc, Vec<Diagnostic>) {
-        match std::str::from_utf8(&self.buf) {
-            Ok(s) => crate::parse::parse_str(s),
-            Err(e) => (
-                TypstDoc::default(),
-                vec![Diagnostic {
-                    message: format!("input is not valid UTF-8: {e}"),
-                    span: crate::ast::Span::NONE,
-                    severity: crate::ast::Severity::Warning,
-                    code: "",
-                }],
-            ),
-        }
+        crate::parse::parse_bytes(&self.buf)
     }
 }
 
-/// Handler closure or type for batch-mode Typst events — the shared
-/// [`rescribe_format_api::Handler`], not a locally declared trait.
-pub use rescribe_format_api::Handler;
-
-/// Chunked streaming parser for Typst. See module docs for the buffering
-/// limitation this crate exempts (mirroring `commonmark-fmt`/pulldown-cmark).
-pub struct StreamingParser<H: Handler<Event>> {
+/// Chunk-driven parser that passes events to a handler.
+pub struct StreamingParser<H: Handler<Event<'static>>> {
     buf: Vec<u8>,
     handler: H,
 }
 
-impl<H: Handler<Event>> StreamingParser<H> {
-    /// Create a new `StreamingParser` that delivers events to `handler`.
+impl<H: Handler<Event<'static>>> StreamingParser<H> {
     pub fn new(handler: H) -> Self {
         StreamingParser {
             buf: Vec::new(),
@@ -94,59 +65,39 @@ impl<H: Handler<Event>> StreamingParser<H> {
         }
     }
 
-    /// Append a chunk of bytes to the internal buffer.
     pub fn feed(&mut self, chunk: &[u8]) {
         self.buf.extend_from_slice(chunk);
     }
 
-    /// Parse all buffered input and deliver events to the handler.
+    /// Parse the input and deliver all events.
     pub fn finish(mut self) -> Vec<Diagnostic> {
-        match std::str::from_utf8(&self.buf) {
-            Ok(s) => {
-                let (doc, diags) = crate::parse::parse_str(s);
-                for ev in EventIter::from_doc(doc) {
-                    self.handler.handle(ev);
-                }
-                diags
-            }
-            Err(e) => vec![Diagnostic {
-                message: format!("input is not valid UTF-8: {e}"),
-                span: crate::ast::Span::NONE,
-                severity: crate::ast::Severity::Warning,
-                code: "",
-            }],
-        }
+        let mut walker = Walker::from_bytes(&self.buf);
+        let diagnostics = walker.diagnostics();
+        let mut sink = EventSink {
+            ends: &mut Vec::new(),
+            emit: |event: Event<'_>| self.handler.handle(event.into_owned()),
+        };
+        while walker.step(&mut sink) {}
+        diagnostics
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "reader-streaming"))]
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "= Title\n\nHello *world*.\n\n- one\n- two\n";
-
     #[test]
-    fn batch_parser_matches_direct_parse() {
-        let mut p = BatchParser::new();
-        let mid = SAMPLE.len() / 2;
-        p.feed(&SAMPLE.as_bytes()[..mid]);
-        p.feed(&SAMPLE.as_bytes()[mid..]);
-        let (doc, diags) = p.finish();
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        let (expected, _) = crate::parse::parse_str(SAMPLE);
-        assert_eq!(doc.strip_spans(), expected.strip_spans());
-    }
-
-    #[test]
-    fn streaming_parser_matches_events() {
-        let mut evs = Vec::new();
-        let mut p = StreamingParser::new(|ev| evs.push(ev));
-        let mid = SAMPLE.len() / 2;
-        p.feed(&SAMPLE.as_bytes()[..mid]);
-        p.feed(&SAMPLE.as_bytes()[mid..]);
-        let diags = p.finish();
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        let expected: Vec<_> = crate::events::events_str(SAMPLE).collect();
-        assert_eq!(evs, expected);
+    fn chunks_do_not_matter() {
+        let input = "= Tïtle\n\nHello *world*.\n\n- one\n- two\n";
+        let expected: Vec<_> = crate::events_str(input).collect();
+        for size in 1..input.len() {
+            let mut events = Vec::new();
+            let mut parser = StreamingParser::new(|e| events.push(e));
+            for chunk in input.as_bytes().chunks(size) {
+                parser.feed(chunk);
+            }
+            assert!(parser.finish().is_empty());
+            assert_eq!(events, expected);
+        }
     }
 }

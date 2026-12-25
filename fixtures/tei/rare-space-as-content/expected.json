@@ -1,0 +1,9 @@
+{
+  "description": "white space that is all the content of an inline element is text",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0",     "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1",   "kind": "span", "props": { "tei:tag": "c" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": " " } }
+  ]
+}

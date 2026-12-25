@@ -3,8 +3,8 @@
 //! Jira wiki roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with Jira-compatible constructs,
-//! emits them to Jira wiki text via rescribe-write-jira, parses them back
-//! via rescribe-read-jira, and asserts that text content is preserved.
+//! emits them to Jira wiki text via jira-fmt, parses them back,
+//! and asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -14,10 +14,8 @@
 //! - `* ` / `# ` for unordered/ordered list items
 //! - `[label|url]` for links, `{{code}}` for inline code
 //!
-//! Characters stripped from text: all ASCII control chars, `*`, `_`, `~`,
-//! `-`, `[`, `]`, `{`, `}`, `|`, `#`, `!`, `\\`, `<`, `>`, `+`,
-//! `=`, `^`, `%`, `'`, `@`, `` ` ``, `/`.
-//! Ordered list patterns stripped to avoid re-parse ambiguity.
+//! Text may contain any punctuation, since the writer has to escape what would be markup. Only
+//! control characters and whitespace at its ends, which Jira can't keep, are removed.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
@@ -43,66 +41,15 @@ enum FuzzBlock {
     OrderedList { items: Vec<Vec<FuzzInline>> },
 }
 
-/// Sanitise text: strip characters that would be re-interpreted as Jira wiki markup.
-fn sanitise(s: &str) -> Option<String> {
-    let out: String = s
-        .chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\x00'..='\x1f'
-                    | '*' | '_' | '~' | '-' | '[' | ']' | '{' | '}' | '|' | '#' | '!'
-                    | '\\' | '<' | '>' | '+' | '=' | '^' | '%' | '\'' | '@' | '`' | '/'
-                    | '.' | ',' | ':' | ';' | '(' | ')'
-            )
-        })
-        .collect();
-
-    let mut out = out.trim().to_string();
-    loop {
-        let prev = out.clone();
-        out = out.trim().to_string();
-
-        // Strip Jira heading prefixes: "h1. " through "h6. " at start of text
-        for level in 1u8..=6 {
-            let prefix = format!("h{}. ", level);
-            if out.starts_with(&prefix) {
-                out = out[prefix.len()..].trim().to_string();
-            }
-        }
-
-        // Strip ordered list patterns: "N. " or "N) "
-        loop {
-            let digits_end = out.find(|c: char| !c.is_ascii_digit()).unwrap_or(out.len());
-            if digits_end == 0 {
-                break;
-            }
-            let rest = &out[digits_end..];
-            if rest.starts_with(". ") || rest.starts_with(") ") {
-                out = out[digits_end + 2..].trim().to_string();
-            } else if rest == "." || rest == ")" {
-                out = String::new();
-                break;
-            } else {
-                break;
-            }
-        }
-
-        if out == prev {
-            break;
-        }
-    }
-
-    let out = out.trim().to_string();
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+/// Remove what no Jira text can contain.
+fn sanitize(s: &str) -> Option<String> {
+    let out: String = s.chars().filter(|c| !c.is_control()).collect();
+    let out = out.trim();
+    (!out.is_empty()).then(|| out.to_string())
 }
 
 fn make_inline(fi: &FuzzInline) -> Option<Node> {
-    let text = sanitise(&fi.text)?;
+    let text = sanitize(&fi.text)?;
     let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text);
     Some(match fi.kind {
         FuzzInlineKind::Plain => leaf,
@@ -169,7 +116,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
 
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
-    let Ok(emit_result) = rescribe_write_jira::emit(&doc) else {
+    let Ok(emit_result) = jira_fmt::rescribe::emit(&doc) else {
         return;
     };
     let _jira_for_debug = std::str::from_utf8(&emit_result.value)
@@ -179,7 +126,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(jira_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_jira::parse(jira_str) else {
+    let Ok(parse_result) = jira_fmt::rescribe::parse(jira_str) else {
         return;
     };
 

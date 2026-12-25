@@ -1,0 +1,8 @@
+{
+  "description": "The optional attributes of a subscription (description, language, title, version) are kept",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "opml:attr:description": "An example feed", "opml:attr:language": "en", "opml:attr:title": "Example", "opml:attr:version": "RSS2" } },
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com/feed.xml" } }
+  ]
+}

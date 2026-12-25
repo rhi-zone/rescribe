@@ -1,6 +1,8 @@
 {
-  "description": "@deprecated annotation produces a property node with key 'deprecated'",
+  "description": "Haddock has no @deprecated; it is text",
+  "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "property", "props": { "key": "deprecated" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "@deprecated Use newFunc instead" } }
   ]
 }

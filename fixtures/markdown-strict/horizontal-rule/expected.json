@@ -1,0 +1,6 @@
+{
+  "description": "Asterisks with spaces between them are a thematic break, not a list",
+  "assertions": [
+    { "path": "/0", "kind": "horizontal_rule" }
+  ]
+}

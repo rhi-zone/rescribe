@@ -1,0 +1,7 @@
+{
+  "description": "Inline link; the colons in its URL and title have no meaning of their own",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com:80/b?c=d:e", "title": "f: g" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

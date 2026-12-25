@@ -1,10 +1,11 @@
 {
-  "description": "RST comment (.. without ::) is silently dropped; surrounding paragraphs survive",
+  "description": "A comment is not part of the text but is preserved",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
     { "path": "/0/0", "kind": "text", "props": { "content": "Before comment." } },
-    { "path": "/1", "kind": "paragraph" },
-    { "path": "/1/0", "kind": "text", "props": { "content": "After comment." } }
+    { "path": "/1", "kind": "rst:comment", "props": { "content": "This is a comment.\nIt continues on indented lines." } },
+    { "path": "/2", "kind": "paragraph" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "After comment." } }
   ]
 }

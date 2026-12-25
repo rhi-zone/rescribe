@@ -1,17 +1,8 @@
 #![no_main]
 
-//! jats-fmt native AST roundtrip fuzz target.
-//!
-//! Constructs an arbitrary JatsDoc from fuzz data, emits it to XML bytes,
-//! parses back, and asserts structural equality (after strip_spans).
-//!
-//! Direction: arbitrary_docbook_ast → emit → parse → assert equality
-//!
-//! This is the definitive roundtrip test per CLAUDE.md: starts from the
-//! format crate's own Ast type (not the IR). Covers the full surface area of
-//! what generic XML can express, regardless of JATS-specific IR modeling.
+//! An arbitrary tree must be the same after being written and parsed.
 
-use jats_fmt::{JatsDoc, Node};
+use jats_fmt::{AttrPart, AttrValue, Attribute, JatsDoc, Node};
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit as _, Parse as _};
 
@@ -60,15 +51,28 @@ impl<'a> Gen<'a> {
         format!("{prefix}{}", self.safe_text(n))
     }
 
-    fn attrs(&mut self) -> Vec<(String, String)> {
+    fn attrs(&mut self) -> Vec<Attribute<'static>> {
         let count = self.byte() % 3;
-        // Attribute names include their index so two attrs on the same
-        // element can never collide — duplicate attribute names make the
-        // emitted XML non-well-formed (quick-xml correctly rejects it),
-        // which is a fuzz-generator bug, not a library bug.
+        // The index keeps the names of one element distinct.
         (0..count)
-            .map(|i| (format!("{}{i}", self.safe_name('a', 3)), self.safe_text(3)))
+            .map(|i| {
+                let name = format!("{}{i}", self.safe_name('a', 3));
+                Attribute::new(name, self.attr_value())
+            })
             .collect()
+    }
+
+    fn attr_value(&mut self) -> AttrValue<'static> {
+        let text = self.safe_text(3);
+        if self.byte() % 4 != 0 {
+            return AttrValue::Text(text.into());
+        }
+        // No standard entity has a dot in its name.
+        let name = format!("e.{}", self.safe_text(3));
+        AttrValue::Mixed(vec![
+            AttrPart::Text(text.into()),
+            AttrPart::EntityRef(name.into()),
+        ])
     }
 
     /// A leaf node that is never `Text` — used to break up runs of text so
@@ -85,7 +89,8 @@ impl<'a> Gen<'a> {
                 span: jats_fmt::Span::NONE,
             },
             _ => Node::EntityRef {
-                name: self.safe_name('e', 3),
+                // No standard entity has a dot in its name.
+                name: format!("e.{}", self.safe_text(3)),
                 span: jats_fmt::Span::NONE,
             },
         }
@@ -107,6 +112,7 @@ impl<'a> Gen<'a> {
                 name: self.safe_name('n', 4),
                 attrs: self.attrs(),
                 children: self.children(depth + 1),
+                self_closing: false,
                 span: jats_fmt::Span::NONE,
             },
             _ => self.non_text_leaf(),
@@ -156,6 +162,7 @@ fuzz_target!(|data: &[u8]| {
         name: g.safe_name('n', 4),
         attrs: g.attrs(),
         children: g.children(0),
+        self_closing: false,
         span: jats_fmt::Span::NONE,
     });
 
@@ -164,13 +171,11 @@ fuzz_target!(|data: &[u8]| {
         nodes,
     };
 
-    // Emit — must not panic.
     let emitted = doc.emit();
 
-    // Parse back — must not panic.
     let (doc2, diags) = JatsDoc::parse(&emitted);
     assert!(
-        diags.is_empty(),
+        diags.iter().all(|d| d.code == "jats::undeclared-entity"),
         "unexpected diagnostics reparsing generated document: {diags:?}\nemitted: {}",
         String::from_utf8_lossy(&emitted)
     );

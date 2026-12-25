@@ -1,0 +1,1 @@
+include::other.adoc[lines=1..2]

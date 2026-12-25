@@ -1,0 +1,8 @@
+{
+  "description": "Block HTML element holding blocks",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"div","props":{"html:tag":"div","classes":"note"},"children_count":1},
+    {"path":"/0/0","kind":"list"}
+  ]
+}

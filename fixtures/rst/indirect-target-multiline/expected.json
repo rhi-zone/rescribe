@@ -1,0 +1,7 @@
+{
+  "description": "A line ending in the name that an indirect target refers to is a space",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com" } }
+  ]
+}

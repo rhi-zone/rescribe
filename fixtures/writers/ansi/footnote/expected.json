@@ -1,0 +1,4 @@
+{
+  "description": "A footnote without a label emits in brackets where it is referenced",
+  "output_contains": ["text[note]"]
+}

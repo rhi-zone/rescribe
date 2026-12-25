@@ -1,0 +1,11 @@
+{
+  "description": "A generated heading identifier differs from those of all elements before it, but not from later ones",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "id": "A" } },
+    { "path": "/1", "kind": "heading", "props": { "id": "A-1" } },
+    { "path": "/2", "kind": "heading", "props": { "id": "B" } },
+    { "path": "/3", "kind": "heading", "props": { "id": "B-1" } },
+    { "path": "/4", "kind": "heading", "props": { "id": "B" } }
+  ]
+}

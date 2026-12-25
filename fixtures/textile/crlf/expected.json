@@ -1,0 +1,10 @@
+{
+  "description": "CRLF line ends",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 3 },
+    { "path": "/1/1", "kind": "line_break" },
+    { "path": "/1/2", "kind": "text", "props": { "content": "c" } }
+  ]
+}

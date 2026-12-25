@@ -1,0 +1,7 @@
+{
+  "description": ".HP starts a paragraph with a hanging indent",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "man:macro": "HP", "man:indent": "4" } }
+  ]
+}

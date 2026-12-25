@@ -1,0 +1,14 @@
+{
+  "description": "Header, footer and caption rows",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table" },
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/0/1/1", "kind": "table_cell" },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "d" } },
+    { "path": "/0/2", "kind": "table_row", "props": { "muse:row": "footer" } },
+    { "path": "/0/3", "kind": "caption" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "Caption" } }
+  ]
+}

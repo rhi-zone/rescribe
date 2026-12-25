@@ -1,0 +1,7 @@
+{
+  "description": "\\o'o\\(aa' prints its characters on top of each other; an escape sequence among them is one of them",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "ao\u00b4b" } }
+  ]
+}

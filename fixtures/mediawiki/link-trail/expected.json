@@ -1,0 +1,11 @@
+{
+  "description": "Lowercase letters after an internal link belong to it",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":2},
+    {"path":"/0/0","kind":"link","props":{"url":"cat","mediawiki:trail":"s"},"children_count":2},
+    {"path":"/0/0/0","kind":"text","props":{"content":"cat"}},
+    {"path":"/0/0/1","kind":"text","props":{"content":"s"}},
+    {"path":"/0/1","kind":"text","props":{"content":" here"}}
+  ]
+}

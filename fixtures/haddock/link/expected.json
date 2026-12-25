@@ -1,8 +1,10 @@
 {
-  "description": "\"text\"<url> syntax produces a link node with url prop and text child",
+  "description": "A quoted word before <url> is not its label; a capitalized one is a module",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",     "kind": "paragraph" },
-    { "path": "/0/0",   "kind": "link", "props": { "url": "https://example.com" } },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "Example" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "code", "props": { "content": "Example", "haddock:module": "Example" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "https://example.com" } }
   ]
 }

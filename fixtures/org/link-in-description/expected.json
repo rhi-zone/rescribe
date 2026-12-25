@@ -1,0 +1,9 @@
+{
+  "description": "A plain link in a link description is text there, unless it is an image and the whole description; line ends and indentation in an angle link are ignored",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://a.example" }, "children_count": 3 },
+    { "path": "/0/0/1", "kind": "text", "props": { "content": "https://b.example" } },
+    { "path": "/0/2/0", "kind": "image", "props": { "url": "file:x.png" } },
+    { "path": "/0/4", "kind": "link", "props": { "url": "https://c.example/ab", "org:link-form": "angle" } }
+  ]
+}

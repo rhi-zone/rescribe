@@ -1,0 +1,8 @@
+{
+  "description": "Delimiters within words or surrounded by spaces are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "snake_case_name 2 * 3 * 4 a-b-c" } }
+  ]
+}

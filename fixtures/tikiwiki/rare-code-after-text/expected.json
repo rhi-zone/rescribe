@@ -1,0 +1,10 @@
+{
+  "description": "Monospace needs a blank before it, or the MONO plugin",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a-+b+- " } },
+    { "path": "/0/1", "kind": "code", "props": { "content": "c" } },
+    { "path": "/0/3", "kind": "code", "props": { "content": "e" } }
+  ]
+}

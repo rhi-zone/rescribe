@@ -1,0 +1,8 @@
+{
+  "description": "A picture that is not a file of its own is kept as source",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "rtf", "content": "{\\pict\\wbitmap0 00ff}" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "x" } }
+  ]
+}

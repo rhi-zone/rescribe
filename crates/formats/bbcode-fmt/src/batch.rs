@@ -1,342 +1,151 @@
-//! Chunk-driven (batch) BBCode parser.
+//! Chunk-driven BBCode parsers.
 //!
-//! Feed input in arbitrarily-sized chunks with [`StreamingParser::feed`], then
-//! call [`StreamingParser::finish`] to deliver all events to the handler.
+//! All of them parse while input arrives and hold only the unfinished
+//! construct: a text line, a tag, a line with an unclosed `[img]`, or a verbatim block such as `[code]` until
+//! its end tag. An unclosed `[code]` therefore holds the rest of the input,
+//! since its content is reported as one event.
 //!
-//! # Memory model
-//!
-//! [`StreamingParser`] accumulates blocks separated by blank lines or BBCode
-//! block tags. Memory usage is O(largest block in the document).
-//!
-//! [`BatchParser`] buffers all input until `finish()` and is O(full input).
-//! Use it when you need the complete AST.
-//!
-//! # Example — AST style
-//! ```no_run
-//! use bbcode_fmt::batch::BatchParser;
-//!
-//! let mut p = BatchParser::new();
-//! p.feed(b"[b]Hello[/b]\n\n");
-//! p.feed(b"A paragraph.\n");
-//! let (doc, diags) = p.finish();
 //! ```
-//!
-//! # Example — event callback style
-//! ```no_run
-//! use bbcode_fmt::batch::{StreamingParser, Handler};
-//! use bbcode_fmt::OwnedEvent;
+//! use bbcode_fmt::{OwnedEvent, StreamingParser};
 //!
 //! let mut events = Vec::new();
-//! let mut p = StreamingParser::new(|ev: OwnedEvent| events.push(ev));
-//! p.feed(b"[b]Hello[/b]\n\n");
-//! p.feed(b"A paragraph.\n");
-//! p.finish();
+//! let mut parser = StreamingParser::new(|event: OwnedEvent| events.push(event));
+//! parser.feed(b"[b]Hel");
+//! parser.feed(b"lo[/b]\n\nA paragraph.\n");
+//! parser.finish();
+//! assert_eq!(events[2], OwnedEvent::Text("Hello".into()));
 //! ```
 
 use crate::ast::{BbcodeDoc, Diagnostic};
-use crate::events::OwnedEvent;
+use crate::events::{Event, EventSink, OwnedEvent};
+use crate::machine::Feeder;
+use crate::parse::TreeBuilder;
 
-/// Chunk-driven BBCode parser that returns the full AST on finish.
-#[derive(Default)]
+pub use rescribe_format_api::Handler;
+
+/// Chunk-driven parser that returns the full AST on finish.
 pub struct BatchParser {
-    buf: Vec<u8>,
+    feeder: Feeder,
+    tree: TreeBuilder,
+}
+
+impl Default for BatchParser {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BatchParser {
     pub fn new() -> Self {
-        BatchParser { buf: Vec::new() }
+        BatchParser {
+            feeder: Feeder::new(),
+            tree: TreeBuilder::default(),
+        }
     }
 
-    /// Feed a chunk of input bytes.
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        self.feeder.feed(chunk, &mut self.tree);
     }
 
-    /// Finish parsing and return the AST.
-    pub fn finish(self) -> (BbcodeDoc, Vec<Diagnostic>) {
-        let s = String::from_utf8_lossy(&self.buf);
-        crate::parse::parse_str(&s)
+    pub fn finish(mut self) -> (BbcodeDoc, Vec<Diagnostic>) {
+        let len = self.feeder.finish(&mut self.tree);
+        self.tree.finish(len)
     }
 }
 
-pub use rescribe_format_api::Handler;
+struct HandlerSink<H>(H);
 
-/// Block accumulation state for the streaming parser.
-enum BlockState {
-    /// Between blocks — waiting for the first non-blank line.
-    Between,
-    /// Accumulating normal content (paragraph, etc.).
-    /// Ends on the next blank line.
-    Accumulating,
-    /// Inside a block tag (`[code]`, `[quote]`, etc.) that must be closed.
-    /// `close_tag` is the lowercase closing tag (e.g. `[/code]`).
-    InBlock { close_tag: String },
+impl<'s, H: Handler<OwnedEvent>> EventSink<'s> for HandlerSink<H> {
+    fn event(&mut self, event: Event<'s>) {
+        self.0.handle(event.into_owned());
+    }
 }
 
-/// Chunked streaming BBCode parser that delivers events to a [`Handler`].
-///
-/// Memory: O(largest block). See the [module-level docs](self) for details.
+/// Chunk-driven parser that delivers events to a [`Handler`] as soon as they
+/// are certain.
 pub struct StreamingParser<H: Handler<OwnedEvent>> {
-    handler: H,
-    /// Bytes of the current incomplete line (not yet terminated by `\n`).
-    line_buf: Vec<u8>,
-    /// Complete lines of the block currently being accumulated.
-    block_lines: Vec<String>,
-    state: BlockState,
+    feeder: Feeder,
+    sink: HandlerSink<H>,
 }
 
 impl<H: Handler<OwnedEvent>> StreamingParser<H> {
-    /// Create a new `StreamingParser` that delivers events to `handler`.
     pub fn new(handler: H) -> Self {
         StreamingParser {
-            handler,
-            line_buf: Vec::new(),
-            block_lines: Vec::new(),
-            state: BlockState::Between,
+            feeder: Feeder::new(),
+            sink: HandlerSink(handler),
         }
     }
 
-    /// Feed a chunk of bytes. May call `handler.handle()` zero or more times.
     pub fn feed(&mut self, chunk: &[u8]) {
-        for &byte in chunk {
-            if byte == b'\n' {
-                // Strip trailing \r (Windows line endings)
-                if self.line_buf.last() == Some(&b'\r') {
-                    self.line_buf.pop();
-                }
-                let line = String::from_utf8_lossy(&self.line_buf).into_owned();
-                self.line_buf.clear();
-                self.feed_line(line);
-            } else {
-                self.line_buf.push(byte);
-            }
-        }
+        self.feeder.feed(chunk, &mut self.sink);
     }
 
-    fn feed_line(&mut self, line: String) {
-        // ── Inside a block tag ──────────────────────────────────────────
-        let is_end_of_block: Option<bool> =
-            if let BlockState::InBlock { ref close_tag } = self.state {
-                Some(line.to_lowercase().contains(close_tag.as_str()))
-            } else {
-                None
-            };
-
-        if let Some(is_end) = is_end_of_block {
-            self.block_lines.push(line);
-            if is_end {
-                self.emit_block();
-                self.state = BlockState::Between;
-            }
-            return;
-        }
-
-        // ── Blank line: end of current block ─────────────────────────────
-        if line.trim().is_empty() {
-            if !self.block_lines.is_empty() {
-                self.emit_block();
-            }
-            self.state = BlockState::Between;
-            return;
-        }
-
-        // ── Block tag start ─────────────────────────────────────────────
-        let lower_trimmed = line.trim().to_lowercase();
-        let block_start = detect_block_tag(&lower_trimmed);
-        if let Some(close_tag) = block_start {
-            if !self.block_lines.is_empty() {
-                self.emit_block();
-            }
-            self.state = BlockState::InBlock { close_tag };
-            self.block_lines.push(line);
-            return;
-        }
-
-        // ── Regular line ─────────────────────────────────────────────────
-        self.state = BlockState::Accumulating;
-        self.block_lines.push(line);
-    }
-
-    /// Parse the accumulated block lines and deliver events to the handler.
-    fn emit_block(&mut self) {
-        if self.block_lines.is_empty() {
-            return;
-        }
-        let text = self.block_lines.join("\n");
-        self.block_lines.clear();
-        for event in crate::events::events_str(&text) {
-            self.handler.handle(event.into_owned());
-        }
-    }
-
-    /// Flush any remaining input and deliver final events.
+    /// Parse what is left and close everything that is still open.
     pub fn finish(mut self) {
-        // Flush any bytes that did not end with \n
-        if !self.line_buf.is_empty() {
-            if self.line_buf.last() == Some(&b'\r') {
-                self.line_buf.pop();
-            }
-            let line = String::from_utf8_lossy(&self.line_buf).into_owned();
-            self.feed_line(line);
-        }
-        // Flush any pending block
-        self.emit_block();
+        self.feeder.finish(&mut self.sink);
     }
 }
 
-/// Detect if a trimmed lowercase line starts a block-level BBCode tag.
-/// Returns the closing tag if so.
-fn detect_block_tag(lower: &str) -> Option<String> {
-    static BLOCK_TAGS: &[(&str, &str)] = &[
-        ("[code]", "[/code]"),
-        ("[code=", "[/code]"),
-        ("[pre]", "[/pre]"),
-        ("[quote", "[/quote]"),
-        ("[list", "[/list]"),
-        ("[table]", "[/table]"),
-        ("[spoiler]", "[/spoiler]"),
-        ("[indent]", "[/indent]"),
-        ("[center]", "[/center]"),
-        ("[left]", "[/left]"),
-        ("[right]", "[/right]"),
-    ];
-
-    for &(open, close) in BLOCK_TAGS {
-        if lower.starts_with(open) {
-            // If the close tag is already on this line, don't enter InBlock state
-            if lower.contains(close) {
-                return None;
-            }
-            return Some(close.to_string());
-        }
-    }
-    None
-}
-
-/// Chunk-driven BBCode parser that delivers events to a callback on finish.
-///
-/// Prefer [`StreamingParser`] for new code; `BatchSink` is kept for
-/// backwards compatibility.
-pub struct BatchSink<F: FnMut(OwnedEvent)> {
-    buf: Vec<u8>,
-    callback: F,
-}
+/// [`StreamingParser`] with a closure as its handler.
+pub struct BatchSink<F: FnMut(OwnedEvent)>(StreamingParser<F>);
 
 impl<F: FnMut(OwnedEvent)> BatchSink<F> {
     pub fn new(callback: F) -> Self {
-        BatchSink {
-            buf: Vec::new(),
-            callback,
-        }
+        BatchSink(StreamingParser::new(callback))
     }
 
-    /// Feed a chunk of input bytes.
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        self.0.feed(chunk);
     }
 
-    /// Finish parsing and deliver all events to the callback.
-    pub fn finish(mut self) {
-        let s = String::from_utf8_lossy(&self.buf);
-        for event in crate::events::events_str(&s) {
-            (self.callback)(event.into_owned());
-        }
+    pub fn finish(self) {
+        self.0.finish();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::OwnedEvent;
+    use crate::ast::Tag;
 
     #[test]
-    fn test_batch_parser_basic() {
-        let mut p = BatchParser::new();
-        p.feed(b"[b]Hello[/b]\n\n");
-        p.feed(b"A paragraph.\n");
-        let (doc, diags) = p.finish();
-        assert!(diags.is_empty());
-        assert_eq!(doc.blocks.len(), 2);
-    }
-
-    #[test]
-    fn test_batch_parser_split_chunks() {
-        let mut p = BatchParser::new();
-        for b in b"[b]bold[/b]\n\nContent here.\n" {
-            p.feed(std::slice::from_ref(b));
+    fn chunk_boundaries_do_not_matter() {
+        let input = "[QUOTE=\"a]b\" post_id=1]İ[b]x\r\n\r\n\r\n\r\n  y[/b][/quote]\r\n[code lang=a]\r\n[/b]\r\n[/Code]\
+                     [list type=a\n start=\"2\"][*]a[*][img]\nhttp://x/ [/img][img src=x /][/list][url]no\n[url]y[b][/url]\
+                     [hr][/hr][hr][color=a b=c]\n \n\n[h1]a\n\nb [/color][/h1][b see. [icode]open";
+        let expected: Vec<_> = crate::events(input).map(|e| e.into_owned()).collect();
+        let (doc, diagnostics) = crate::parse(input);
+        for size in 1..input.len() {
+            let mut events = Vec::new();
+            let mut parser = StreamingParser::new(|e| events.push(e));
+            let mut batch = BatchParser::new();
+            for chunk in input.as_bytes().chunks(size) {
+                parser.feed(chunk);
+                batch.feed(chunk);
+            }
+            parser.finish();
+            assert_eq!(events, expected, "chunks of {size}");
+            let (batch_doc, batch_diagnostics) = batch.finish();
+            assert_eq!(format!("{batch_doc:?}"), format!("{doc:?}"));
+            assert_eq!(batch_diagnostics, diagnostics);
         }
-        let (doc, _) = p.finish();
-        assert_eq!(doc.blocks.len(), 2);
     }
 
     #[test]
-    fn test_streaming_parser_events() {
-        let mut evs = Vec::new();
-        let mut p = StreamingParser::new(|ev: OwnedEvent| evs.push(ev));
-        p.feed(b"[b]Hello[/b]\n\n");
-        p.feed(b"A paragraph.\n");
-        p.finish();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartParagraph)));
-    }
-
-    #[test]
-    fn test_streaming_parser_split_chunks() {
-        let mut evs: Vec<OwnedEvent> = Vec::new();
-        let mut p = StreamingParser::new(|ev| evs.push(ev));
-        for b in b"[b]bold[/b]\n\nContent.\n" {
-            p.feed(std::slice::from_ref(b));
-        }
-        p.finish();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartParagraph)));
-    }
-
-    #[test]
-    fn test_streaming_parser_code_block() {
-        let mut evs: Vec<OwnedEvent> = Vec::new();
-        let mut p = StreamingParser::new(|ev| evs.push(ev));
-        p.feed(b"[code]\nlet x = 1;\n[/code]\n");
-        p.finish();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::CodeBlock { .. }))
+    fn events_arrive_before_the_block_ends() {
+        let events = std::cell::RefCell::new(Vec::new());
+        let mut parser = StreamingParser::new(|e| events.borrow_mut().push(e));
+        parser.feed(b"[quote]first line\n");
+        assert_eq!(
+            *events.borrow(),
+            [
+                OwnedEvent::StartBlockquote {
+                    tag: Tag::default()
+                },
+                OwnedEvent::StartParagraph,
+                OwnedEvent::Text("first line".into()),
+            ]
         );
-    }
-
-    #[test]
-    fn test_streaming_matches_bulk() {
-        let input = b"[b]Bold text[/b]\n\nParagraph one.\n\nParagraph two.\n";
-
-        let bulk: Vec<OwnedEvent> = {
-            let s = String::from_utf8_lossy(input);
-            crate::events::events_str(&s)
-                .map(|e| e.into_owned())
-                .collect()
-        };
-
-        let mut streamed: Vec<OwnedEvent> = Vec::new();
-        let mut p = StreamingParser::new(|ev| streamed.push(ev));
-        for chunk in input.chunks(7) {
-            p.feed(chunk);
-        }
-        p.finish();
-
-        assert_eq!(bulk, streamed);
-    }
-
-    #[test]
-    fn test_batch_sink_events() {
-        let mut events = Vec::new();
-        let mut sink = BatchSink::new(|ev: OwnedEvent| events.push(ev));
-        sink.feed(b"[b]Hello[/b]\n\n");
-        sink.feed(b"A paragraph.\n");
-        sink.finish();
-        assert!(events.iter().any(|e| matches!(e, OwnedEvent::StartBold)));
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, OwnedEvent::StartParagraph))
-        );
+        parser.finish();
     }
 }

@@ -1,0 +1,4 @@
+{
+  "description": "A line break in a heading becomes a space",
+  "output_contains": ["# a b\n"]
+}

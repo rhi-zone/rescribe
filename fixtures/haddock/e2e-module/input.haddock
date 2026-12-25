@@ -1,0 +1,22 @@
+Finite maps, see "Data.Map".
+
+= Usage #usage#
+
+The basics are these.
+
+* Create with 'empty'
+
+    >>> size empty
+    0
+
+* Combine with '(<>)'
+
+@
+union a b
+@
+
+prop> size empty == 0
+
+[/Note/]: See <https://example.com the site>.
+
+@since 1.2.0

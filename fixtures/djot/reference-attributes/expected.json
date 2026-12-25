@@ -1,0 +1,9 @@
+{
+  "description": "A definition with a URL over two lines, whose title applies unless the link has its own",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "link", "props": { "url": "/a/b/c", "title": "foo" } },
+    { "path": "/1/2", "kind": "image", "props": { "url": "/a/b/c", "alt": "ref", "title": "bar" } }
+  ]
+}

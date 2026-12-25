@@ -1,0 +1,9 @@
+{
+  "description": "a <mediaobject> with more than an image and its text alternative is a container, so that the caption isn't taken for alternative text",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": { "docbook:tag": "mediaobject" } },
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "a.png" } },
+    { "path": "/0/0/1", "kind": "figcaption" },
+    { "path": "/0/0/1/0", "kind": "paragraph" }
+  ]
+}

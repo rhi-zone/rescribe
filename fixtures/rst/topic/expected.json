@@ -1,8 +1,11 @@
 {
-  "description": "topic directive becomes div with rst:directive prop",
+  "description": "topic directive becomes a div with rst:directive; its title is the first paragraph, with rst:title",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "topic" } },
-    { "path": "/0/0", "kind": "paragraph" }
+    { "path": "/0", "kind": "div", "props": { "rst:directive": "topic" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph", "props": { "rst:title": true } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "My Topic Title" } },
+    { "path": "/0/1", "kind": "paragraph" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "This is the topic body content." } }
   ]
 }

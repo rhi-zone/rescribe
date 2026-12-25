@@ -1,0 +1,10 @@
+{
+  "description": "References to entities declared in the document are replaced with their text, also in attributes; one to an undeclared entity stays as it is",
+  "category": "rare",
+  "metadata": {"title": "By Acme & Co"},
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Acme & Co Inc" } },
+    { "path": "/1", "kind": "paragraph", "props": { "opml:attr:text": "&other; Inc" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "&other; Inc" } }
+  ]
+}

@@ -1,7 +1,15 @@
 {
-  "description": "list-table directive becomes div with rst:directive prop",
+  "description": "A list-table is a table whose rows are the items of the outer list",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "list-table" } }
+    { "path": "/0", "kind": "table" },
+    { "path": "/0/0", "kind": "caption" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "My List Table" } },
+    { "path": "/0/1", "kind": "table_header" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Name" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "Value" } },
+    { "path": "/0/2", "kind": "table_row" },
+    { "path": "/0/2/0/0", "kind": "text", "props": { "content": "Alpha" } },
+    { "path": "/0/2/1/0", "kind": "text", "props": { "content": "1" } }
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "description": "Expressions in text are kept as source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "typst", "content": "#x" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "typst", "content": "#y.z" } },
+    { "path": "/0/5", "kind": "raw_inline", "props": { "format": "typst", "content": "#f.g(1)" } },
+    { "path": "/0/6", "kind": "text", "props": { "content": "." } }
+  ]
+}

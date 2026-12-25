@@ -1,0 +1,9 @@
+{
+  "description": ".IP with a bullet as its tag is a list item; .IP without a tag continues it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2, "props": { "ordered": false } },
+    { "path": "/0/0", "kind": "list_item", "children_count": 2, "props": { "man:marker": "\\(bu", "man:indent": "2" } },
+    { "path": "/0/1", "kind": "list_item", "children_count": 1 }
+  ]
+}

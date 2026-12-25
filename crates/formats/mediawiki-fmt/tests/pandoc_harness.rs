@@ -78,60 +78,99 @@ fn words_from_str(s: &str, out: &mut Vec<String>) {
     }
 }
 
-fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
+/// Inlines are joined before splitting, so markup inside a word keeps it whole.
+fn inline_text(inlines: &[Inline], out: &mut String, notes: &mut Vec<String>) {
     for inline in inlines {
         match inline {
-            Inline::Text(s) => words_from_str(s, out),
-            Inline::Bold(children)
-            | Inline::Italic(children)
-            | Inline::Underline(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children) => words_from_inlines(children, out),
-            Inline::Code(s) => words_from_str(s, out),
-            Inline::Link { text, .. } => words_from_str(text, out),
+            Inline::Text { text, .. } => out.push_str(text),
+            Inline::Bold { children, .. }
+            | Inline::Italic { children, .. }
+            | Inline::Underline { children, .. }
+            | Inline::Strikeout { children, .. }
+            | Inline::Superscript { children, .. }
+            | Inline::Subscript { children, .. }
+            | Inline::Code { children, .. }
+            | Inline::Html { children, .. } => inline_text(children, out, notes),
+            Inline::Link {
+                target,
+                children,
+                trail,
+                ..
+            } => {
+                if children.is_empty() {
+                    out.push_str(target);
+                }
+                inline_text(children, out, notes);
+                out.push_str(trail);
+            }
+            Inline::Image { caption, .. } => inline_text(caption, out, notes),
             Inline::FootnoteRef {
-                content: Some(c), ..
-            } => words_from_str(c, out),
-            Inline::MathInline { source } => words_from_str(source, out),
-            Inline::Template { content } => words_from_str(content, out),
-            Inline::Nowiki { content } => words_from_str(content, out),
-            Inline::Image { .. }
-            | Inline::LineBreak
-            | Inline::FootnoteRef { content: None, .. } => {}
+                content: Some(content),
+                ..
+            } => {
+                let mut note = String::new();
+                inline_text(content, &mut note, notes);
+                notes.push(note);
+            }
+            Inline::MathInline { source, .. } => out.push_str(source),
+            Inline::Template { content, .. }
+            | Inline::Nowiki { content, .. }
+            | Inline::Extension {
+                content: Some(content),
+                ..
+            } => out.push_str(content),
+            Inline::LineBreak { .. } | Inline::SoftBreak { .. } => out.push(' '),
+            Inline::MagicWord { word, .. } => out.push_str(word),
+            Inline::FootnoteRef { content: None, .. }
+            | Inline::Extension { content: None, .. }
+            | Inline::Comment { .. }
+            | Inline::RawInline { .. } => {}
         }
+    }
+}
+
+fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
+    let mut text = String::new();
+    let mut notes = Vec::new();
+    inline_text(inlines, &mut text, &mut notes);
+    words_from_str(&text, out);
+    for note in &notes {
+        words_from_str(note, out);
     }
 }
 
 fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
     for block in blocks {
         match block {
-            Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => {
-                words_from_inlines(inlines, out);
-            }
+            Block::Paragraph { inlines, .. }
+            | Block::Heading { inlines, .. }
+            | Block::Preformatted { inlines, .. } => words_from_inlines(inlines, out),
             Block::CodeBlock { content, .. } | Block::PreBlock { content, .. } => {
                 words_from_str(content, out);
             }
-            Block::Blockquote { children, .. } => words_from_blocks(children, out),
+            Block::Blockquote { children, .. } | Block::HtmlBlock { children, .. } => {
+                words_from_blocks(children, out);
+            }
             Block::List { items, .. } => {
                 for item in items {
-                    words_from_blocks(item, out);
+                    words_from_blocks(&item.blocks, out);
                 }
             }
             Block::DefinitionList { items, .. } => {
                 for item in items {
-                    words_from_inlines(&item.term, out);
-                    words_from_inlines(&item.desc, out);
+                    words_from_blocks(&item.blocks, out);
                 }
             }
-            Block::Table { rows, .. } => {
-                for row in rows {
-                    for cell in &row.cells {
-                        words_from_inlines(&cell.inlines, out);
-                    }
+            Block::Table { captions, rows, .. } => {
+                for caption in captions {
+                    words_from_inlines(&caption.inlines, out);
+                }
+                for cell in rows.iter().flat_map(|row| &row.cells) {
+                    words_from_blocks(&cell.blocks, out);
                 }
             }
-            Block::HorizontalRule | Block::RawBlock { .. } => {}
+            Block::Redirect { target, .. } => words_from_str(target, out),
+            Block::HorizontalRule { .. } | Block::Comment { .. } | Block::RawBlock { .. } => {}
         }
     }
 }

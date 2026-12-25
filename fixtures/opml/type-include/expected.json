@@ -1,0 +1,9 @@
+{
+  "description": "type=\"include\" points at another OPML file through its url attribute, so the headline links there; the file itself is not fetched",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "opml:attr:type": "include", "opml:attr:url": "https://example.com/other.opml" } },
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com/other.opml" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Included outline" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Policy of this suite: a C1 control encoded as UTF-8 (U+009B, which some terminals act on) is raw content, not text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "ansi", "content": "\u009b" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "2Jb" } }
+  ]
+}

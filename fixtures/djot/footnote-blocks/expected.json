@@ -1,0 +1,10 @@
+{
+  "description": "Indented blocks after a footnote definition belong to it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "foo" }, "children_count": 3 },
+    { "path": "/1/2", "kind": "blockquote" },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

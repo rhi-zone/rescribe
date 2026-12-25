@@ -1,0 +1,9 @@
+{
+  "description": "Generated heading identifiers drop punctuation and footnote references and are made unique",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "id": "A-B-C" } },
+    { "path": "/1", "kind": "heading", "props": { "id": "A-B-C-1" } },
+    { "path": "/2", "kind": "heading", "props": { "id": "own" } }
+  ]
+}

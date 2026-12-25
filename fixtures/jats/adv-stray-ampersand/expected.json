@@ -1,0 +1,9 @@
+{
+  "description": "an `&` or `<` that starts no markup is text, and parsing goes on after it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0",     "kind": "div", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "R&D, a < b" } },
+    { "path": "/0/1",   "kind": "paragraph" }
+  ]
+}

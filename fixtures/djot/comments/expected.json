@@ -1,0 +1,13 @@
+{
+  "description": "Attributes and comments attached to nothing are kept as raw Djot",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "djot" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " bar " } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "djot", "content": "{% all comment %}" } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "djot", "content": "{% block comment %}\n" } },
+    { "path": "/2/0", "kind": "span", "props": { "html:class": null } }
+  ]
+}

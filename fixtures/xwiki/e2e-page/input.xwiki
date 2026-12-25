@@ -1,0 +1,17 @@
+{{toc/}}
+
+= Guide =
+
+Read **this** first, or see [[the site>>https://example.com]].
+
+== Steps ==
+
+1. Install
+1. Run
+
+|=Key|=Value
+|a|1
+
+{{code language="bash"}}
+run --all
+{{/code}}

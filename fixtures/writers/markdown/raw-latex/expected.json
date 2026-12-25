@@ -1,0 +1,4 @@
+{
+  "description": "Raw LaTeX is written as code",
+  "output_contains": ["```latex\n\\x\n```\n"]
+}

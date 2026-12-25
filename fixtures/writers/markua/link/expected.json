@@ -1,0 +1,4 @@
+{
+  "description": "A link is written with its text and URL",
+  "output_contains": ["[Example](http://example.com)"]
+}

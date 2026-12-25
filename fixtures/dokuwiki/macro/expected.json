@@ -1,0 +1,8 @@
+{
+  "description": "Control macros are kept as raw DokuWiki; unknown ones are text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "dokuwiki", "content": "~~NOTOC~~" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "x ~~OTHER~~" } }
+  ]
+}

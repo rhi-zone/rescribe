@@ -1,0 +1,9 @@
+{
+  "description": "A doctest block starts with >>> and ends at a blank line; its content is not parsed",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": ">>> print(\"*a*\")\n*a*", "rst:literal": "doctest" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "After." } }
+  ]
+}

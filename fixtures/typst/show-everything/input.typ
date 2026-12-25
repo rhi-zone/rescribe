@@ -1,0 +1,3 @@
+#show: doc => [#doc]
+
+Body

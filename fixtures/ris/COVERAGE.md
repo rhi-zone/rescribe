@@ -32,118 +32,122 @@ unlike BibTeX/CSL-JSON's combined page string). Any RIS tag with no `field:role`
 - [x] CONF (conference paper) — `conference`
 - [x] THES (thesis) — `thesis`
 - [x] ELEC (electronic/web) — `with-url`
-- [ ] ABST (abstract) — (missing)
-- [ ] ADVS (audiovisual material) — (missing)
-- [ ] AGGR (aggregated database) — (missing)
-- [ ] ANCIENT (ancient text) — (missing)
-- [ ] ART (art work) — (missing)
-- [ ] BILL (bill/resolution) — (missing)
-- [ ] BLOG (blog) — (missing)
-- [ ] CASE (case) — (missing)
-- [ ] CHAP (book chapter) — (missing)
-- [ ] CHART (chart) — (missing)
-- [ ] CLSWK (classical work) — (missing)
-- [ ] COMP (computer program) — (missing)
-- [ ] CPAPER (conference paper — alias) — (missing)
-- [ ] CTLG (catalog) — (missing)
-- [ ] DATA (data file) — (missing)
-- [ ] DBASE (online database) — (missing)
-- [ ] DICT (dictionary) — (missing)
-- [ ] EBOOK (electronic book) — (missing)
-- [ ] ECHAP (electronic book section) — (missing)
-- [ ] EDBOOK (edited book) — (missing)
-- [ ] EJOUR (electronic article) — (missing)
-- [ ] EQUA (equation) — (missing)
-- [ ] FIGURE (figure) — (missing)
-- [ ] GEN (generic) — (missing)
-- [ ] GOVDOC (government document) — (missing)
-- [ ] GRANT (grant) — (missing)
-- [ ] HEAR (hearing) — (missing)
-- [ ] ICOMM (internet communication) — (missing)
-- [ ] INPR (in press) — (missing)
-- [ ] JFULL (journal, full) — (missing)
-- [ ] MAP (map) — (missing)
-- [ ] MANSCPT (manuscript) — (missing)
-- [ ] MGZN (magazine article) — (missing)
-- [ ] MPCT (motion picture) — (missing)
-- [ ] MULTI (online multimedia) — (missing)
-- [ ] MUSIC (music score) — (missing)
-- [ ] NEWS (newspaper) — (missing)
-- [ ] PAMP (pamphlet) — (missing)
-- [ ] PAT (patent) — (missing)
-- [ ] PCOMM (personal communication) — (missing)
-- [ ] RPRT (report) — (missing)
-- [ ] SER (serial) — (missing)
-- [ ] SLIDE (slide) — (missing)
-- [ ] SOUND (sound recording) — (missing)
-- [ ] STAND (standard) — (missing)
-- [ ] STAT (statute) — (missing)
-- [ ] STD (standard — alias) — (missing)
-- [ ] UNPB (unpublished work) — (missing)
-- [ ] VIDEO (video recording) — (missing)
-- [ ] WEB (web page) — (missing)
+- [x] ABST (abstract) — `record-types`
+- [x] ADVS (audiovisual material) — `record-types`
+- [x] AGGR (aggregated database) — `record-types`
+- [x] ANCIENT (ancient text) — `record-types`
+- [x] ART (art work) — `record-types`
+- [x] BILL (bill/resolution) — `record-types`
+- [x] BLOG (blog) — `record-types`
+- [x] CASE (case) — `record-types`
+- [x] CHAP (book chapter) — `record-types`
+- [x] CHART (chart) — `record-types`
+- [x] CLSWK (classical work) — `record-types`
+- [x] COMP (computer program) — `record-types`
+- [x] CPAPER (conference paper — alias) — `record-types`
+- [x] CTLG (catalog) — `record-types`
+- [x] DATA (data file) — `record-types`
+- [x] DBASE (online database) — `record-types`
+- [x] DICT (dictionary) — `record-types`
+- [x] EBOOK (electronic book) — `record-types`
+- [x] ECHAP (electronic book section) — `record-types`
+- [x] EDBOOK (edited book) — `record-types`
+- [x] EJOUR (electronic article) — `record-types`
+- [x] ENCYC (encyclopedia) — `record-types`
+- [x] EQUA (equation) — `record-types`
+- [x] FIGURE (figure) — `record-types`
+- [x] GEN (generic) — `record-types`
+- [x] GOVDOC (government document) — `record-types`
+- [x] GRNT (grant) — `record-types`
+- [x] HEAR (hearing) — `record-types`
+- [x] ICOMM (internet communication) — `record-types`
+- [x] INPR (in press) — `record-types`
+- [x] JFULL (journal, full) — `record-types`
+- [x] LEGAL (legal rule) — `record-types`
+- [x] MAP (map) — `record-types`
+- [x] MANSCPT (manuscript) — `record-types`
+- [x] MGZN (magazine article) — `record-types`
+- [x] MPCT (motion picture) — `record-types`
+- [x] MULTI (online multimedia) — `record-types`
+- [x] MUSIC (music score) — `record-types`
+- [x] NEWS (newspaper) — `record-types`
+- [x] PAMP (pamphlet) — `record-types`
+- [x] PAT (patent) — `record-types`
+- [x] PCOMM (personal communication) — `record-types`
+- [x] RPRT (report) — `record-types`
+- [x] SER (serial) — `record-types`
+- [x] SLIDE (slide) — `record-types`
+- [x] SOUND (sound recording) — `record-types`
+- [x] STAND (standard) — `record-types`
+- [x] STAT (statute) — `record-types`
+- [x] STD (standard — alias) — `record-types`
+- [x] UNPB (unpublished work) — `record-types`
+- [x] VIDEO (video recording) — `record-types`
+- [x] WEB (web page) — `record-types`
 
 ## Tags (fields)
 
 ### Identifier / type tags
 - [x] TY (type) — all fixtures
-- [x] ID (reference ID) — `article` (used as record key)
+- [x] ID (reference ID) — `reference-id`
 
 ### Author / contributor tags
 - [x] AU (author, single) — `article`
 - [x] AU (multiple — repeated tag) — `multi-author`
-- [ ] A1 (first author — alias) — (missing)
-- [ ] A2 (secondary author / editor) — (missing)
-- [ ] A3 (tertiary author) — (missing)
-- [ ] A4 (subsidiary author) — (missing)
-- [ ] ED (editor) — (missing)
+- [x] A1 (first author — alias) — `more-tags`
+- [x] A2 (secondary author / editor) — `more-tags`
+- [x] A3 (tertiary author) — `more-tags`
+- [x] A4 (subsidiary author) — `more-tags`
+- [x] ED (editor) — `more-tags`
 
 ### Title tags
 - [x] TI (title) — `article`
-- [ ] T1 (primary title — alias) — (missing)
-- [ ] T2 (secondary title / container) — (missing)
-- [ ] T3 (tertiary title / series) — (missing)
-- [ ] BT (book title — BibTeX compat) — (missing)
-- [ ] CT (caption title) — (missing)
-- [ ] ST (short title) — (missing)
-- [ ] TT (translated title) — (missing)
+- [x] T1 (primary title — alias) — `more-tags`
+- [x] T2 (secondary title / container) — `more-tags`
+- [x] T3 (tertiary title / series) — `more-tags`
+- [x] BT (book title — BibTeX compat) — `more-tags`
+- [x] CT (caption title) — `more-tags`
+- [x] ST (short title) — `more-tags`
+- [x] TT (translated title) — `more-tags`
 
 ### Date tags
 - [x] PY (publication year) — `article`
-- [ ] Y1 (primary date — alias for PY) — (missing)
-- [ ] Y2 (access date) — (missing)
-- [ ] DA (date) — (missing)
+- [x] Y1 (primary date — alias for PY) — `date-y1`
+- [x] Y2 (access date) — `more-tags`
+- [x] DA (date) — `more-tags`, `date-da-only`
+- [x] DA completing the year in PY — `date-full`
+- [x] DA with another year than PY — `date-da-other-year`
 
 ### Source / publication tags
 - [x] JO (journal name) — `article`
-- [ ] JF (journal name — full) — (missing)
-- [ ] JA (journal name — abbrev) — (missing)
-- [ ] J1 / J2 (alternate journal names) — (missing)
+- [x] JF (journal name — full) — `more-tags`
+- [x] JA (journal name — abbrev) — `more-tags`
+- [x] J1 / J2 (alternate journal names) — `more-tags`
 - [x] PB (publisher) — `book`
-- [ ] CY (city/place) — (missing)
-- [ ] PP (place of publication) — (missing)
+- [x] CY (city/place) — `more-tags`
+- [x] PP (place of publication) — `more-tags`
 
 ### Volume / issue / page tags
-- [ ] VL (volume) — (missing)
-- [ ] IS (issue) — (missing)
-- [ ] SP (start page) — (missing)
-- [ ] EP (end page) — (missing)
-- [ ] LP (last page — alias) — (missing)
-- [ ] CP (chapter / issue — alias) — (missing)
+- [x] VL (volume) — `pages-volume-issue`
+- [x] IS (issue) — `pages-volume-issue`
+- [x] SP (start page) — `pages-volume-issue`
+- [x] EP (end page) — `pages-volume-issue`
+- [x] LP (last page — alias) — `more-tags`
+- [x] CP (chapter / issue — alias) — `more-tags`
 
 ### Identifier tags
 - [x] DO (DOI) — `with-doi`
 - [x] UR (URL) — `with-url`
-- [ ] SN (ISSN/ISBN) — (missing)
-- [ ] AN (accession number) — (missing)
-- [ ] M1 / M2 / M3 (misc fields) — (missing)
+- [x] SN (ISSN/ISBN) — `field-order`
+- [x] AN (accession number) — `more-tags`
+- [x] M1 / M2 / M3 (misc fields) — `more-tags`
 
 ### Content tags
-- [ ] AB (abstract) — (missing)
-- [ ] N1 (notes) — (missing)
-- [ ] N2 (abstract — alias) — (missing)
-- [ ] KW (keywords — repeated) — (missing)
-- [ ] RP (reprint status) — (missing)
+- [x] AB (abstract) — `multi-line-value`
+- [x] N1 (notes) — `more-tags`
+- [x] N2 (abstract — alias) — `more-tags`
+- [x] KW (keywords — repeated) — `field-order`
+- [x] RP (reprint status) — `more-tags`
 
 ### Record terminator
 - [x] ER (end of record) — `article`
@@ -151,30 +155,33 @@ unlike BibTeX/CSL-JSON's combined page string). Any RIS tag with no `field:role`
 
 ## Special syntax
 
-- [ ] multiple records in one file — (missing)
-- [ ] repeated tags for multi-value fields — `multi-author` (AU repeated)
-- [ ] CR/LF vs LF line endings — (missing)
-- [ ] UTF-8 encoded values — (missing)
-- [ ] tag with no value (empty) — (missing)
+- [x] multiple records in one file — `multiple-records`
+- [x] repeated tags for multi-value fields — `field-order`
+- [x] CR/LF vs LF line endings — `rare-crlf`
+- [x] UTF-8 encoded values — `utf8`
+- [x] tag with no value (empty) — `rare-empty-value`
+- [x] value continued on untagged lines — `multi-line-value`
+- [x] `YYYY/MM/DD/other` date — `rare-date-other`
 
 ## Composition (integration)
 
-- [ ] journal article with volume, issue, pages, and DOI — (missing)
-- [ ] book with publisher, city, and ISBN — (missing)
-- [ ] multiple records in one file — (missing)
+- [x] journal article with volume, issue, pages, and DOI — `integration-article`
+- [x] book with publisher, city, and ISBN — `integration-book`
+- [x] multiple records in one file — `multiple-records`
 
 ## Adversarial
 
 - [x] empty file — `adv-empty`
-- [ ] record without TY tag — (missing)
-- [ ] unknown TY value — (missing)
-- [ ] unknown tag — (missing)
-- [ ] malformed tag line (no `  - ` separator) — (missing)
-- [ ] record without ER terminator (last record) — `rare-no-er`
-- [ ] truncated file mid-record — (missing)
+- [x] record without TY tag — `adv-outside-entry`
+- [x] unknown TY value — `adv-unknown-names`
+- [x] unknown tag — `adv-unknown-names`
+- [x] malformed tag line (no `  - ` separator) — `adv-missing-separator`
+- [x] tag with the wrong spacing — `adv-malformed-tag`
+- [x] record without ER terminator (last record) — `rare-no-er`
+- [x] truncated file mid-record — `adv-truncated`
 
 ## Pathological
 
-- [ ] file with 1000 records — (missing)
-- [ ] record with 100 keyword tags — (missing)
-- [ ] very long abstract field — (missing)
+- [x] file with 1000 records — `path-many-records`
+- [x] record with 100 keyword tags — `path-many-keywords`
+- [x] very long abstract field — `path-long-abstract`

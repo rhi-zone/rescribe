@@ -1,0 +1,9 @@
+{
+  "description": "Lines of a paragraph are separated by soft breaks; a blank line ends it",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "soft_break" }
+  ]
+}

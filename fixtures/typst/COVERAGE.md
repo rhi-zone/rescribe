@@ -20,8 +20,8 @@ Reference: Typst documentation — https://typst.app/docs/
 - [x] paragraph — `paragraph`
 - [x] heading level 1 (= Heading) — `heading`
 - [x] heading level 2 (== Heading) — `heading-h2`
-- [ ] heading level 3 (=== Heading) — (missing)
-- [ ] heading level 4–6 — (missing)
+- [x] heading level 3 (=== Heading) — `heading-h3`
+- [x] heading level 4–6 — `heading-h6`
 - [x] unordered list (- item) — `list-unordered`
 - [x] ordered list (+ item or 1. item) — `list-ordered`
 - [x] definition / term list (/ term: desc) — `definition-list`
@@ -31,11 +31,21 @@ Reference: Typst documentation — https://typst.app/docs/
 - [x] table (#table(...)) — `table`
 - [x] display math ($$ ... $$) — `math-display`
 - [x] raw block (#raw(...)) — `raw-block`
-- [ ] grid (#grid(...)) — (missing)
-- [ ] horizontal line (--- / #line) — (missing)
-- [ ] bibliography (#bibliography) — (missing)
-- [ ] outline / table of contents (#outline) — (missing)
-- [ ] page break (#pagebreak) — (missing)
+- [x] grid (#grid(...)) — `grid`
+- [x] horizontal line (--- / #line) — `horizontal-line`
+- [x] bibliography (#bibliography) — `bibliography`
+- [x] outline / table of contents (#outline) — `outline`
+- [x] page break (#pagebreak) — `page-break`
+- [x] content block (`#[..]`) — `content-block`
+- [x] alignment (`#align(center)[..]`) — `align`
+- [x] quote with an attribution — `quote-attribution`
+- [x] table cell with `rowspan` — `table-rowspan`
+- [x] table footer — `table-footer`
+- [x] table cell that is code — `table-code-cell`
+- [x] table with several headers — `table-header-groups`
+- [x] code block with a longer fence — `code-block-long-fence`
+- [x] shebang — `shebang`
+- [x] heading with a label — `heading-label`
 
 ## Inline constructs
 
@@ -51,67 +61,112 @@ Reference: Typst documentation — https://typst.app/docs/
 - [x] image (#image("file")) — `image`
 - [x] line break (#linebreak()) — `line-break`
 - [x] footnote (#footnote[...]) — `footnote-def`
-- [ ] reference (@label) — (missing)
-- [ ] label (<label>) — (missing)
-- [ ] smartquote ("..." / '...') — (missing)
-- [ ] highlight (#highlight[...]) — (missing)
-- [ ] overline (#overline[...]) — (missing)
+- [x] reference (@label) — `reference`
+- [x] label (<label>) — `label`
+- [x] smartquote ("..." / '...') — `smart-quote`
+- [x] highlight (#highlight[...]) — `highlight`
+- [x] overline (#overline[...]) — `overline`
 - [x] small caps (#smallcaps[...]) — `small-caps`
-- [ ] text color (#text(fill: ...)[...]) — (missing)
-- [ ] font size (#text(size: ...)[...]) — (missing)
-- [ ] raw inline (`code`) — (missing; covered partially by code-inline)
+- [x] text color (#text(fill: ...)[...]) — `text-function`
+- [x] font size (#text(size: ...)[...]) — `font-size`
+- [x] inline code with a language (three backticks) — `code-inline-lang`
+- [x] shorthand (`--`) — `shorthand`
+- [x] escape (`\*`, `\u{..}`) — `escape`
+- [x] soft break — `soft-break`
+- [x] bare URL — `autolink`
+- [x] comment — `comment`
+- [x] reference with a supplement (`@label[..]`) — `reference-supplement`
+- [x] ellipsis (`...`) — `shorthand-ellipsis`
+- [x] no-break space (`~`) — `shorthand-nbsp`
+- [x] soft hyphen (`-?`) — `shorthand-shy`
+- [x] em dash (`---`) — `shorthand-em-dash`
+- [x] minus before a digit — `shorthand-minus`
+- [x] single smart quotes — `smart-quote-single`
+- [x] nested block comment — `comment-nested`
+- [x] asterisks and underscores in words — `strong-in-word`
 
 ## Math constructs
 
 - [x] inline math — `math-inline`
 - [x] display / block math — `math-display`
-- [ ] fractions (a/b inside math) — (missing)
-- [ ] subscript in math — (missing)
-- [ ] superscript in math — (missing)
-- [ ] math functions (sum, int, etc.) — (missing)
+- [x] fractions (a/b inside math) — `math-fraction`
+- [x] subscript in math — `math-subscript`
+- [x] superscript in math — `math-superscript`
+- [x] math functions (sum, int, etc.) — `math-functions`
+- [x] roots — `math-root`
+- [x] alignment points and line breaks — `math-alignment`
+- [x] text and code in math — `math-text`
+- [x] symbols and shorthands — `math-shorthand`
+- [x] arguments with rows — `math-matrix`
+- [x] delimiters and primes — `math-delimiters`
 
 ## Functions / Show rules / Metadata
 
-- [ ] #set heading — (missing)
-- [ ] #set text(font: ...) — (missing)
-- [ ] #set page(...) — (missing)
-- [ ] #show rule — (missing)
-- [ ] document title via #set document(title:) — (missing)
-- [ ] author via #set document(author:) — (missing)
-- [ ] #include — (missing)
+- [x] #set heading — `set-heading`
+- [x] #set text(...) — `set-rule`
+- [x] #set page(...) — `set-page`
+- [x] #show rule — `show-rule`
+- [x] document title via #set document(title:) — `document-title`
+- [x] author via #set document(author:) — `document-author`
+- [x] #include — `include`
+- [x] let binding (`#let x = 1`) — `let`
+- [x] function definition (`#let f(x) = ..`) — `let-function`
+- [x] destructuring (`#let (a, b) = ..`) — `let-destructuring`
+- [x] import with items — `import`
+- [x] import of a module, or of everything in it — `import-all`
+- [x] conditional set rule — `set-if`
+- [x] show rule without a selector — `show-everything`
+- [x] for loop — `for-loop`
+- [x] while loop, with `break` and `continue` — `while-loop`
+- [x] conditional on its own — `conditional-block`
+- [x] context expression — `context`
+- [x] code block (`#{ .. }`) — `code-expression-block`
+- [x] anonymous function, as an argument — `closure`
+- [x] array and dictionary — `dictionary`
+- [x] conditional in a paragraph, ended by `;` — `conditional-inline`
+- [x] variable, field access and method call in a paragraph — `code-expression-inline`
+- [x] number, string and keyword literals — `code-literals`
 
 ## Properties
 
-- [ ] heading level — (heading/heading-h2 fixtures cover two levels)
-- [ ] code block language — (missing dedicated property fixture)
-- [ ] link URL — (missing dedicated property fixture)
-- [ ] image source path — (missing dedicated property fixture)
-- [ ] table column alignment — (missing)
-- [ ] figure caption — (missing)
+- [x] heading level — `heading`, `heading-h2`, `heading-h3`, `heading-h6`
+- [x] code block language — `code-block-lang`
+- [x] list start number — `list-numbered`
+- [x] list tightness — `list-loose`
+- [x] table header, colspan — `table-header`
+- [x] link URL — `link-url`
+- [x] image source path — `image-props`
+- [x] table column alignment — `table-align`
+- [x] figure caption — `figure`
 
 ## Composition (integration)
 
-- [ ] bold inside list item — (missing)
-- [ ] table with inline formatting in cells — (missing)
-- [ ] footnote inside paragraph — (missing)
-- [ ] image inside figure with caption — (missing)
-- [ ] math inside heading — (missing)
-- [ ] nested lists — (missing)
-- [ ] code block inside blockquote — (missing)
+- [x] bold inside list item — `list-item-bold`
+- [x] table with inline formatting in cells — `table-inline`
+- [x] footnote inside paragraph — `footnote-in-paragraph`
+- [x] image inside figure with caption — `figure-caption-inline`
+- [x] math inside heading — `heading-math`
+- [x] nested lists — `list-nested`
+- [x] code block inside blockquote — `blockquote-code-block`
 
 ## Adversarial
 
 - [x] empty document — `adv-empty`
-- [ ] unclosed bold (*text without closing *) — (missing)
-- [ ] unclosed function call (#link( without )) — (missing)
-- [ ] unknown function (#foo[...]) — (missing)
-- [ ] unclosed code block — (missing)
-- [ ] malformed math expression — (missing)
+- [x] unclosed bold (*text without closing *) — `adv-unclosed-strong`
+- [x] stray closing bracket — `adv-stray-bracket`
+- [x] unclosed function call (#link( without )) — `adv-unclosed-call`
+- [x] unknown function (#foo[...]) — `unknown-function`
+- [x] unclosed code block — `adv-unclosed-code-block`
+- [x] malformed math expression — `adv-malformed-math`
+- [x] unclosed content block — `adv-unclosed-content`
+- [x] list markers without content — `adv-empty-label-list`
 
 ## Pathological
 
-- [ ] very long paragraph (>64 KB) — (missing)
-- [ ] deeply nested lists — (missing)
-- [ ] very large table — (missing)
-- [ ] heading depth at maximum level — (missing)
-- [ ] hundreds of footnotes — (missing)
+- [x] very long paragraph (>64 KB) — `path-long-paragraph`
+- [x] deeply nested lists — `path-nested-lists`
+- [x] very large table — `path-large-table`
+- [x] heading depth at maximum level — `path-heading-depth`
+- [x] hundreds of footnotes — `path-many-footnotes`
+- [x] nesting that is too deep to parse — `path-deep-nesting`
+- [x] nested keywords without brackets — `path-deep-keywords`

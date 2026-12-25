@@ -1,0 +1,9 @@
+{
+  "description": "Class, identifier and other attributes of a definition apply to its links and images, except where those have their own",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1/0", "kind": "link", "props": { "url": "/x", "html:class": "cls", "id": "id", "djot:attributes": ["k", "v"] } },
+    { "path": "/1/2", "kind": "link", "props": { "url": "/x", "html:class": "own", "id": "id", "djot:attributes": ["k", "w"] } },
+    { "path": "/1/4", "kind": "image", "props": { "url": "/x", "html:class": "cls", "id": "id" } }
+  ]
+}

@@ -1,7 +1,11 @@
 {
-  "description": "Org macro invocations {{{name}}} and {{{name(arg)}}} are not expanded; they appear verbatim as literal text in the paragraph",
+  "description": "Macros are not expanded; each is a text node of its own with its Org source",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "Title is {{{title}}} and arg {{{macro(arg)}}}." } }
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Title is " } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "{{{title}}}", "org:source": "{{{title}}}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " and arg " } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "{{{macro(arg)}}}", "org:source": "{{{macro(arg)}}}" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
   ]
 }

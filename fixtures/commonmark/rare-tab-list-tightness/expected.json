@@ -1,0 +1,10 @@
+{
+  "description": "Blank lines before a list do not make it loose; one inside an item does, with tabs as with spaces",
+  "category": "rare",
+  "assertions": [
+    {"path": "/1", "kind": "list", "props": {"ordered": false, "tight": true}},
+    {"path": "/1/0/1", "kind": "list", "props": {"ordered": false, "tight": true}},
+    {"path": "/3", "kind": "list", "props": {"ordered": false, "tight": false}},
+    {"path": "/3/0/1", "kind": "list", "props": {"ordered": false, "tight": true}}
+  ]
+}

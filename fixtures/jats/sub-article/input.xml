@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><article-meta><title-group><article-title>Main</article-title></title-group></article-meta></front>
+  <body><p>One.</p></body>
+  <sub-article id="s1" article-type="reviewer-report">
+    <front-stub><title-group><article-title>Review</article-title></title-group></front-stub>
+    <body><p>Two.</p></body>
+  </sub-article>
+</article>

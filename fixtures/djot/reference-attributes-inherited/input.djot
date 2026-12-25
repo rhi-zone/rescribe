@@ -1,0 +1,4 @@
+{.cls #id k=v}
+[a]: /x
+
+[one][a] and [two][a]{.own k=w} and ![three][a]

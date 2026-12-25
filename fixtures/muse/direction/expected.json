@@ -1,0 +1,10 @@
+{
+  "description": "Right-to-left block and left-to-right span",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "html:dir": "rtl" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/1/1", "kind": "span", "props": { "html:dir": "ltr" } },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Colored text, with and without a background",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "red", "style:bg_color": null } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:color": "#fff", "style:bg_color": "blue" } }
+  ]
+}

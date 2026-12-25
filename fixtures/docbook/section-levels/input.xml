@@ -1,0 +1,9 @@
+<article>
+  <title>T</title>
+  <sect1><title>A</title>
+    <sect2><title>B</title></sect2>
+  </sect1>
+  <section><title>C</title>
+    <section><title>D</title></section>
+  </section>
+</article>

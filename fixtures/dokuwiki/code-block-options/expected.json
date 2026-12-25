@@ -1,0 +1,7 @@
+{
+  "description": "Highlighting options in brackets are neither language nor file name",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "python", "dokuwiki:filename": null, "dokuwiki:options": "[enable_line_numbers=\"true\"]" } }
+  ]
+}

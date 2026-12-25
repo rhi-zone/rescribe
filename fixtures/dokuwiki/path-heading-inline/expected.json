@@ -1,8 +1,8 @@
 {
-  "description": "Heading containing inline markup",
-  "category": "pathological",
+  "description": "Headlines hold plain text: markup in them is literal",
+  "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
-    { "path": "/0/0", "kind": "strong" }
+    { "path": "/0", "kind": "heading", "props": { "level": 1 }, "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "**Bold** and //italic// heading" } }
   ]
 }

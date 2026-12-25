@@ -1,0 +1,11 @@
+{
+  "description": "Underline styles are underlines that keep their style",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "underline", "props": { "rtf:underline": "uldb" } },
+    { "path": "/0/1", "kind": "underline", "props": { "rtf:underline": "ulw" } },
+    { "path": "/0/2", "kind": "underline", "props": { "rtf:underline": "uld" } },
+    { "path": "/0/3", "kind": "underline", "props": { "rtf:underline": "ulwave" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "d" } }
+  ]
+}

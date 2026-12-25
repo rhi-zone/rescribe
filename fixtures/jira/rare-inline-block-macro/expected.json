@@ -1,0 +1,10 @@
+{
+  "description": "A block macro in the middle of a line splits the paragraph",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "before" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "x" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "after" } }
+  ]
+}

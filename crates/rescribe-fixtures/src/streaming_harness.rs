@@ -1163,36 +1163,13 @@ pub const CAPABILITIES: &[FormatCapabilities] = &[
         // ~2.4-4.3x faster and ~1000x lower peak memory than the old buffer-then-emit path.
         streaming_writer: ApiState::Wired,
     },
-    // jira-fmt's events() is `crate::parse::parse(input)` followed by a full
-    // walk of the resulting `JiraDoc` (events.rs's `events()`/
-    // `emit_doc_events`) — the same "parse() then walk the tree" shape as
-    // bbcode-fmt's, creole's, and dokuwiki's events(), not two independent
-    // implementations, but per that precedent it's still wired rather than
-    // NotApplicable (nothing in the Jira wiki markup grammar forces this
-    // shape). StreamingParser (batch.rs) is a genuine incremental
-    // line-buffered state machine — real Wired, confirmed by an
-    // incrementality probe and an adversarial-chunking equivalence check
-    // that holds over every jira fixture with no coarser-boundary caveat
-    // needed (unlike bbcode/creole): parse.rs's Parser has no cross-block
-    // state (no loose-list joining, no reference resolution, and no
-    // decorator-line-preceding-a-fence construct — {code:lang} and
-    // {panel:title=...} both encode their parameters on the fence line
-    // itself), so every boundary StreamingParser::feed_line flushes on is
-    // one parse.rs's own block-stop conditions would also treat as a valid
-    // split point. The streaming Writer is the one real gap: hollow
-    // buffer-then-finish() (writer.rs's own module doc, write_event() only
-    // pushes onto a Vec), so content matches build() but the incrementality
-    // probe fails.
+    // jira-fmt's parse(), events() and StreamingParser run the same line-driven state machine,
+    // each with its own sink: a tree builder, a queue, a handler. The Writer writes each event as
+    // it arrives and holds back at most one delimiter or character.
     FormatCapabilities {
         format: "jira",
         events: ApiState::Wired,
         streaming_parser: ApiState::Wired,
-        // Fixed 2026-07-31: Writer rewritten to emit incrementally per event instead of
-        // buffering into a Vec<OwnedEvent> and delegating to build() inside finish(). Nearly
-        // all write-through; one O(1) deferred piece: a table row's closing ||/| depends on
-        // whether its first cell was a header cell, tracked as Option<bool>, not buffered.
-        // Byte-identical-to-builder confirmed; ~1.9-2.5x faster, peak memory 176MB -> 4.2KB
-        // (~41,700x) on a 50,000-section synthetic doc.
         streaming_writer: ApiState::Wired,
     },
     FormatCapabilities {

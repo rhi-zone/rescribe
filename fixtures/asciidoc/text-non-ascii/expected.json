@@ -1,0 +1,11 @@
+{
+  "description": "Lines that start with characters outside ASCII",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Élan vital." } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "日本語の " } },
+    { "path": "/1/1", "kind": "strong" },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "文" } },
+    { "path": "/1/2", "kind": "text", "props": { "content": " です。" } }
+  ]
+}

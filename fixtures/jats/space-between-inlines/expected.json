@@ -1,0 +1,7 @@
+{
+  "description": "white space between two inline elements in mixed content is text, not indentation",
+  "assertions": [
+    { "path": "/0/0",   "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/1", "kind": "text", "props": { "content": " " } }
+  ]
+}

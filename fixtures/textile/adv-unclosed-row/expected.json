@@ -1,0 +1,10 @@
+{
+  "description": "Rows are a table only if the last line of the block ends with |; otherwise all of the block is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "|a|b|" } },
+    { "path": "/0/1", "kind": "soft_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "|c" } }
+  ]
+}

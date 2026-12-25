@@ -1,8 +1,9 @@
 {
-  "description": "Unknown macro (.foo) is skipped with a diagnostic; subsequent content parses normally",
+  "description": "A call of an unknown macro (.foo) is kept verbatim; the content after it parses normally",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "hello" } }
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".foo bar baz" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "hello" } }
   ]
 }

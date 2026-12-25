@@ -1,0 +1,9 @@
+{
+  "description": "A text attribute longer than 64 KiB",
+  "category": "pathological",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text" }
+  ]
+}

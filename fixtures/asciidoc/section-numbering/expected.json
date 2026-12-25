@@ -1,6 +1,7 @@
 {
-  "description": ":sectnums: document attribute does not affect parsed structure; heading is produced normally. The attribute is consumed but not mapped to document metadata.",
+  "description": "The sectnums attribute becomes metadata and doesn't change the headings",
   "category": "rare",
+  "metadata": { "sectnums": "" },
   "assertions": [
     { "path": "/0", "kind": "heading", "props": { "level": 2 } },
     { "path": "/0/0", "kind": "text", "props": { "content": "Section One" } },

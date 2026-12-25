@@ -1,7 +1,10 @@
 {
-  "description": "i[term] produces a raw_inline index term node",
+  "description": "An index entry is the i attribute of the word before it",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "span", "props": { "markua:attributes": "i: \"Markua\"" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Markua" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " for details." } }
   ]
 }

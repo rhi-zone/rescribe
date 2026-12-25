@@ -1,0 +1,6 @@
+{
+  "description": "MathML gets the namespace declaration it inherits, so that it means the same on its own",
+  "assertions": [
+    { "path": "/0/0", "kind": "math_display", "props": {"math:format": "mathml","math:source": "<mml:math xmlns:mml=\"http://www.w3.org/1998/Math/MathML\"><mml:mi>x</mml:mi></mml:math>"} }
+  ]
+}

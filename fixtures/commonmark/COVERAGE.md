@@ -85,6 +85,18 @@ spec.
 - [x] hard line break (two-space variant) — `rare-hard-line-break-spaces`
 - [x] emphasis with underscores — `rare-emphasis-underscore`
 - [x] nested emphasis/strong — `rare-nested-emphasis`
+- [x] ordered list with `)` — `rare-ordered-list-paren`
+- [x] marker change starts a new list — `rare-list-marker-change`
+- [x] multi-line setext heading — `rare-setext-multiline`
+- [x] inline markup in image alt text — `rare-image-alt-markup`
+- [x] duplicate link reference definition — `rare-duplicate-link-def`
+- [x] multi-line raw HTML block — `rare-raw-html-multiline`
+- [x] escaped block markers — `rare-escaped-block-markers`
+- [x] tab-indented nested list and code — `rare-tab-nested-list`
+- [x] list tightness with tabs — `rare-tab-list-tightness`
+- [x] unclosed fence in a list item — `rare-list-unclosed-fence`
+- [x] link definition between code blocks — `rare-link-def-between-code`
+- [x] emphasis next to an entity — `rare-emphasis-after-entity`
 
 ## Adversarial
 - [x] empty document — `adv-empty`

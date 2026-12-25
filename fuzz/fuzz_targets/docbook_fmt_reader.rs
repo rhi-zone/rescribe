@@ -1,16 +1,32 @@
 #![no_main]
 
-//! docbook-fmt no-panic gate.
-//!
-//! Feeds arbitrary bytes to docbook_fmt::parse. Must not panic regardless of
-//! input — malformed XML is reported via Diagnostics, never a panic.
+//! docbook-fmt on arbitrary bytes: no reader may panic, all three must agree,
+//! and what was read must survive being written.
 
-use docbook_fmt::DocBookDoc;
+use docbook_fmt::{DocBookDoc, Event, OwnedEvent, StreamingParser};
 use libfuzzer_sys::fuzz_target;
-use rescribe_format_api::{Events as _, Parse as _};
+use rescribe_format_api::{Emit as _, Events as _, Parse as _};
 
 fuzz_target!(|data: &[u8]| {
-    let _ = DocBookDoc::parse(data);
-    // Also exercise the streaming events iterator on the same data.
-    let _ = DocBookDoc::events(data).count();
+    let (doc, diagnostics) = DocBookDoc::parse(data);
+
+    let events: Vec<OwnedEvent> = DocBookDoc::events(data).map(Event::into_owned).collect();
+    assert_eq!(docbook_fmt::events::events_from_doc(&doc), events);
+
+    let mut streamed = Vec::new();
+    let mut parser = StreamingParser::new(|e: OwnedEvent| streamed.push(e));
+    let size = data.first().map_or(1, |b| usize::from(b % 16) + 1);
+    for chunk in data.chunks(size) {
+        parser.feed(chunk);
+    }
+    parser.finish();
+    assert_eq!(streamed, events);
+
+    // The writers use the declared encoding, so a document that isn't in it
+    // changes.
+    if diagnostics.iter().any(|d| d.code == "docbook::encoding") {
+        return;
+    }
+    let (again, _) = DocBookDoc::parse(&doc.emit());
+    assert_eq!(again.strip_spans(), doc.strip_spans());
 });

@@ -1,0 +1,12 @@
+{
+  "description": "what identifies a journal, as flat metadata",
+  "metadata": {
+    "isbn": "978-0",
+    "issn": "1234-5678",
+    "issn-l": "1234-5679",
+    "journal-id": "ex",
+    "journal-title-group": "Journal of Examples Proofs J Ex",
+    "publisher": "Example Press Oslo"
+  },
+  "assertions": []
+}

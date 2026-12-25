@@ -1,0 +1,10 @@
+{
+  "description": "A double asterisk outside a list starts bold text",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/1", "kind": "list" },
+    { "path": "/1/0/0/0", "kind": "strong" }
+  ]
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <titles>
+        <title>T</title>
+        <alt-title>A</alt-title>
+        <short-title>S</short-title>
+        <translated-title>R</translated-title>
+      </titles>
+      <contributors>
+        <translated-authors>
+          <author>Eco, Umberto</author>
+        </translated-authors>
+      </contributors>
+      <periodical>
+        <full-title>Journal of Examples</full-title>
+        <abbr-1>J. Ex.</abbr-1>
+        <abbr-2>J Ex</abbr-2>
+        <abbr-3>JE</abbr-3>
+      </periodical>
+      <alt-periodical>
+        <full-title>Examples</full-title>
+      </alt-periodical>
+    </record>
+  </records>
+</xml>

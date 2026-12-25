@@ -1,0 +1,9 @@
+{
+  "description": "An attribute list directly above a block applies to it; {#x} is short for {id: x}",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "id": "intro", "classes": "big" } },
+    { "path": "/1", "kind": "paragraph", "props": { "id": "first" } }
+  ]
+}

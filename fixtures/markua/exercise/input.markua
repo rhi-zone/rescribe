@@ -1,0 +1,13 @@
+{exercise, id: ex1}
+# Practice
+
+? Write a function.
+
+{answer}
+Like this:
+
+```ruby
+x
+```
+{/answer}
+{/exercise}

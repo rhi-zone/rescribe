@@ -1,0 +1,7 @@
+{
+  "description": "Wiki link with a relation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "Page", "tikiwiki:relation": "alias" } }
+  ]
+}

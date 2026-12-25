@@ -1,0 +1,9 @@
+{
+  "description": "Table whose rows are separated by double pipes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/1", "kind": "table_row", "props": { "tikiwiki:row-delimiter": "||" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

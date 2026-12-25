@@ -1,0 +1,10 @@
+{
+  "description": "white space between two inline elements is a word separator and is kept; at the edges of a block it is not",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0",   "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "emphasis" },
+    { "path": "/0/1", "kind": "text", "props": { "content": " " } },
+    { "path": "/0/2", "kind": "strong" }
+  ]
+}

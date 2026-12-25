@@ -1,0 +1,4 @@
+<article>
+  <?hard-pagebreak?>
+  <para>a<!-- note -->b</para>
+</article>

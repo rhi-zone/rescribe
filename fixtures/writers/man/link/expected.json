@@ -1,4 +1,4 @@
 {
-  "description": "Link emits as text followed by (url)",
-  "output_contains": ["click here (https://example.com)"]
+  "description": "Link is .UR/.UE around its text",
+  "output_contains": [".UR https://example.com\nclick here\n.UE"]
 }

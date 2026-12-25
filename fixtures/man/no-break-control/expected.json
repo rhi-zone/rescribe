@@ -1,0 +1,9 @@
+{
+  "description": "With the control character ', .br and .sp don't break the line",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "man", "content": "'br" } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "format": "man", "content": "'sp 2" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "{code} parameters after the language",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "java", "content": "int x;", "jira:params": "title=X.java|borderStyle=solid" } }
+  ]
+}

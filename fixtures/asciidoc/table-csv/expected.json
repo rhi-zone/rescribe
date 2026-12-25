@@ -1,0 +1,10 @@
+{
+  "description": "Comma-separated table with quoted cells",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "b, \"c\"" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "e" } }
+  ]
+}

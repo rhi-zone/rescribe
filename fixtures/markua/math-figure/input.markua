@@ -1,0 +1,14 @@
+Before.
+
+```$
+\frac{a}{b}
+```
+
+```asciimath
+a/b
+```
+
+{format: latexmath}
+```
+c
+```

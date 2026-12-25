@@ -1,7 +1,8 @@
 {
-  "description": "$expr$ produces a math_inline node",
+  "description": "Backticks followed by $ hold LaTeX math, followed by @ AsciiMath",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "E = mc^2" } },
+    { "path": "/0/3", "kind": "math_inline", "props": { "math:source": "x/y", "math:flavor": "asciimath" } }
   ]
 }

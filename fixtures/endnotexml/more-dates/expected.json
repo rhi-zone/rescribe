@@ -1,0 +1,10 @@
+{
+  "description": "The copyright date and the date of modification are misc fields",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "dates/copyright-dates/date" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "2019" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "modified-date" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "May 2" } }
+  ]
+}

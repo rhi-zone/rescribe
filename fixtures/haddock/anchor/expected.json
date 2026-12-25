@@ -1,0 +1,8 @@
+{
+  "description": "#name# is an anchor",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "id": "here", "haddock:anchor": true }, "children_count": 0 }
+  ]
+}

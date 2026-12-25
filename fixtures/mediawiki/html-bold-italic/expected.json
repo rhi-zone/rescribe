@@ -1,0 +1,8 @@
+{
+  "description": "HTML bold and italic tags",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/0","kind":"strong","props":{"html:tag":"b"}},
+    {"path":"/0/2","kind":"emphasis","props":{"html:tag":"i","classes":"k"}}
+  ]
+}

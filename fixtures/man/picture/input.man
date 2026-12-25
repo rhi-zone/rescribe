@@ -1,0 +1,4 @@
+.PS
+box "a"
+.PE
+text

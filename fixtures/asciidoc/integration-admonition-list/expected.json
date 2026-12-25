@@ -1,8 +1,9 @@
 {
-  "description": "NOTE admonition block containing list-like inline markup",
+  "description": "An admonition block with a list in it",
   "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "div", "props": { "class": "admonition note" } },
-    { "path": "/0/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0/0/0", "kind": "text", "props": { "content": "item one" } }
   ]
 }

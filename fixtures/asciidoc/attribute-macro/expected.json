@@ -1,0 +1,10 @@
+{
+  "description": "A macro in an attribute's value is recognized where the attribute is referenced",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Go " } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.org" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Home" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

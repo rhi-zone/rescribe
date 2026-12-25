@@ -1,0 +1,9 @@
+{
+  "description": "elements are recognized under any prefix that the root element binds to the DocBook namespace",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "docbook:tag": "article" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Prefixed." } }
+  ]
+}

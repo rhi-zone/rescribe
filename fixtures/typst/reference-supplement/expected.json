@@ -1,0 +1,9 @@
+{
+  "description": "The supplement is the content of the reference",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "children_count": 2, "props": { "url": "#fig", "typst:ref": "fig" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Fig. " } },
+    { "path": "/0/1/1", "kind": "strong" }
+  ]
+}

@@ -1,5 +1,11 @@
 {
-  "description": "Unclosed {panel} and {quote} blocks do not crash the parser",
+  "description": "An unclosed {panel} or {quote} runs to the end of its container. Implementations differ; this is the choice of this suite, which loses no text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "div", "props": { "title": "Oops", "jira:type": "panel" }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "This panel is never closed." } },
+    { "path": "/0/1", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "And this quote is never closed either." } }
+  ]
 }

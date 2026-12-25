@@ -1,0 +1,10 @@
+{
+  "description": "The separator that ends a row counts too: with two ^ and one | this row is a table head, so ::: doesn't extend it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "table_header" },
+    { "path": "/0/1", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/1/0", "kind": "table_cell", "children_count": 0 }
+  ]
+}

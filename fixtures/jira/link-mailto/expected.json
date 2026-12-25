@@ -1,0 +1,8 @@
+{
+  "description": "[mailto:address] is labeled by the address",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "mailto:me@example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "me@example.com" } }
+  ]
+}

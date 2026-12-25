@@ -1,0 +1,9 @@
+{
+  "description": "An escape sequence in the argument of another doesn't end it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "man", "content": "\\h'\\w'foo'u'" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "bcd" } }
+  ]
+}

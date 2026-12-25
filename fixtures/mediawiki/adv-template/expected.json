@@ -1,7 +1,10 @@
 {
-  "description": "Template syntax falls through to paragraph as raw text",
+  "description": "Template inside a paragraph is preserved verbatim",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    {"path":"/0","kind":"paragraph","children_count":3},
+    {"path":"/0/0","kind":"text","props":{"content":"Some text "}},
+    {"path":"/0/1","kind":"raw_inline","props":{"format":"mediawiki","content":"{{template|arg}}"}},
+    {"path":"/0/2","kind":"text","props":{"content":" and more text."}}
   ]
 }

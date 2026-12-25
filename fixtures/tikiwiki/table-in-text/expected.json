@@ -1,0 +1,11 @@
+{
+  "description": "A table can start and end within a line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "x" } },
+    { "path": "/1", "kind": "table", "children_count": 1 },
+    { "path": "/2", "kind": "paragraph" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "y" } }
+  ]
+}

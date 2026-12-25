@@ -1,0 +1,9 @@
+{
+  "description": "Outline levels count from 0, heading levels from 1",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/1", "kind": "heading", "props": { "level": 6 } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

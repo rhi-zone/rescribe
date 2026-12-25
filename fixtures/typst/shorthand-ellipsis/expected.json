@@ -1,0 +1,8 @@
+{
+  "description": "The shorthand stands for a character",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u2026", "typst:shorthand": "..." } }
+  ]
+}

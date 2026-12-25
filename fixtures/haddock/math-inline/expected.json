@@ -1,0 +1,7 @@
+{
+  "description": "TeX between \\( and \\) is inline math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "x^2" } }
+  ]
+}

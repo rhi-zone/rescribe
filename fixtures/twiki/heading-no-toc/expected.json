@@ -1,0 +1,8 @@
+{
+  "description": "!! after the plus signs keeps a heading out of the table of contents and is not heading text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 3, "twiki:no-toc": true } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Not in TOC" } }
+  ]
+}

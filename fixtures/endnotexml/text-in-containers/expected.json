@@ -1,0 +1,11 @@
+{
+  "description": "Text directly in an element that should only group others is a misc field with the path of that element, or \".\" for the record",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "keywords" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "alpha; beta" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "." } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "stray" } }
+  ]
+}

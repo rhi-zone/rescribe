@@ -1,5 +1,5 @@
 {
-  "description": "<abstract> inside <article-meta> is captured into Document metadata (flattened text under \"abstract\" plus the verbatim subtree under \"abstract_raw\" for lossless round-trip), the same convention every other unmodeled-but-tagged front-matter field uses",
+  "description": "the text of an abstract is flat metadata; the elements are kept as XML with the rest of <article-meta>",
   "metadata": {
     "title": "Sample",
     "abstract": "This is the abstract text."

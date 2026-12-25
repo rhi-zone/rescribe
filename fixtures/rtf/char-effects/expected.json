@@ -1,0 +1,13 @@
+{
+  "description": "Effects and positions that other formats lack are kept as character properties",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "rtf:char-props": "\\outl" } },
+    { "path": "/0/1", "kind": "span", "props": { "rtf:char-props": "\\shad" } },
+    { "path": "/0/2", "kind": "span", "props": { "rtf:char-props": "\\embo" } },
+    { "path": "/0/3", "kind": "span", "props": { "rtf:char-props": "\\impr" } },
+    { "path": "/0/4", "kind": "span", "props": { "rtf:char-props": "\\animtext2" } },
+    { "path": "/0/5", "kind": "span", "props": { "rtf:char-props": "\\up6" } },
+    { "path": "/0/6", "kind": "span", "props": { "rtf:char-props": "\\ulc2" } }
+  ]
+}

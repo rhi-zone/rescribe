@@ -1,0 +1,11 @@
+{
+  "description": "Identifiers without a role of their own are misc fields",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "report-id" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "R-1" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "coden" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "JACSAT" } }
+  ]
+}

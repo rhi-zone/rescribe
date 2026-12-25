@@ -1,0 +1,4 @@
+{
+  "description": "Everything in a list item stays inside it",
+  "output_contains": ["1. a\n\n   - b\n\n   > c\n"]
+}

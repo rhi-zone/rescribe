@@ -1,0 +1,9 @@
+{
+  "description": "<hr /> in a list item is a rule and does not end the list",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "horizontal_rule" }
+  ]
+}

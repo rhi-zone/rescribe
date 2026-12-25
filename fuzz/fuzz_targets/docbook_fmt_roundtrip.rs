@@ -7,11 +7,7 @@
 //!
 //! Direction: arbitrary_docbook_ast → emit → parse → assert equality
 //!
-//! This is the definitive roundtrip test per CLAUDE.md: starts from the
-//! format crate's own Ast type (not the IR). Covers the full surface area of
-//! what generic XML can express, regardless of DocBook-specific IR modeling.
-
-use docbook_fmt::{DocBookDoc, Node};
+use docbook_fmt::{AttrStyle, Attribute, DocBookDoc, Node};
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit as _, Parse as _};
 
@@ -54,20 +50,39 @@ impl<'a> Gen<'a> {
         if raw.is_empty() { "x".to_string() } else { raw }
     }
 
-    /// A valid XML Name fragment: starts with a fixed letter so it can never
-    /// collide with reserved prefixes (`xml*`) or predefined entity names.
-    fn safe_name(&mut self, prefix: char, n: usize) -> String {
+    /// Text with characters that need escaping. Never empty.
+    fn any_text(&mut self, n: usize) -> String {
+        const CHARS: [char; 16] = [
+            'a', 'b', ' ', '<', '>', '&', '"', '\'', '\n', '\r', '\t', ']', '-', ';', '\u{e9}', '/',
+        ];
+        let raw: String = self
+            .bytes(n)
+            .iter()
+            .map(|b| CHARS[usize::from(*b % 16)])
+            .collect();
+        if raw.is_empty() { "x".to_string() } else { raw }
+    }
+
+    /// A valid XML name. The prefix keeps it apart from `xml*` and, for
+    /// entities, from the names that the crate can resolve.
+    fn safe_name(&mut self, prefix: &str, n: usize) -> String {
         format!("{prefix}{}", self.safe_text(n))
     }
 
-    fn attrs(&mut self) -> Vec<(String, String)> {
+    fn attrs(&mut self) -> Vec<Attribute> {
         let count = self.byte() % 3;
-        // Attribute names include their index so two attrs on the same
-        // element can never collide — duplicate attribute names make the
-        // emitted XML non-well-formed (quick-xml correctly rejects it),
-        // which is a fuzz-generator bug, not a library bug.
+        // The index keeps the names distinct, as XML requires.
         (0..count)
-            .map(|i| (format!("{}{i}", self.safe_name('a', 3)), self.safe_text(3)))
+            .map(|i| {
+                let name = format!("{}{i}", self.safe_name("a", 3));
+                let style = match self.byte() % 2 {
+                    0 => AttrStyle::Double,
+                    _ => AttrStyle::Single,
+                };
+                let mut attr = Attribute::new(name, self.any_text(3));
+                attr.style = style;
+                attr
+            })
             .collect()
     }
 
@@ -85,7 +100,9 @@ impl<'a> Gen<'a> {
                 span: docbook_fmt::Span::NONE,
             },
             _ => Node::EntityRef {
-                name: self.safe_name('e', 3),
+                // No standard entity name starts like this.
+                name: self.safe_name("qq", 3),
+                expansion: None,
                 span: docbook_fmt::Span::NONE,
             },
         }
@@ -94,19 +111,20 @@ impl<'a> Gen<'a> {
     fn node(&mut self, depth: u8) -> Node {
         if depth > 2 {
             return Node::Text {
-                content: self.safe_text(3),
+                content: self.any_text(3),
                 span: docbook_fmt::Span::NONE,
             };
         }
         match self.byte() % 5 {
             0 => Node::Text {
-                content: self.safe_text(3),
+                content: self.any_text(3),
                 span: docbook_fmt::Span::NONE,
             },
             1 | 2 => Node::Element {
-                name: self.safe_name('n', 4),
+                name: self.safe_name("n", 4),
                 attrs: self.attrs(),
                 children: self.children(depth + 1),
+                self_closing: false,
                 span: docbook_fmt::Span::NONE,
             },
             _ => self.non_text_leaf(),
@@ -147,15 +165,16 @@ fuzz_target!(|data: &[u8]| {
     }
     if g.byte() % 2 == 0 {
         nodes.push(Node::ProcessingInstruction {
-            target: g.safe_name('p', 3),
+            target: g.safe_name("p", 3),
             data: g.safe_text(3),
             span: docbook_fmt::Span::NONE,
         });
     }
     nodes.push(Node::Element {
-        name: g.safe_name('n', 4),
+        name: g.safe_name("n", 4),
         attrs: g.attrs(),
         children: g.children(0),
+        self_closing: false,
         span: docbook_fmt::Span::NONE,
     });
 
@@ -168,7 +187,9 @@ fuzz_target!(|data: &[u8]| {
     let emitted = doc.emit();
 
     // Parse back — must not panic.
-    let (doc2, diags) = DocBookDoc::parse(&emitted);
+    let (doc2, mut diags) = DocBookDoc::parse(&emitted);
+    // The generated references have no declarations.
+    diags.retain(|d| d.code != "docbook::unresolved-entity");
     assert!(
         diags.is_empty(),
         "unexpected diagnostics reparsing generated document: {diags:?}\nemitted: {}",

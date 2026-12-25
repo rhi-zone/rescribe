@@ -1,0 +1,3 @@
+Go to "$":http://x.org/a or "$":al now.
+
+[al]http://x.org/b

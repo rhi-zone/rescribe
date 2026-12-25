@@ -1,0 +1,12 @@
+{
+  "description": "Recovery policy of this suite, not defined by ECMA-48: a stray OSC introducer does not hide the lines and paragraphs after it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "ansi", "content": "\u001b]" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/3", "kind": "line_break" },
+    { "path": "/0/4", "kind": "text", "props": { "content": "c" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "d" } }
+  ]
+}

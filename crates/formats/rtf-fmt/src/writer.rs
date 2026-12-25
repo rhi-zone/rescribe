@@ -1,265 +1,125 @@
-//! Streaming RTF writer — serializes RTF token events to bytes.
+//! Writing RTF token by token.
 //!
-//! [`Writer`] accepts [`TokenEvent`] items (the low-level RTF token stream) and
-//! writes the corresponding RTF bytes to the underlying `Write` sink.
-//!
-//! This is the inverse of the `token_events()` tokenizer: feeding the output of
-//! `token_events(input)` into a `Writer` reproduces the original RTF bytes
-//! exactly, including each control word's optional trailing-space delimiter
-//! (`TokenEvent::ControlWord::had_delimiter_space` carries that bit, which
-//! would otherwise be unrecoverable once tokenized).
-//!
-//! # Example
-//! ```no_run
-//! use rtf_fmt::writer::Writer;
-//! use rtf_fmt::TokenEvent;
-//!
-//! let mut w = Writer::new(Vec::<u8>::new());
-//! // Reproduce a minimal RTF document from tokens
-//! w.write_event(TokenEvent::GroupStart { span: Default::default() });
-//! w.write_event(TokenEvent::ControlWord { name: "rtf".into(), param: Some(1), had_delimiter_space: false, span: Default::default() });
-//! w.write_event(TokenEvent::Text { text: "Hello".into(), span: Default::default() });
-//! w.write_event(TokenEvent::GroupEnd { span: Default::default() });
-//! let bytes = w.finish();
-//! ```
+//! Writing what [`token_events`](crate::token_events) gives for some input
+//! reproduces that input, except for the case of the digits in `\'hh`, and that
+//! bytes above 0x7F come out as `\'hh`.
 
+use crate::codepage::char_to_windows1252;
 use crate::events::TokenEvent;
 use std::io::Write;
 
-/// Streaming RTF writer.
+/// Writes tokens to a sink.
 ///
-/// Feed token events with [`write_event`](Writer::write_event), then call
-/// [`finish`](Writer::finish) to recover the sink.
+/// ```
+/// use rtf_fmt::{token_events, writer::Writer};
+///
+/// let input = br"{\rtf1\b Hello\par}";
+/// let mut w = Writer::new(Vec::new());
+/// for event in token_events(input) {
+///     w.write_event(event);
+/// }
+/// assert_eq!(w.finish(), input);
+/// ```
 pub struct Writer<W: Write> {
     sink: W,
+    error: Option<std::io::Error>,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
-        Writer { sink }
+        Writer { sink, error: None }
     }
 
-    /// Write one RTF token event to the sink.
+    /// Write one token. After the sink fails, further tokens are ignored; see
+    /// [`try_finish`](Self::try_finish).
     pub fn write_event(&mut self, event: TokenEvent) {
+        if self.error.is_none() {
+            self.error = self.write(event).err();
+        }
+    }
+
+    fn write(&mut self, event: TokenEvent) -> std::io::Result<()> {
+        let sink = &mut self.sink;
         match event {
-            TokenEvent::GroupStart { .. } => {
-                let _ = self.sink.write_all(b"{");
-            }
-            TokenEvent::GroupEnd { .. } => {
-                let _ = self.sink.write_all(b"}");
-            }
+            TokenEvent::GroupStart { .. } => sink.write_all(b"{"),
+            TokenEvent::GroupEnd { .. } => sink.write_all(b"}"),
             TokenEvent::ControlWord {
                 name,
                 param,
                 had_delimiter_space,
                 ..
             } => {
-                let _ = self.sink.write_all(b"\\");
-                let _ = self.sink.write_all(name.as_bytes());
+                write!(sink, "\\{name}")?;
                 if let Some(n) = param {
-                    let _ = write!(self.sink, "{}", n);
+                    write!(sink, "{n}")?;
                 }
-                // Whether a trailing space delimiter is written is NOT
-                // derivable from `name`/`param` alone — RTF only requires
-                // one when needed to disambiguate what follows, and
-                // `emit()`'s own canonical output includes stylistic spaces
-                // that aren't structurally required at all (e.g. `\f0
-                // Times` has one, `\u65?` does not, both are
-                // param-carrying). `had_delimiter_space` is the exact bit
-                // the tokenizer recorded from the source; reproducing it
-                // verbatim is the only way to get byte-identical
-                // re-serialization instead of a merely-valid reformatting.
                 if had_delimiter_space {
-                    let _ = self.sink.write_all(b" ");
+                    sink.write_all(b" ")?;
                 }
+                Ok(())
             }
-            TokenEvent::ControlSymbol { ch, hex_byte, .. } => {
-                if ch == '\'' {
-                    if let Some(b) = hex_byte {
-                        let _ = write!(self.sink, "\\'{:02x}", b);
-                    } else {
-                        let _ = self.sink.write_all(b"\\'");
-                    }
-                } else {
-                    let _ = self.sink.write_all(b"\\");
-                    let mut buf = [0u8; 4];
-                    let s = ch.encode_utf8(&mut buf);
-                    let _ = self.sink.write_all(s.as_bytes());
-                }
-            }
-            TokenEvent::Text { text, .. } => {
-                // RTF text: escape { } \ characters
-                let escaped = escape_rtf_text(&text);
-                let _ = self.sink.write_all(escaped.as_bytes());
+            TokenEvent::ControlSymbol {
+                hex_byte: Some(b), ..
+            } => write!(sink, "\\'{b:02x}"),
+            TokenEvent::ControlSymbol { ch, .. } => match char_to_windows1252(ch) {
+                Some(b) => sink.write_all(&[b'\\', b]),
+                None => write!(sink, "\\{ch}"),
+            },
+            TokenEvent::Text { text, .. } => write_text(sink, &text),
+            TokenEvent::LineEnd { text, .. } => sink.write_all(text.as_bytes()),
+            TokenEvent::Binary { data, .. } => {
+                write!(sink, "\\bin{} ", data.len())?;
+                sink.write_all(&data)
             }
         }
     }
 
-    /// Flush and return the underlying sink.
+    /// Return the sink, ignoring errors.
     pub fn finish(self) -> W {
         self.sink
     }
-}
 
-fn escape_rtf_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '{' => out.push_str("\\{"),
-            '}' => out.push_str("\\}"),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
+    /// Return the sink, or the first error it gave.
+    pub fn try_finish(self) -> std::io::Result<W> {
+        match self.error {
+            Some(e) => Err(e),
+            None => Ok(self.sink),
         }
     }
-    out
+}
+
+fn write_text(sink: &mut impl Write, text: &str) -> std::io::Result<()> {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '{' | '}' | '\\' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            c if c.is_ascii() => out.push(c),
+            c => match char_to_windows1252(c) {
+                Some(b) => out.push_str(&format!("\\'{b:02x}")),
+                None => crate::sem_writer::escape_into(&mut out, c.encode_utf8(&mut [0; 4])),
+            },
+        }
+    }
+    sink.write_all(out.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::Span;
-
-    fn span() -> Span {
-        Span::new(0, 0)
-    }
+    use crate::token_events;
 
     #[test]
-    fn test_writer_group() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TokenEvent::GroupStart { span: span() });
-        w.write_event(TokenEvent::GroupEnd { span: span() });
-        assert_eq!(w.finish(), b"{}");
-    }
-
-    #[test]
-    fn test_writer_control_word_with_param() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TokenEvent::ControlWord {
-            name: "rtf".into(),
-            param: Some(1),
-            had_delimiter_space: false,
-            span: span(),
-        });
-        let bytes = w.finish();
-        assert_eq!(bytes, b"\\rtf1");
-    }
-
-    #[test]
-    fn test_writer_control_word_no_param() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TokenEvent::ControlWord {
-            name: "par".into(),
-            param: None,
-            had_delimiter_space: true,
-            span: span(),
-        });
-        let bytes = w.finish();
-        assert_eq!(bytes, b"\\par ");
-    }
-
-    /// The bit `TokenEvent::ControlWord::had_delimiter_space` exists
-    /// specifically for: reproducing the exact source bytes, not just a
-    /// valid reformatting. Both directions (space present / space absent)
-    /// must round-trip for both param and no-param control words.
-    #[test]
-    fn test_writer_byte_identical_delimiter_space() {
+    fn reproduces_its_input() {
         for input in [
-            &br"\ansi \deff0"[..],
-            &br"\ansi\deff0"[..],
-            &br"\f0 Times"[..],
-            &br"\u65?"[..],
+            &b"{\\rtf1\\ansi \\b1 x\\b0\ny\\~\\{\\'e9}"[..],
+            b"\\bin4 {\x00}\\\\li-5\r\n",
         ] {
-            let tokens: Vec<_> = crate::events::token_events(input).collect();
-            let mut w = Writer::new(Vec::<u8>::new());
-            for t in tokens {
-                w.write_event(t);
-            }
-            let output = w.finish();
-            assert_eq!(
-                output,
-                input,
-                "delimiter-space round-trip diverged for {:?}",
-                String::from_utf8_lossy(input)
-            );
+            let mut w = Writer::new(Vec::new());
+            token_events(input).for_each(|e| w.write_event(e));
+            assert_eq!(w.finish(), input);
         }
-    }
-
-    #[test]
-    fn test_writer_hex_symbol() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TokenEvent::ControlSymbol {
-            ch: '\'',
-            hex_byte: Some(0xe9),
-            span: span(),
-        });
-        let bytes = w.finish();
-        assert_eq!(bytes, b"\\'e9");
-    }
-
-    #[test]
-    fn test_writer_text_escaping() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TokenEvent::Text {
-            text: "a{b}c\\d".into(),
-            span: span(),
-        });
-        let bytes = w.finish();
-        assert_eq!(bytes, b"a\\{b\\}c\\\\d");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_tokens() {
-        // Tokenize an RTF snippet, write it back, re-tokenize — token streams should match.
-        let input = b"{\\rtf1\\ansi Hello World}";
-        let tokens: Vec<_> = crate::events::token_events(input).collect();
-
-        let mut w = Writer::new(Vec::<u8>::new());
-        for ev in tokens.clone() {
-            w.write_event(ev);
-        }
-        let output = w.finish();
-
-        let tokens2: Vec<_> = crate::events::token_events(&output).collect();
-
-        // Strip spans for comparison (positions differ after re-serialization)
-        fn strip(ev: TokenEvent) -> TokenEvent {
-            match ev {
-                TokenEvent::GroupStart { .. } => TokenEvent::GroupStart {
-                    span: Span::new(0, 0),
-                },
-                TokenEvent::GroupEnd { .. } => TokenEvent::GroupEnd {
-                    span: Span::new(0, 0),
-                },
-                TokenEvent::ControlWord {
-                    name,
-                    param,
-                    had_delimiter_space,
-                    ..
-                } => TokenEvent::ControlWord {
-                    name,
-                    param,
-                    had_delimiter_space,
-                    span: Span::new(0, 0),
-                },
-                TokenEvent::ControlSymbol { ch, hex_byte, .. } => TokenEvent::ControlSymbol {
-                    ch,
-                    hex_byte,
-                    span: Span::new(0, 0),
-                },
-                TokenEvent::Text { text, .. } => TokenEvent::Text {
-                    text,
-                    span: Span::new(0, 0),
-                },
-            }
-        }
-
-        let t1: Vec<_> = tokens.into_iter().map(strip).collect();
-        let t2: Vec<_> = tokens2.into_iter().map(strip).collect();
-        assert_eq!(
-            t1,
-            t2,
-            "token roundtrip mismatch\n  output: {:?}",
-            String::from_utf8_lossy(&output)
-        );
     }
 }

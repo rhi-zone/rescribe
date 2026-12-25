@@ -1,0 +1,8 @@
+{
+  "description": "A tilde fence ends at tildes of at least its length",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "rust", "content": "~~~\n```\n  x\n" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

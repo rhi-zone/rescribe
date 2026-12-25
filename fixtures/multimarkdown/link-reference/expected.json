@@ -1,0 +1,11 @@
+{
+  "description": "References to a link definition are links, not cross-references",
+  "category": "happy",
+  "assertions": [
+    {"path":"","kind":"document","children_count":1},
+    {"path":"/0/0","kind":"link","props":{"url":"/url","title":"Title"}},
+    {"path":"/0/0/0","kind":"text","props":{"content":"text"}},
+    {"path":"/0/2","kind":"link","props":{"url":"/url","title":"Title"}},
+    {"path":"/0/2/0","kind":"text","props":{"content":"label"}}
+  ]
+}

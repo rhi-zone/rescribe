@@ -1,0 +1,4 @@
+{
+  "description": "Strikeout emits with double tildes",
+  "output_contains": ["~~a~~"]
+}

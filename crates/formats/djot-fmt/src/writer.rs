@@ -1,1668 +1,1356 @@
-#![allow(clippy::collapsible_if)]
-//! Streaming Djot writer — converts a stream of events directly to Djot
-//! text.
+//! Streaming writer: events in, Djot text out.
 //!
-//! # Memory model
-//!
-//! [`Writer`] never constructs a [`crate::ast::Block`]/[`crate::ast::Inline`]
-//! value for the document as a whole and never calls [`crate::emit::emit`].
-//! It is a second, independent emission path from the tree-based `emit()`
-//! function, not a thin wrapper around it (the one exception — rendering a
-//! table caption's `Vec<Inline>` payload, see below — is a small,
-//! self-contained AST-to-markup helper, not a call into `emit.rs`).
-//!
-//! # Construct classification
-//!
-//! Mirroring `rst-fmt`'s `Writer` (see its module doc): most constructs are
-//! **write-straight-through** into a single shared `out: String` buffer.
-//! Sibling blocks inside any block-container (the top-level document,
-//! `Blockquote`, `Div`, `ListItem`, `DefinitionDesc`, `FootnoteDef`) are
-//! separated by a blank line, driven by a `child_count` scalar on the
-//! container's frame (or `Writer::top_child_count` at the top level) —
-//! [`Writer::block_start`]/[`Writer::block_end`] implement this once,
-//! generically, for every block kind.
-//!
-//! Three constructs are **deferred per-line re-indentation**, using a
-//! pooled scratch buffer exactly like `rst-fmt`'s `Blockquote`/
-//! `Admonition`/`CodeBlock`:
-//! - `Blockquote`: every line of its already-written inner content gets a
-//!   `"> "` prefix ([`Writer::reindent_all`]).
-//! - `DefinitionDesc`: every line gets a `"  "` prefix (same helper).
-//! - `ListItem`/`FootnoteDef`: the *first* line continues the marker/label
-//!   line already written (`"- "`, `"1. "`, `"[^label]: "`), so only lines
-//!   after the first get the `"  "` prefix ([`Writer::reindent_tail`]).
-//!   `ListItem` additionally uses the parent `List`'s own single-newline
-//!   (not blank-line) between-items rule, tracked as `item_count` on the
-//!   `List` frame — a different cadence from the generic sibling-block rule,
-//!   so it does not go through `block_start`/`block_end`.
-//!
-//! `Table` is the one genuinely content-dependent-prefix construct, exactly
-//! as in `rst-fmt`: the header separator row's column count and alignments
-//! aren't known until every row has been seen, so rows are collected as
-//! `(formatted cell markup, alignment)` pairs — bounded by the table's own
-//! size — and rendered by [`render_table`] at `EndTable`. Each cell's
-//! *formatted* markup (not just plain text — Djot table cells can contain
-//! inline spans) is captured the same way `rst-fmt` captures heading plain
-//! text: written straight into `out` under a mark, then sliced out to an
-//! owned `String` and truncated back at `EndTableCell`.
-//!
-//! `Div` (unlike `Blockquote`) is write-straight-through: `emit.rs`'s own
-//! `Block::Div` arm writes its children directly via `emit_blocks`, no
-//! sub-emitter or re-indentation — confirmed by reading `emit.rs` before
-//! writing this module, not assumed by analogy with `Blockquote`.
-//!
-//! A table caption arrives as one atomic `Event::TableCaption(Vec<Inline>)`
-//! payload immediately before `StartTable` (not as streamed Start/Text/End
-//! sub-events — that's how `events()` itself defines the event, mirroring
-//! `ast::Block::Table`'s `caption: Option<Vec<Inline>>` field). Formatting
-//! that payload needs a small inline-AST-to-markup renderer
-//! ([`render_inlines_ast`]) independent of `emit.rs`'s private `Emitter`
-//! methods — this is the one place `Writer` renders from an AST fragment
-//! rather than from streamed events, forced by the event vocabulary's own
-//! shape, not a shortcut around the rest of the design.
-//!
-//! Unlike `rst-fmt`'s `Writer::side` (a side-stack that shrinks the hot
-//! `Frame` enum by moving a few wide payload variants off it), this module
-//! keeps `Table`/`TableRow` payloads inline on `Frame` directly. Djot's
-//! frame-size distribution wasn't profiled the way `rst-fmt`'s was — this
-//! is a documented simplification, not a claim that the layout is optimal.
-//!
-//! # Example
 //! ```no_run
-//! use djot_fmt::writer::Writer;
-//! use djot_fmt::OwnedEvent;
-//! use std::borrow::Cow;
+//! use djot_fmt::{Attr, Event, Writer};
 //!
-//! let mut w = Writer::new(Vec::<u8>::new());
-//! w.write_event(OwnedEvent::StartHeading { level: 1, id: None, classes: vec![], kv: vec![] });
-//! w.write_event(OwnedEvent::Text(Cow::Owned("Hello".to_string())));
-//! w.write_event(OwnedEvent::EndHeading);
-//! let bytes = w.finish();
+//! let mut writer = Writer::new(Vec::new());
+//! writer.write_event(Event::StartHeading { level: 1, attr: Attr::default() });
+//! writer.write_event(Event::Text("Hello".into()));
+//! writer.write_event(Event::EndHeading);
+//! assert_eq!(writer.finish(), b"# Hello\n");
 //! ```
 
-use crate::ast::{Alignment, Attr, BulletStyle, Inline, ListKind, OrderedDelimiter, OrderedStyle};
+use crate::ast::*;
+use crate::attr::write_specifier;
+use crate::block::{parse_marker, roman};
 use crate::events::Event;
 use std::io::Write;
 
-/// Streaming Djot writer.
-///
-/// Feed events with [`write_event`](Writer::write_event); each top-level
-/// document child (block, footnote def, or link def) is flushed to the sink
-/// as soon as it closes. Call [`finish`](Writer::finish) to recover the
-/// sink once all events have been fed.
-pub struct Writer<W: Write> {
-    sink: W,
-    /// The single shared output buffer. Cleared (capacity retained) after
-    /// each top-level document child is flushed.
-    out: String,
-    /// Pool of scratch buffers for the deferred per-line re-indent
-    /// constructs (`Blockquote`, `DefinitionDesc`, `ListItem`,
-    /// `FootnoteDef`). Buffers are returned after use, so at most
-    /// `O(nesting depth)` are ever allocated for a whole document.
-    scratch: Vec<String>,
-    /// Frame stack for the block/inline construct currently being
-    /// assembled. Empty at top level.
-    stack: Vec<Frame>,
-    /// Number of top-level document children (blocks, footnote defs, link
-    /// defs) emitted so far — the top-level equivalent of a container
-    /// frame's `child_count` field, since there's no `Frame::Document` on
-    /// the stack itself (empty stack *is* top level).
-    top_child_count: usize,
-    /// Set by `Event::TableCaption`, consumed by the very next `StartTable`.
-    /// Pre-rendered Djot markup for the caption (formatted eagerly at
-    /// `TableCaption` time via [`render_inlines_ast`], since the payload is
-    /// already a complete `Vec<Inline>` — no reason to defer it).
-    pending_caption: Option<String>,
+/// What the previous sibling of a block was, as far as it affects what must
+/// stand between them.
+#[derive(Clone, Debug)]
+enum Sibling {
+    Paragraph,
+    Heading(usize),
+    Quote,
+    Table,
+    /// `None` for a definition list.
+    List(Option<ListKind>),
+    Other,
 }
 
-/// Default capacity reserved for `Writer::out`, mirroring `rst-fmt`'s
-/// `DEFAULT_OUT_CAPACITY`.
-const DEFAULT_OUT_CAPACITY: usize = 4096;
-
-impl<W: Write> Writer<W> {
-    pub fn new(sink: W) -> Self {
-        Self::with_capacity(sink, DEFAULT_OUT_CAPACITY)
-    }
-
-    /// Like [`Writer::new`], but reserves `out_capacity` bytes for the
-    /// shared output buffer up front.
-    pub fn with_capacity(sink: W, out_capacity: usize) -> Self {
-        Writer {
-            sink,
-            out: String::with_capacity(out_capacity),
-            scratch: Vec::new(),
-            stack: Vec::new(),
-            top_child_count: 0,
-            pending_caption: None,
-        }
-    }
-
-    /// Feed one event to the writer. May write bytes to the sink immediately
-    /// if this event completes a top-level document child.
-    pub fn write_event(&mut self, event: Event<'_>) {
-        self.process(event);
-    }
-
-    /// Recover the underlying sink. Does not write anything — every
-    /// completed top-level document child was already flushed by
-    /// `write_event`.
-    pub fn finish(self) -> W {
-        self.sink
-    }
-
-    // ── Buffer primitives ─────────────────────────────────────────────────
-
-    fn flush(&mut self) {
-        if !self.out.is_empty() {
-            let _ = self.sink.write_all(self.out.as_bytes());
-            self.out.clear();
-        }
-    }
-
-    /// Whether the top-of-stack frame is a block-container (empty stack
-    /// counts as the top-level document).
-    fn accepts_blocks(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            None | Some(
-                Frame::Blockquote { .. }
-                    | Frame::Div { .. }
-                    | Frame::ListItem { .. }
-                    | Frame::DefinitionDesc { .. }
-                    | Frame::FootnoteDef { .. }
-            )
-        )
-    }
-
-    /// Whether the top-of-stack frame accepts inline children.
-    fn accepts_inline(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            Some(
-                Frame::Paragraph { .. }
-                    | Frame::Heading { .. }
-                    | Frame::DefinitionTerm { .. }
-                    | Frame::TableCell { .. }
-                    | Frame::Inline { .. }
-                    | Frame::Link { .. }
-                    | Frame::Image { .. }
-            )
-        )
-    }
-
-    /// Bump the current block-container's child counter and report whether
-    /// a blank-line separator is needed before the child now being opened
-    /// (i.e. this isn't the container's first child). Only meaningful when
-    /// [`accepts_blocks`](Self::accepts_blocks) is true; callers check that
-    /// separately (this only mutates counters on a real container frame).
-    fn bump_child_count(&mut self) -> bool {
-        match self.stack.last_mut() {
-            None => {
-                let needs_blank = self.top_child_count > 0;
-                self.top_child_count += 1;
-                needs_blank
-            }
-            Some(
-                Frame::Blockquote { child_count, .. }
-                | Frame::Div { child_count, .. }
-                | Frame::ListItem { child_count, .. }
-                | Frame::DefinitionDesc { child_count, .. }
-                | Frame::FootnoteDef { child_count, .. },
-            ) => {
-                let needs_blank = *child_count > 0;
-                *child_count += 1;
-                needs_blank
-            }
+impl Sibling {
+    /// Whether `next` directly after `self` would be read as its continuation.
+    fn absorbs(&self, next: &Sibling) -> bool {
+        match (self, next) {
+            (Sibling::Quote, Sibling::Quote) | (Sibling::Table, Sibling::Table) => true,
+            (Sibling::List(None), Sibling::List(None)) => true,
+            (Sibling::List(Some(a)), Sibling::List(Some(b))) => match (a, b) {
+                // Whether the styles agree can be ambiguous.
+                (
+                    ListKind::Ordered { delimiter: a, .. },
+                    ListKind::Ordered { delimiter: b, .. },
+                ) => a == b,
+                _ => a == b,
+            },
             _ => false,
         }
     }
+}
 
-    /// Open a block-level construct: write a blank-line separator first if
-    /// this isn't the first child of its (possibly invalid) container, and
-    /// return the mark this construct's content begins at.
-    fn block_start(&mut self) -> usize {
-        if self.accepts_blocks() && self.bump_child_count() {
-            self.out.push('\n');
+#[derive(Debug)]
+enum FrameKind {
+    Root,
+    Quote,
+    List { kind: Option<ListKind>, items: u32 },
+    Item,
+    DefItem,
+    Definition { has_term: bool },
+    Div { colons: usize },
+    Footnote,
+    Table,
+}
+
+#[derive(Debug)]
+struct Frame {
+    kind: FrameKind,
+    /// Length of the line prefix outside this container.
+    outer_prefix: usize,
+    children: usize,
+    previous: Option<Sibling>,
+    blank: bool,
+    /// A line of this many colons or more would close an enclosing div.
+    colon_limit: usize,
+}
+
+/// The end of a block that the next line could still be taken into.
+#[derive(Debug)]
+struct Tail {
+    /// Number of open frames where the block is.
+    depth: usize,
+    kind: TailKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TailKind {
+    Text,
+    /// Text of a heading of this level.
+    Heading(usize),
+    /// Attributes, which would attach to what follows.
+    Attributes,
+}
+
+impl Tail {
+    /// Whether a block that starts on the next line, in the container
+    /// `depth` frames deep, needs a blank line before it.
+    fn takes_in(&self, depth: usize, next: &Sibling, attr: &Attr) -> bool {
+        if self.depth > depth {
+            // Outside the container, only plain text continues it.
+            return self.kind != TailKind::Attributes
+                && matches!(next, Sibling::Paragraph)
+                && attr.is_empty();
         }
-        self.out.len()
+        !matches!((self.kind, next), (TailKind::Heading(a), Sibling::Heading(b))
+            if a != *b && attr.is_empty())
+    }
+}
+
+/// An inline container that nothing has been written for yet. Djot cannot
+/// express an empty one.
+#[derive(Debug)]
+struct Unopened {
+    delimiter: char,
+    braced: bool,
+    attr: Attr,
+}
+
+/// An open inline container.
+#[derive(Debug)]
+struct OpenInline {
+    /// The delimiter, if it is one that pairs without braces.
+    delimiter: Option<char>,
+    /// `written` just after the opening delimiter.
+    start: usize,
+    close: String,
+}
+
+/// What is on the current line so far.
+#[derive(Debug, Default)]
+struct Line {
+    started: bool,
+    width: usize,
+    /// A space is due before anything that follows.
+    pad: bool,
+    /// Everything after the prefix could be part of a thematic break.
+    rule: bool,
+    marks: usize,
+}
+
+const FLUSH_SIZE: usize = 8 * 1024;
+
+/// Writes events as Djot. Output is passed on as each block ends.
+///
+/// What Djot cannot express is written as the nearest thing it can: a
+/// non-breaking space at the end of a line as U+00A0, a line break in a table
+/// cell as a space. Emphasis and the like without content, and empty verbatim
+/// anywhere but at the end of a block, are left out, or become an empty span
+/// if they have attributes.
+///
+/// Errors of the underlying sink are ignored; use a sink that records them if
+/// they matter.
+pub struct Writer<W: Write> {
+    sink: W,
+    out: String,
+    /// Bytes written so far.
+    written: usize,
+    /// Indentation and quote marks that start each line.
+    prefix: String,
+    line: Line,
+    frames: Vec<Frame>,
+    tail: Option<Tail>,
+
+    inlines: Vec<OpenInline>,
+    /// Containers inside those of `inlines`.
+    unopened: Vec<Unopened>,
+    /// Sigil of an empty verbatim. It can only be written unclosed, at the
+    /// end of a block.
+    unclosed: Option<&'static str>,
+    /// Text not yet written, as escaping depends on what follows it.
+    text: String,
+    /// Last character of the inline content on this line.
+    last: Option<char>,
+    /// At the start of a paragraph, where text could open another block.
+    at_block_start: bool,
+    /// On the first line of a paragraph.
+    first_line: bool,
+    /// Marks that repeat on each line of a heading.
+    heading: String,
+    in_cell: bool,
+    /// Only colons in the cell so far, so that dashes could make a separator.
+    cell_blank: bool,
+    line_break: bool,
+    nbsp: bool,
+    after_verbatim: bool,
+    /// Attributes that start a paragraph. On a line of their own they would
+    /// be block attributes.
+    leading_attr: Option<Attr>,
+    row_separator: Option<Vec<Alignment>>,
+}
+
+impl<W: Write> Writer<W> {
+    pub fn new(sink: W) -> Self {
+        Self::with_capacity(sink, 0)
     }
 
-    /// Close a block-level construct: discard everything since `mark` if
-    /// the container turned out invalid, otherwise ensure exactly one
-    /// trailing newline and flush if this completed a top-level child.
-    fn block_end(&mut self, mark: usize) {
-        if !self.accepts_blocks() {
-            self.out.truncate(mark);
-            return;
-        }
-        if !self.out.ends_with('\n') {
-            self.out.push('\n');
-        }
-        if self.stack.is_empty() {
-            self.flush();
-        }
-    }
-
-    /// Close an inline span: discard it if the enclosing frame does not
-    /// accept inline children.
-    fn inline_end(&mut self, mark: usize) {
-        if !self.accepts_inline() {
-            self.out.truncate(mark);
-        }
-    }
-
-    fn write_attr_line(&mut self, attr: &TmpAttr<'_>) {
-        if attr.is_empty() {
-            return;
-        }
-        write_attr(&mut self.out, attr);
-        self.out.push('\n');
-    }
-
-    fn write_attr_inline(&mut self, attr: &TmpAttr<'_>) {
-        if !attr.is_empty() {
-            write_attr(&mut self.out, attr);
+    /// Reserve `capacity` bytes for the output buffer.
+    pub fn with_capacity(sink: W, capacity: usize) -> Self {
+        Writer {
+            sink,
+            out: String::with_capacity(capacity),
+            written: 0,
+            prefix: String::new(),
+            line: Line::default(),
+            frames: vec![Frame {
+                kind: FrameKind::Root,
+                outer_prefix: 0,
+                children: 0,
+                previous: None,
+                blank: false,
+                colon_limit: usize::MAX,
+            }],
+            tail: None,
+            inlines: Vec::new(),
+            unopened: Vec::new(),
+            unclosed: None,
+            text: String::new(),
+            last: None,
+            at_block_start: false,
+            first_line: false,
+            heading: String::new(),
+            in_cell: false,
+            cell_blank: false,
+            line_break: false,
+            nbsp: false,
+            after_verbatim: false,
+            leading_attr: None,
+            row_separator: None,
         }
     }
 
-    /// Open an inline span whose opening delimiter is already known: write
-    /// it straight through and record the marks needed to undo it if the
-    /// span turns out to have no valid enclosing context.
-    fn open_inline_span(&mut self, open: &str, close: &'static str, attr: TmpAttr<'_>) {
-        let mark = self.out.len();
-        self.out.push_str(open);
-        self.stack.push(Frame::Inline {
-            mark,
-            close,
-            attr_suffix: attr.format_suffix(),
-        });
+    /// Finish the last line and return the sink.
+    pub fn finish(mut self) -> W {
+        self.newline();
+        self.flush();
+        self.sink
     }
 
-    fn close_inline_span(&mut self) {
-        if let Some(Frame::Inline {
-            mark,
-            close,
-            attr_suffix,
-        }) = self.stack.pop()
+    fn flush(&mut self) {
+        let _ = self.sink.write_all(self.out.as_bytes());
+        self.out.clear();
+    }
+
+    pub fn write_event(&mut self, event: Event<'_>) {
+        if let Some(sigil) = self.unclosed.take()
+            && ends_text(&event)
+            && self.inlines.is_empty()
+            && self.unopened.is_empty()
         {
-            self.out.push_str(close);
-            self.out.push_str(&attr_suffix);
-            self.inline_end(mark);
+            self.put_unclosed(sigil);
         }
-    }
-
-    /// Re-indent every line of `out[mark..]` by `prefix`, in place, using a
-    /// pooled scratch buffer — mirrors `rst-fmt::writer::Writer::reindent`.
-    fn reindent_all(&mut self, mark: usize, prefix: &str) {
-        let mut buf = self.scratch.pop().unwrap_or_default();
-        buf.clear();
-        for line in self.out[mark..].lines() {
-            buf.push_str(prefix);
-            buf.push_str(line);
-            buf.push('\n');
-        }
-        self.out.truncate(mark);
-        self.out.push_str(&buf);
-        self.scratch.push(buf);
-    }
-
-    /// Like [`reindent_all`](Self::reindent_all), but the first line is left
-    /// untouched (it continues a marker/label line already written before
-    /// `mark`) — only lines after the first get `prefix`.
-    fn reindent_tail(&mut self, mark: usize, prefix: &str) {
-        let mut buf = self.scratch.pop().unwrap_or_default();
-        buf.clear();
-        for (i, line) in self.out[mark..].lines().enumerate() {
-            if i > 0 {
-                buf.push_str(prefix);
+        let empty_verbatim = match &event {
+            Event::Verbatim { content, attr } => content.is_empty().then_some((Some("`"), attr)),
+            Event::MathInline { content, attr } => content.is_empty().then_some((Some("$`"), attr)),
+            Event::MathDisplay { content, attr } => {
+                content.is_empty().then_some((Some("$$`"), attr))
             }
-            buf.push_str(line);
-            buf.push('\n');
+            Event::RawInline { content, attr, .. } => content.is_empty().then_some((None, attr)),
+            _ => None,
+        };
+        if let Some((sigil, attr)) = empty_verbatim {
+            if attr.is_empty() {
+                self.unclosed = sigil;
+            } else {
+                self.put_empty_span(attr.clone());
+            }
+            return;
         }
-        self.out.truncate(mark);
-        self.out.push_str(&buf);
-        self.scratch.push(buf);
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn process(&mut self, event: Event<'_>) {
+        match &event {
+            // What precedes these is settled once they turn out to have content.
+            Event::StartEmphasis { .. }
+            | Event::StartStrong { .. }
+            | Event::StartDelete { .. }
+            | Event::StartInsert { .. }
+            | Event::StartHighlight { .. }
+            | Event::StartSubscript { .. }
+            | Event::StartSuperscript { .. }
+            | Event::StartQuoted { .. } => {}
+            Event::EndEmphasis
+            | Event::EndStrong
+            | Event::EndDelete
+            | Event::EndInsert
+            | Event::EndHighlight
+            | Event::EndSubscript
+            | Event::EndSuperscript
+            | Event::EndQuoted
+                if !self.unopened.is_empty() => {}
+            Event::Text(text) if text.is_empty() => return,
+            Event::Text(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::NonBreakingSpace
+            | Event::SmartPunct { .. }
+            | Event::Verbatim { .. }
+            | Event::MathInline { .. }
+            | Event::MathDisplay { .. }
+            | Event::RawInline { .. }
+            | Event::StartLink { .. }
+            | Event::StartImage { .. }
+            | Event::StartSpan { .. }
+            | Event::FootnoteRef { .. }
+            | Event::Symbol { .. }
+            | Event::Autolink { .. }
+            | Event::InlineAttributes { .. } => {
+                self.open_held();
+                self.settle(&event);
+            }
+            _ => self.settle(&event),
+        }
         match event {
-            // ── Block open/close ────────────────────────────────────────
-            Event::StartParagraph { id, classes, kv } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.stack.push(Frame::Paragraph { mark });
+            Event::StartParagraph { attr } => {
+                self.begin_block(Sibling::Paragraph, false, &attr);
+                self.start_inlines(true);
             }
-            Event::EndParagraph => {
-                if let Some(Frame::Paragraph { mark }) = self.stack.pop() {
-                    self.block_end(mark);
-                }
+            Event::StartHeading { level, attr } => {
+                let level = level.max(1) as usize;
+                self.begin_block(Sibling::Heading(level), false, &attr);
+                self.heading = "#".repeat(level);
+                self.put_heading_marks();
+                self.start_inlines(false);
             }
-            Event::StartHeading {
-                level,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                for _ in 0..level {
-                    self.out.push('#');
-                }
-                self.out.push(' ');
-                self.stack.push(Frame::Heading { mark });
+            Event::EndParagraph | Event::EndHeading | Event::EndDefinitionTerm => {
+                self.end_inlines();
             }
-            Event::EndHeading => {
-                if let Some(Frame::Heading { mark }) = self.stack.pop() {
-                    self.block_end(mark);
-                }
+
+            Event::StartBlockquote { attr } => {
+                self.begin_block(Sibling::Quote, true, &attr);
+                self.put(">");
+                self.line.pad = true;
+                self.push_frame(FrameKind::Quote, "> ");
             }
-            Event::StartBlockquote { id, classes, kv } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                let content_mark = self.out.len();
-                self.stack.push(Frame::Blockquote {
-                    mark,
-                    content_mark,
-                    child_count: 0,
-                });
-            }
-            Event::EndBlockquote => {
-                if let Some(Frame::Blockquote {
-                    mark, content_mark, ..
-                }) = self.stack.pop()
-                {
-                    self.reindent_all(content_mark, "> ");
-                    self.block_end(mark);
-                }
-            }
-            Event::StartList {
-                kind,
-                tight: _,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.stack.push(Frame::List {
-                    mark,
-                    kind,
-                    item_count: 0,
-                });
-            }
-            Event::EndList => {
-                if let Some(Frame::List { mark, .. }) = self.stack.pop() {
-                    self.block_end(mark);
-                }
-            }
-            Event::StartListItem { checked } => {
-                let mark = self.out.len();
-                if let Some(Frame::List {
-                    kind, item_count, ..
-                }) = self.stack.last_mut()
-                {
-                    if *item_count > 0 {
-                        self.out.push('\n');
-                    }
-                    let marker = list_item_marker(kind, *item_count);
-                    *item_count += 1;
-                    self.out.push_str(&marker);
-                    if let Some(checked) = checked {
-                        self.out.push_str(if checked { "[x] " } else { "[ ] " });
-                    }
-                }
-                let content_mark = self.out.len();
-                self.stack.push(Frame::ListItem {
-                    mark,
-                    content_mark,
-                    child_count: 0,
-                });
-            }
-            Event::EndListItem => {
-                if let Some(Frame::ListItem {
-                    mark, content_mark, ..
-                }) = self.stack.pop()
-                {
-                    self.reindent_tail(content_mark, "  ");
-                    if matches!(self.stack.last(), Some(Frame::List { .. })) {
-                        // Mirrors emit.rs's emit_list: the item's own
-                        // trailing newline is not kept — the *next* item's
-                        // StartListItem inserts exactly one newline before
-                        // its marker (or, for the last item, the enclosing
-                        // List's own block_end ensures the single trailing
-                        // newline instead). Keeping it here would double up
-                        // into a blank line between items.
-                        if self.out.ends_with('\n') {
-                            self.out.pop();
-                        }
-                    } else {
-                        self.out.truncate(mark);
-                    }
-                }
-            }
-            Event::StartCodeBlock {
-                language,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.out.push_str("```");
-                if let Some(lang) = &language {
-                    self.out.push_str(lang);
-                }
-                self.out.push('\n');
-                let content_mark = self.out.len();
-                self.stack.push(Frame::CodeBlock { mark, content_mark });
-            }
-            Event::CodeBlockContent(content) => {
-                if matches!(self.stack.last(), Some(Frame::CodeBlock { .. })) {
-                    self.out.push_str(&content);
-                }
-            }
-            Event::EndCodeBlock => {
-                if let Some(Frame::CodeBlock { mark, content_mark }) = self.stack.pop() {
-                    if !self.out[content_mark..].ends_with('\n') {
-                        self.out.push('\n');
-                    }
-                    self.out.push_str("```");
-                    self.block_end(mark);
-                }
-            }
-            Event::RawBlock { format, content } => {
-                let mark = self.block_start();
-                self.out.push_str("```=");
-                self.out.push_str(&format);
-                self.out.push('\n');
-                self.out.push_str(&content);
-                if !content.ends_with('\n') {
-                    self.out.push('\n');
-                }
-                self.out.push_str("```");
-                self.block_end(mark);
+            Event::StartFootnoteDef { label, attr } => {
+                self.begin_block(Sibling::Other, true, &attr);
+                self.put("[^");
+                self.put(&label);
+                self.put("]:");
+                self.line.pad = true;
+                self.push_frame(FrameKind::Footnote, "  ");
             }
             Event::StartDiv {
                 class,
-                id,
-                classes,
-                kv,
+                colons,
+                mut attr,
             } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.out.push_str(":::");
-                if let Some(cls) = &class {
-                    self.out.push(' ');
-                    self.out.push_str(cls);
+                let (on_fence, other): (Vec<_>, Vec<_>) = class
+                    .into_iter()
+                    .filter(|class| !class.is_empty())
+                    .partition(|class| is_fence_class(class));
+                attr.classes.splice(0..0, other);
+                self.begin_block(Sibling::Other, false, &attr);
+                let colons = colons.max(3);
+                self.put(&":".repeat(colons));
+                for class in on_fence {
+                    self.put(" ");
+                    self.put(&class);
                 }
-                self.out.push('\n');
-                self.stack.push(Frame::Div {
-                    mark,
-                    child_count: 0,
-                });
+                self.newline();
+                self.push_frame(FrameKind::Div { colons }, "");
             }
             Event::EndDiv => {
-                if let Some(Frame::Div { mark, .. }) = self.stack.pop() {
-                    // emit.rs writes an unconditional extra newline before
-                    // the closing fence (`emit_blocks(blocks); newline();
-                    // push(":::")`), i.e. a blank line even when the last
-                    // child already ended with its own single trailing
-                    // newline.
-                    if !self.out.ends_with('\n') {
-                        self.out.push('\n');
-                    }
-                    self.out.push('\n');
-                    self.out.push_str(":::");
-                    self.block_end(mark);
+                if let Some(FrameKind::Div { colons }) = self.pop_frame()
+                    // Otherwise the div ends where the enclosing one does.
+                    && self.frame().colon_limit > colons
+                {
+                    self.newline();
+                    self.put(&":".repeat(colons));
+                    self.tail = None;
+                }
+                self.end_block();
+            }
+
+            Event::StartList { kind, attr } => {
+                self.begin_block(Sibling::List(Some(kind.clone())), true, &attr);
+                self.push_frame(
+                    FrameKind::List {
+                        kind: Some(kind),
+                        items: 0,
+                    },
+                    "",
+                );
+            }
+            Event::ListKind(new) => {
+                if let FrameKind::List { kind, .. } = &mut self.frame().kind {
+                    *kind = Some(new);
                 }
             }
-            Event::TableCaption(inlines) => {
-                let mut s = String::new();
-                render_inlines_ast(&inlines, &mut s);
-                self.pending_caption = Some(s);
+            Event::BlankLine => self.frame().blank = true,
+            Event::StartListItem { checked, number } => self.start_item(checked, number),
+            Event::EndListItem => {
+                self.pop_frame();
             }
-            Event::StartTable => {
-                let mark = self.block_start();
-                let caption = self.pending_caption.take();
-                if let Some(cap) = &caption {
-                    self.out.push_str("^ ");
-                    self.out.push_str(cap);
-                    self.out.push('\n');
+            Event::EndBlockquote
+            | Event::EndFootnoteDef
+            | Event::EndList { .. }
+            | Event::EndDefinitionList => {
+                self.pop_frame();
+                self.end_block();
+            }
+
+            Event::StartDefinitionList { attr } => {
+                self.begin_block(Sibling::List(None), true, &attr);
+                self.push_frame(
+                    FrameKind::List {
+                        kind: None,
+                        items: 0,
+                    },
+                    "",
+                );
+            }
+            Event::StartDefinitionTerm { attr } => {
+                self.tail = None;
+                let frame = self.frame();
+                frame.children += 1;
+                if frame.children > 1 {
+                    self.newline();
+                    self.blank_line();
                 }
-                self.stack.push(Frame::Table {
-                    mark,
-                    rows: Vec::new(),
-                });
-            }
-            Event::EndTable => {
-                if let Some(Frame::Table { mark, rows }) = self.stack.pop() {
-                    render_table(&rows, &mut self.out);
-                    self.block_end(mark);
+                self.put(":");
+                self.line.pad = true;
+                self.push_frame(FrameKind::DefItem, "  ");
+                if !attr.is_empty() {
+                    self.put_attr(&attr);
+                    self.newline();
                 }
-            }
-            Event::StartTableRow { is_header } => {
-                self.stack.push(Frame::TableRow {
-                    cells: Vec::new(),
-                    is_header,
-                });
-            }
-            Event::EndTableRow => {
-                if let Some(Frame::TableRow { cells, is_header }) = self.stack.pop() {
-                    if let Some(Frame::Table { rows, .. }) = self.stack.last_mut() {
-                        rows.push((cells, is_header));
-                    }
-                }
-            }
-            Event::StartTableCell { alignment } => {
-                let mark = self.out.len();
-                self.stack.push(Frame::TableCell { mark, alignment });
-            }
-            Event::EndTableCell => {
-                if let Some(Frame::TableCell { mark, alignment }) = self.stack.pop() {
-                    let cell = self.out[mark..].to_string();
-                    self.out.truncate(mark);
-                    if let Some(Frame::TableRow { cells, .. }) = self.stack.last_mut() {
-                        cells.push((cell, alignment));
-                    }
-                }
-            }
-            Event::ThematicBreak { id, classes, kv } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.out.push_str("* * *");
-                self.block_end(mark);
-            }
-            Event::StartDefinitionList { id, classes, kv } => {
-                let mark = self.block_start();
-                self.write_attr_line(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.stack.push(Frame::DefinitionList {
-                    mark,
-                    item_count: 0,
-                });
-            }
-            Event::EndDefinitionList => {
-                if let Some(Frame::DefinitionList { mark, .. }) = self.stack.pop() {
-                    self.block_end(mark);
-                }
-            }
-            Event::StartDefinitionTerm => {
-                let mark = self.out.len();
-                if let Some(Frame::DefinitionList { item_count, .. }) = self.stack.last_mut() {
-                    if *item_count > 0 {
-                        self.out.push('\n');
-                    }
-                    *item_count += 1;
-                }
-                self.out.push_str(": ");
-                self.stack.push(Frame::DefinitionTerm { mark });
-            }
-            Event::EndDefinitionTerm => {
-                if let Some(Frame::DefinitionTerm { mark }) = self.stack.pop() {
-                    if matches!(self.stack.last(), Some(Frame::DefinitionList { .. })) {
-                        self.out.push('\n');
-                    } else {
-                        self.out.truncate(mark);
-                    }
-                }
+                self.start_inlines(true);
             }
             Event::StartDefinitionDesc => {
-                let content_mark = self.out.len();
-                self.stack.push(Frame::DefinitionDesc {
-                    content_mark,
-                    child_count: 0,
-                });
+                let has_term = self.frame().children > 0;
+                self.push_frame(FrameKind::Definition { has_term }, "");
             }
             Event::EndDefinitionDesc => {
-                if let Some(Frame::DefinitionDesc { content_mark, .. }) = self.stack.pop() {
-                    if matches!(self.stack.last(), Some(Frame::DefinitionList { .. })) {
-                        self.reindent_all(content_mark, "  ");
-                    } else {
-                        self.out.truncate(content_mark);
-                    }
-                }
-            }
-            Event::StartFootnoteDef { label } => {
-                let mark = self.block_start();
-                self.out.push_str("[^");
-                self.out.push_str(&label);
-                self.out.push_str("]: ");
-                let content_mark = self.out.len();
-                self.stack.push(Frame::FootnoteDef {
-                    mark,
-                    content_mark,
-                    child_count: 0,
-                });
-            }
-            Event::EndFootnoteDef => {
-                if let Some(Frame::FootnoteDef {
-                    mark, content_mark, ..
-                }) = self.stack.pop()
-                {
-                    self.reindent_tail(content_mark, "  ");
-                    self.block_end(mark);
-                }
-            }
-            Event::LinkDef {
-                label,
-                url,
-                title,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.block_start();
-                self.out.push('[');
-                self.out.push_str(&label);
-                self.out.push_str("]: ");
-                self.out.push_str(&url);
-                if let Some(t) = &title {
-                    self.out.push_str(" \"");
-                    self.out.push_str(t);
-                    self.out.push('"');
-                }
-                self.write_attr_inline(&TmpAttr::Borrowed(&id, &classes, &kv));
-                self.block_end(mark);
+                self.pop_frame();
+                self.pop_frame();
             }
 
-            // ── Inline events ───────────────────────────────────────────
-            Event::Text(cow) => {
-                if self.accepts_inline() {
-                    self.out.push_str(&cow);
+            Event::StartCodeBlock {
+                language,
+                fence,
+                attr,
+            } => {
+                self.begin_block(Sibling::Other, true, &attr);
+                let info = language.map(|l| block_info(&l)).unwrap_or_default();
+                self.start_code(fence, &info);
+            }
+            Event::StartRawBlock {
+                format,
+                fence,
+                attr,
+            } => {
+                self.begin_block(Sibling::Other, true, &attr);
+                self.start_code(fence, &format!(" ={}", info_word(&format)));
+            }
+            Event::CodeBlockContent(content) | Event::RawBlockContent(content) => {
+                self.code_content(&content);
+            }
+            Event::EndCodeBlock | Event::EndRawBlock => {
+                self.newline();
+                let fence = std::mem::take(&mut self.heading);
+                self.put(&fence);
+                self.end_block();
+            }
+
+            Event::StartTable { alignments, attr } => {
+                self.begin_block(Sibling::Table, false, &attr);
+                self.push_frame(FrameKind::Table, "");
+                if !alignments.is_empty() {
+                    self.table_line();
+                    self.put_separator(&alignments);
                 }
             }
-            Event::SoftBreak => {
-                if self.accepts_inline() {
-                    self.out.push('\n');
-                }
+            Event::EndTable => {
+                self.pop_frame();
+                self.end_block();
             }
+            Event::StartTableRow { separator } => {
+                self.row_separator = separator;
+                self.in_cell = false;
+            }
+            Event::StartTableCell { .. } => {
+                if !std::mem::replace(&mut self.in_cell, true) {
+                    self.table_line();
+                }
+                self.put("|");
+                self.line.pad = true;
+                self.start_inlines(false);
+                self.cell_blank = true;
+            }
+            Event::EndTableCell => self.line.pad = true,
+            Event::EndTableRow => {
+                let separator = self.row_separator.take();
+                if std::mem::take(&mut self.in_cell) {
+                    self.put("|");
+                } else if separator.is_none() {
+                    self.table_line();
+                    self.put("||");
+                }
+                if let Some(separator) = separator {
+                    self.table_line();
+                    self.put_separator(&separator);
+                }
+                self.end_block();
+            }
+            Event::StartTableCaption => {
+                self.table_line();
+                self.put("^");
+                self.line.pad = true;
+                self.push_frame(FrameKind::Table, "  ");
+                self.start_inlines(false);
+            }
+            Event::EndTableCaption => {
+                self.end_inlines();
+                self.pop_frame();
+                // A line without indentation ends a caption.
+                self.tail = None;
+            }
+
+            Event::ThematicBreak { marker, attr } => {
+                let after_list = matches!(self.frame().previous, Some(Sibling::List(_)));
+                self.begin_block(Sibling::Other, false, &attr);
+                if self.line.started && self.line.rule {
+                    self.newline();
+                }
+                self.put(match marker {
+                    ThematicMarker::Dash => "---",
+                    // After a list, `* ` could be another item.
+                    ThematicMarker::Star if after_list => "***",
+                    ThematicMarker::Star => "* * *",
+                });
+                self.end_block();
+            }
+            Event::LinkDef { label, url, attr } => {
+                self.begin_block(Sibling::Other, false, &attr);
+                self.put("[");
+                self.put(&label);
+                self.put("]:");
+                if !url.is_empty() {
+                    self.put(" ");
+                    self.put(&url.replace([' ', '\t', '\n', '\r'], "%20"));
+                }
+                self.end_block();
+            }
+            Event::BlockAttributes { attr } => {
+                self.begin_block(Sibling::Other, false, &Attr::default());
+                self.put_attr(&attr);
+                self.tail = Some(Tail {
+                    depth: self.frames.len(),
+                    kind: TailKind::Attributes,
+                });
+                self.end_block();
+            }
+
+            Event::Text(text) => self.text.push_str(&text),
+            Event::SoftBreak | Event::HardBreak if self.in_cell => self.put_inline(" "),
+            Event::SoftBreak => self.line_break = true,
             Event::HardBreak => {
-                if self.accepts_inline() {
-                    self.out.push_str("\\\n");
+                self.put_inline("\\");
+                self.line_break = true;
+            }
+            Event::NonBreakingSpace => self.nbsp = true,
+            Event::SmartPunct { kind, braced } => {
+                let dashes = matches!(kind, SmartPunct::EnDash | SmartPunct::EmDash);
+                if dashes && self.at_block_start && self.line.rule && self.line.marks > 0 {
+                    self.newline();
                 }
+                self.put_inline(kind.source(braced));
             }
-            Event::StartEmphasis { id, classes, kv } => {
-                self.open_inline_span("_", "_", TmpAttr::Owned(id, classes, kv));
+
+            Event::StartEmphasis { braced, attr } => self.hold('_', braced, attr),
+            Event::StartStrong { braced, attr } => self.hold('*', braced, attr),
+            Event::StartSubscript { braced, attr } => self.hold('~', braced, attr),
+            Event::StartSuperscript { braced, attr } => self.hold('^', braced, attr),
+            Event::StartDelete { attr } => self.hold('-', true, attr),
+            Event::StartInsert { attr } => self.hold('+', true, attr),
+            Event::StartHighlight { attr } => self.hold('=', true, attr),
+            Event::StartQuoted { kind, braced, attr } => {
+                let delimiter = match kind {
+                    QuoteKind::Single => '\'',
+                    QuoteKind::Double => '"',
+                };
+                self.hold(delimiter, braced, attr);
             }
-            Event::EndEmphasis => self.close_inline_span(),
-            Event::StartStrong { id, classes, kv } => {
-                self.open_inline_span("*", "*", TmpAttr::Owned(id, classes, kv));
+            Event::StartLink { target, attr } => self.open_link("[", &target, &attr),
+            Event::StartImage { target, attr } => self.open_link("![", &target, &attr),
+            Event::StartSpan { bare, attr } => {
+                let mut close = String::new();
+                if !bare {
+                    self.put_inline("[");
+                    close.push(']');
+                }
+                write_specifier(&attr, self.in_cell, &mut close);
+                self.push_inline(None, close);
             }
-            Event::EndStrong => self.close_inline_span(),
-            Event::StartDelete { id, classes, kv } => {
-                self.open_inline_span("{-", "-}", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndDelete => self.close_inline_span(),
-            Event::StartInsert { id, classes, kv } => {
-                self.open_inline_span("{+", "+}", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndInsert => self.close_inline_span(),
-            Event::StartHighlight { id, classes, kv } => {
-                self.open_inline_span("{=", "=}", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndHighlight => self.close_inline_span(),
-            Event::StartSubscript { id, classes, kv } => {
-                self.open_inline_span("~", "~", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndSubscript => self.close_inline_span(),
-            Event::StartSuperscript { id, classes, kv } => {
-                self.open_inline_span("^", "^", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndSuperscript => self.close_inline_span(),
-            Event::Verbatim {
+            Event::EndEmphasis
+            | Event::EndStrong
+            | Event::EndDelete
+            | Event::EndInsert
+            | Event::EndHighlight
+            | Event::EndSubscript
+            | Event::EndSuperscript
+            | Event::EndQuoted => match self.unopened.pop() {
+                Some(empty) => self.put_empty(empty),
+                None => self.close_inline(),
+            },
+            Event::EndLink | Event::EndImage | Event::EndSpan => self.close_inline(),
+
+            Event::Verbatim { content, attr } => self.put_verbatim("", &content, None, &attr),
+            Event::MathInline { content, attr } => self.put_verbatim("$", &content, None, &attr),
+            Event::MathDisplay { content, attr } => self.put_verbatim("$$", &content, None, &attr),
+            Event::RawInline {
+                format,
                 content,
-                id,
-                classes,
-                kv,
-            } => {
-                if self.accepts_inline() {
-                    let ticks = choose_backticks(&content);
-                    self.out.push_str(&ticks);
-                    let pad = content.starts_with('`') || content.ends_with('`');
-                    if pad {
-                        self.out.push(' ');
-                    }
-                    self.out.push_str(&content);
-                    if pad {
-                        self.out.push(' ');
-                    }
-                    self.out.push_str(&ticks);
-                    self.write_attr_inline(&TmpAttr::Borrowed(&id, &classes, &kv));
-                }
-            }
-            Event::MathInline(content) => {
-                if self.accepts_inline() {
-                    let ticks = choose_backticks(&content);
-                    self.out.push('$');
-                    self.out.push_str(&ticks);
-                    self.out.push_str(&content);
-                    self.out.push_str(&ticks);
-                }
-            }
-            Event::MathDisplay(content) => {
-                if self.accepts_inline() {
-                    let ticks = choose_backticks(&content);
-                    self.out.push_str("$$");
-                    self.out.push_str(&ticks);
-                    self.out.push_str(&content);
-                    self.out.push_str(&ticks);
-                }
-            }
-            Event::RawInline { format, content } => {
-                if self.accepts_inline() {
-                    let ticks = choose_backticks(&content);
-                    self.out.push_str(&ticks);
-                    self.out.push_str(&content);
-                    self.out.push_str(&ticks);
-                    self.out.push_str("{=");
-                    self.out.push_str(&format);
-                    self.out.push('}');
-                }
-            }
-            Event::StartLink {
-                url,
-                title,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.out.len();
-                self.out.push('[');
-                self.stack.push(Frame::Link {
-                    mark,
-                    url,
-                    title,
-                    attr_suffix: TmpAttr::Owned(id, classes, kv).format_suffix(),
-                });
-            }
-            Event::EndLink => {
-                if let Some(Frame::Link {
-                    mark,
-                    url,
-                    title,
-                    attr_suffix,
-                }) = self.stack.pop()
-                {
-                    self.out.push_str("](");
-                    self.out.push_str(&url);
-                    if let Some(t) = &title {
-                        self.out.push_str(" \"");
-                        self.out.push_str(t);
-                        self.out.push('"');
-                    }
-                    self.out.push(')');
-                    self.out.push_str(&attr_suffix);
-                    self.inline_end(mark);
-                }
-            }
-            Event::StartImage {
-                url,
-                title,
-                id,
-                classes,
-                kv,
-            } => {
-                let mark = self.out.len();
-                self.out.push_str("![");
-                self.stack.push(Frame::Image {
-                    mark,
-                    url,
-                    title,
-                    attr_suffix: TmpAttr::Owned(id, classes, kv).format_suffix(),
-                });
-            }
-            Event::EndImage => {
-                if let Some(Frame::Image {
-                    mark,
-                    url,
-                    title,
-                    attr_suffix,
-                }) = self.stack.pop()
-                {
-                    self.out.push_str("](");
-                    self.out.push_str(&url);
-                    if let Some(t) = &title {
-                        self.out.push_str(" \"");
-                        self.out.push_str(t);
-                        self.out.push('"');
-                    }
-                    self.out.push(')');
-                    self.out.push_str(&attr_suffix);
-                    self.inline_end(mark);
-                }
-            }
-            Event::StartSpan { id, classes, kv } => {
-                self.open_inline_span("[", "]", TmpAttr::Owned(id, classes, kv));
-            }
-            Event::EndSpan => self.close_inline_span(),
-            Event::FootnoteRef(label) => {
-                if self.accepts_inline() {
-                    self.out.push_str("[^");
-                    self.out.push_str(&label);
-                    self.out.push(']');
-                }
-            }
-            Event::Symbol(name) => {
-                if self.accepts_inline() {
-                    self.out.push(':');
-                    self.out.push_str(&name);
-                    self.out.push(':');
-                }
-            }
-            Event::Autolink { url, is_email } => {
-                if self.accepts_inline() {
-                    self.out.push('<');
-                    if is_email {
-                        self.out
-                            .push_str(url.strip_prefix("mailto:").unwrap_or(&url));
-                    } else {
-                        self.out.push_str(&url);
-                    }
-                    self.out.push('>');
+                attr,
+            } => self.put_verbatim("", &content, Some(&format), &attr),
+            Event::FootnoteRef { label, attr } => self.put_leaf("[^", &label, "]", &attr),
+            Event::Symbol { name, attr } => self.put_leaf(":", &name, ":", &attr),
+            Event::Autolink { url, attr, .. } => self.put_leaf("<", &url, ">", &attr),
+            Event::InlineAttributes { attr } => {
+                if self.at_block_start {
+                    self.leading_attr = Some(attr);
+                } else {
+                    let mut spec = String::new();
+                    write_specifier(&attr, self.in_cell, &mut spec);
+                    self.put_inline(&spec);
                 }
             }
         }
     }
-}
 
-/// Borrowed-or-owned view over the three attr fields, avoiding a clone at
-/// every `Start*` event just to build an `Attr` for formatting.
-enum TmpAttr<'a> {
-    Borrowed(&'a Option<String>, &'a [String], &'a [(String, String)]),
-    Owned(Option<String>, Vec<String>, Vec<(String, String)>),
-}
-
-impl TmpAttr<'_> {
-    fn is_empty(&self) -> bool {
-        match self {
-            TmpAttr::Borrowed(id, classes, kv) => {
-                id.is_none() && classes.is_empty() && kv.is_empty()
-            }
-            TmpAttr::Owned(id, classes, kv) => id.is_none() && classes.is_empty() && kv.is_empty(),
-        }
-    }
-
-    fn id(&self) -> Option<&str> {
-        match self {
-            TmpAttr::Borrowed(id, ..) => id.as_deref(),
-            TmpAttr::Owned(id, ..) => id.as_deref(),
-        }
-    }
-
-    fn classes(&self) -> &[String] {
-        match self {
-            TmpAttr::Borrowed(_, classes, _) => classes,
-            TmpAttr::Owned(_, classes, _) => classes,
-        }
-    }
-
-    fn kv(&self) -> &[(String, String)] {
-        match self {
-            TmpAttr::Borrowed(_, _, kv) => kv,
-            TmpAttr::Owned(_, _, kv) => kv,
-        }
-    }
-
-    /// Pre-render `format_attr_inline`'s output as an owned `String`, for
-    /// storing on a `Frame` until the matching `End*` event.
-    fn format_suffix(&self) -> String {
-        if self.is_empty() {
-            String::new()
-        } else {
-            let mut s = String::new();
-            write_attr(&mut s, self);
-            s
-        }
-    }
-}
-
-fn write_attr(out: &mut String, attr: &TmpAttr<'_>) {
-    out.push('{');
-    let mut first = true;
-    if let Some(id) = attr.id() {
-        out.push('#');
-        out.push_str(id);
-        first = false;
-    }
-    for cls in attr.classes() {
-        if !first {
-            out.push(' ');
-        }
-        out.push('.');
-        out.push_str(cls);
-        first = false;
-    }
-    for (k, v) in attr.kv() {
-        if !first {
-            out.push(' ');
-        }
-        out.push_str(k);
-        out.push('=');
-        if v.contains('"') || v.contains(' ') {
-            out.push('"');
-            out.push_str(v);
-            out.push('"');
-        } else {
-            out.push_str(v);
-        }
-        first = false;
-    }
-    out.push('}');
-}
-
-/// Small, self-contained inline-AST-to-Djot-markup renderer, independent of
-/// `emit.rs`'s private `Emitter` methods — used only for `TableCaption`'s
-/// atomic `Vec<Inline>` payload (see the module doc for why that one event
-/// carries an AST fragment instead of streamed sub-events).
-fn render_inlines_ast(inlines: &[Inline], out: &mut String) {
-    for inline in inlines {
-        render_inline_ast(inline, out);
-    }
-}
-
-fn render_inline_ast(inline: &Inline, out: &mut String) {
-    match inline {
-        Inline::Text { content, .. } => out.push_str(content),
-        Inline::SoftBreak { .. } => out.push('\n'),
-        Inline::HardBreak { .. } => out.push_str("\\\n"),
-        Inline::Emphasis { inlines, attr, .. } => {
-            out.push('_');
-            render_inlines_ast(inlines, out);
-            out.push('_');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Strong { inlines, attr, .. } => {
-            out.push('*');
-            render_inlines_ast(inlines, out);
-            out.push('*');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Delete { inlines, attr, .. } => {
-            out.push_str("{-");
-            render_inlines_ast(inlines, out);
-            out.push_str("-}");
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Insert { inlines, attr, .. } => {
-            out.push_str("{+");
-            render_inlines_ast(inlines, out);
-            out.push_str("+}");
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Highlight { inlines, attr, .. } => {
-            out.push_str("{=");
-            render_inlines_ast(inlines, out);
-            out.push_str("=}");
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Subscript { inlines, attr, .. } => {
-            out.push('~');
-            render_inlines_ast(inlines, out);
-            out.push('~');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Superscript { inlines, attr, .. } => {
-            out.push('^');
-            render_inlines_ast(inlines, out);
-            out.push('^');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Verbatim { content, attr, .. } => {
-            let ticks = choose_backticks(content);
-            out.push_str(&ticks);
-            let pad = content.starts_with('`') || content.ends_with('`');
-            if pad {
-                out.push(' ');
-            }
-            out.push_str(content);
-            if pad {
-                out.push(' ');
-            }
-            out.push_str(&ticks);
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::MathInline { content, .. } => {
-            let ticks = choose_backticks(content);
-            out.push('$');
-            out.push_str(&ticks);
-            out.push_str(content);
-            out.push_str(&ticks);
-        }
-        Inline::MathDisplay { content, .. } => {
-            let ticks = choose_backticks(content);
-            out.push_str("$$");
-            out.push_str(&ticks);
-            out.push_str(content);
-            out.push_str(&ticks);
-        }
-        Inline::RawInline {
-            format, content, ..
-        } => {
-            let ticks = choose_backticks(content);
-            out.push_str(&ticks);
-            out.push_str(content);
-            out.push_str(&ticks);
-            out.push_str("{=");
-            out.push_str(format);
-            out.push('}');
-        }
-        Inline::Link {
-            inlines,
-            url,
-            title,
-            attr,
-            ..
-        } => {
-            out.push('[');
-            render_inlines_ast(inlines, out);
-            out.push_str("](");
-            out.push_str(url);
-            if let Some(t) = title {
-                out.push_str(" \"");
-                out.push_str(t);
-                out.push('"');
-            }
-            out.push(')');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Image {
-            inlines,
-            url,
-            title,
-            attr,
-            ..
-        } => {
-            out.push_str("![");
-            render_inlines_ast(inlines, out);
-            out.push_str("](");
-            out.push_str(url);
-            if let Some(t) = title {
-                out.push_str(" \"");
-                out.push_str(t);
-                out.push('"');
-            }
-            out.push(')');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::Span { inlines, attr, .. } => {
-            out.push('[');
-            render_inlines_ast(inlines, out);
-            out.push(']');
-            write_attr_ast_inline(out, attr);
-        }
-        Inline::FootnoteRef { label, .. } => {
-            out.push_str("[^");
-            out.push_str(label);
-            out.push(']');
-        }
-        Inline::Symbol { name, .. } => {
-            out.push(':');
-            out.push_str(name);
-            out.push(':');
-        }
-        Inline::Autolink { url, is_email, .. } => {
-            out.push('<');
-            if *is_email {
-                out.push_str(url.strip_prefix("mailto:").unwrap_or(url));
+    /// Write what was held back until the event after it was known.
+    fn settle(&mut self, event: &Event<'_>) {
+        let ends_line = matches!(event, Event::SoftBreak) || ends_text(event);
+        if let Some(attr) = self.leading_attr.take() {
+            let mut spec = String::new();
+            write_specifier(&attr, false, &mut spec);
+            if ends_line {
+                // An unindented second line is not part of a block attribute.
+                self.put_inline(&spec[..spec.len() - 1]);
+                self.newline();
+                self.put_inline("}");
             } else {
-                out.push_str(url);
-            }
-            out.push('>');
-        }
-    }
-}
-
-fn write_attr_ast_inline(out: &mut String, attr: &Attr) {
-    if attr.is_empty() {
-        return;
-    }
-    write_attr(out, &TmpAttr::Borrowed(&attr.id, &attr.classes, &attr.kv));
-}
-
-/// Mirrors `emit.rs`'s `render`-at-`EndTable` shape: cells carry their
-/// already-*formatted* Djot markup (captured under a mark and sliced out at
-/// `EndTableCell`, since cells can contain inline spans, not just plain
-/// text), so no re-formatting is needed here — only the column-count and
-/// header-alignment computation that genuinely needs every row to be known.
-fn render_table(rows: &[(Vec<(String, Alignment)>, bool)], out: &mut String) {
-    let max_cells = rows.iter().map(|(cells, _)| cells.len()).max().unwrap_or(0);
-    let alignments: Vec<Alignment> = rows
-        .iter()
-        .find(|(_, is_header)| *is_header)
-        .map(|(cells, _)| cells.iter().map(|(_, a)| a.clone()).collect())
-        .unwrap_or_default();
-
-    for (cells, is_header) in rows {
-        out.push('|');
-        for (cell, _) in cells {
-            out.push(' ');
-            out.push_str(cell);
-            out.push_str(" |");
-        }
-        out.push('\n');
-        if *is_header {
-            out.push('|');
-            for i in 0..max_cells {
-                let align = alignments.get(i).unwrap_or(&Alignment::Default);
-                out.push_str(match align {
-                    Alignment::Left => ":---|",
-                    Alignment::Right => "---:|",
-                    Alignment::Center => ":---:|",
-                    Alignment::Default => "----|",
-                });
-            }
-            out.push('\n');
-        }
-    }
-    if out.ends_with('\n') {
-        out.pop();
-    }
-}
-
-fn list_item_marker(kind: &ListKind, idx: u32) -> String {
-    match kind {
-        ListKind::Bullet(BulletStyle::Dash) => "- ".to_string(),
-        ListKind::Bullet(BulletStyle::Star) => "* ".to_string(),
-        ListKind::Bullet(BulletStyle::Plus) => "+ ".to_string(),
-        ListKind::Task => "- ".to_string(),
-        ListKind::Ordered {
-            style,
-            delimiter,
-            start,
-        } => {
-            let n = start + idx;
-            let num_str = format_ordered_number(n, style);
-            match delimiter {
-                OrderedDelimiter::Period => format!("{num_str}. "),
-                OrderedDelimiter::Paren => format!("{num_str}) "),
-                OrderedDelimiter::Enclosed => format!("({num_str}) "),
+                self.put_inline(&spec);
             }
         }
-    }
-}
-
-fn format_ordered_number(n: u32, style: &OrderedStyle) -> String {
-    match style {
-        OrderedStyle::Decimal => n.to_string(),
-        OrderedStyle::LowerAlpha => {
-            let idx = (n.saturating_sub(1)) % 26;
-            ((b'a' + idx as u8) as char).to_string()
+        if std::mem::take(&mut self.nbsp) {
+            self.put_inline(if ends_line { "\u{a0}" } else { "\\ " });
         }
-        OrderedStyle::UpperAlpha => {
-            let idx = (n.saturating_sub(1)) % 26;
-            ((b'A' + idx as u8) as char).to_string()
+        if self.text.is_empty() || matches!(event, Event::Text(_)) {
+            return;
         }
-        OrderedStyle::LowerRoman => to_roman(n).to_lowercase(),
-        OrderedStyle::UpperRoman => to_roman(n),
-    }
-}
-
-fn to_roman(n: u32) -> String {
-    let vals = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
-    let mut result = String::new();
-    let mut n = n;
-    for (val, sym) in vals {
-        while n >= val {
-            result.push_str(sym);
-            n -= val;
-        }
-    }
-    if result.is_empty() {
-        "0".to_string()
-    } else {
-        result
-    }
-}
-
-fn choose_backticks(content: &str) -> String {
-    let mut max = 0;
-    let mut current = 0;
-    for c in content.chars() {
-        if c == '`' {
-            current += 1;
-            max = max.max(current);
-        } else {
-            current = 0;
-        }
-    }
-    "`".repeat(max + 1)
-}
-
-/// Frames carry only marks into the shared buffer and tiny scalars — never
-/// accumulated content, except where a construct is genuinely
-/// content-dependent (`Table`/`TableRow` collect formatted cell strings,
-/// bounded by the table's own size — see the module doc).
-enum Frame {
-    Paragraph {
-        mark: usize,
-    },
-    Heading {
-        mark: usize,
-    },
-    Blockquote {
-        mark: usize,
-        content_mark: usize,
-        child_count: usize,
-    },
-    List {
-        mark: usize,
-        kind: ListKind,
-        item_count: u32,
-    },
-    ListItem {
-        mark: usize,
-        content_mark: usize,
-        child_count: usize,
-    },
-    CodeBlock {
-        mark: usize,
-        content_mark: usize,
-    },
-    Div {
-        mark: usize,
-        child_count: usize,
-    },
-    Table {
-        mark: usize,
-        rows: Vec<(Vec<(String, Alignment)>, bool)>,
-    },
-    TableRow {
-        cells: Vec<(String, Alignment)>,
-        is_header: bool,
-    },
-    TableCell {
-        mark: usize,
-        alignment: Alignment,
-    },
-    DefinitionList {
-        mark: usize,
-        item_count: usize,
-    },
-    DefinitionTerm {
-        mark: usize,
-    },
-    DefinitionDesc {
-        content_mark: usize,
-        child_count: usize,
-    },
-    FootnoteDef {
-        mark: usize,
-        content_mark: usize,
-        child_count: usize,
-    },
-    /// Any inline span whose closing text is a fixed string plus an
-    /// optional attr suffix (emphasis/strong/delete/insert/highlight/
-    /// subscript/superscript/span) — the attr suffix is pre-rendered at
-    /// `Start*` time (all fields are known then) and stashed here.
-    Inline {
-        mark: usize,
-        close: &'static str,
-        attr_suffix: String,
-    },
-    /// `[text](url["title"]){attr}` — closing text depends on data carried
-    /// by the frame (url/title), not just a fixed string.
-    Link {
-        mark: usize,
-        url: String,
-        title: Option<String>,
-        attr_suffix: String,
-    },
-    /// `![alt](url["title"]){attr}` — same shape as `Link`.
-    Image {
-        mark: usize,
-        url: String,
-        title: Option<String>,
-        attr_suffix: String,
-    },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Single shared tracking allocator for this module (`#[global_allocator]`
-    // may be declared at most once for the whole test binary) — see
-    // texinfo::writer's identically-shaped test module for the rationale.
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct TrackingAlloc;
-    static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-    // current/peak bytes are tracked per-thread (`thread_local!`, not a
-    // shared `AtomicUsize`): `cargo test` runs this crate's other tests
-    // concurrently with these two allocator-instrumented ones by default,
-    // and a shared counter lets an unrelated concurrently-running test's
-    // allocations inflate this test's measured peak — confirmed as a real
-    // flake in the wiki-format streaming-writer sweep's `pod-fmt` sibling (a
-    // spurious 407x ratio under full-workspace `cargo test -q`, passing
-    // cleanly under `--test-threads=1`). Thread-local counters make the
-    // measurement immune to what other threads in the same binary do, so
-    // the `ALLOC_TRACKING_LOCK` mutex this file used to serialize just the
-    // two allocator-instrumented tests against each other is no longer
-    // needed.
-    thread_local! {
-        static CURRENT: Cell<usize> = const { Cell::new(0) };
-        static PEAK: Cell<usize> = const { Cell::new(0) };
-    }
-    unsafe impl GlobalAlloc for TrackingAlloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            let cur = CURRENT.with(|c| {
-                let v = c.get() + layout.size();
-                c.set(v);
-                v
-            });
-            PEAK.with(|p| {
-                if cur > p.get() {
-                    p.set(cur);
-                }
-            });
-            unsafe { System.alloc(layout) }
-        }
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            CURRENT.with(|c| c.set(c.get().saturating_sub(layout.size())));
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-    #[global_allocator]
-    static GLOBAL: TrackingAlloc = TrackingAlloc;
-
-    /// Regression guard: an incremental writer must not reintroduce
-    /// per-block subtree reconstruction. Allocation count for feeding N
-    /// events through `Writer` must stay near-linear in N.
-    #[test]
-    fn test_writer_no_subtree_reconstruction_blowup() {
-        fn events_for(n: usize) -> Vec<Event<'static>> {
-            use std::borrow::Cow;
-            let mut evs = Vec::new();
-            for i in 0..n {
-                evs.push(Event::StartHeading {
-                    level: 2,
-                    id: None,
-                    classes: vec![],
-                    kv: vec![],
-                });
-                evs.push(Event::Text(Cow::Owned(format!("Section {i}"))));
-                evs.push(Event::EndHeading);
-                evs.push(Event::StartParagraph {
-                    id: None,
-                    classes: vec![],
-                    kv: vec![],
-                });
-                evs.push(Event::Text(Cow::Owned("plain ".to_string())));
-                evs.push(Event::StartStrong {
-                    id: None,
-                    classes: vec![],
-                    kv: vec![],
-                });
-                evs.push(Event::Text(Cow::Owned("bold".to_string())));
-                evs.push(Event::EndStrong);
-                evs.push(Event::EndParagraph);
-                evs.push(Event::StartList {
-                    kind: ListKind::Bullet(BulletStyle::Dash),
-                    tight: true,
-                    id: None,
-                    classes: vec![],
-                    kv: vec![],
-                });
-                for j in 0..2 {
-                    evs.push(Event::StartListItem { checked: None });
-                    evs.push(Event::Text(Cow::Owned(format!("item {j}"))));
-                    evs.push(Event::EndListItem);
-                }
-                evs.push(Event::EndList);
-            }
-            evs
-        }
-
-        fn run(n: usize) -> usize {
-            let before = ALLOCS.load(Ordering::Relaxed);
-            let evs = events_for(n);
-            let after_build = ALLOCS.load(Ordering::Relaxed);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                for e in evs {
-                    w.write_event(e);
-                }
-                w.finish();
-            }
-            let after = ALLOCS.load(Ordering::Relaxed);
-            std::hint::black_box(&out);
-            after - after_build.max(before)
-        }
-
-        let small = run(200).max(1);
-        let large = run(2000);
-
-        let ratio = large as f64 / small as f64;
-        assert!(
-            ratio < 20.0,
-            "allocation count did not scale near-linearly: {small} allocs @200 sections -> \
-             {large} allocs @2000 sections (ratio {ratio:.2}); this suggests reintroduced \
-             per-block subtree reconstruction"
-        );
-    }
-
-    /// Reports peak memory and throughput for the streaming `Writer` versus
-    /// the tree-based `parse()` + `emit()` baseline, on a large synthetic
-    /// document (many top-level sections). `#[ignore]`d because it prints
-    /// rather than asserts a threshold — run with `cargo test -p djot-fmt \
-    /// --release test_writer_peak_memory_and_throughput_report -- --ignored \
-    /// --nocapture` to see the numbers.
-    #[test]
-    #[ignore]
-    fn test_writer_peak_memory_and_throughput_report() {
-        /// Discards written bytes instead of retaining them, so peak memory
-        /// reflects the Writer's own internal state, not a `Vec<u8>` sink
-        /// re-accumulating the whole document (the harness artifact this
-        /// session's rst-fmt profiling and texinfo's first pass both hit).
-        struct DiscardSink(usize);
-        impl Write for DiscardSink {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0 += buf.len();
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        fn synthetic_source(n: usize) -> String {
-            let mut s = String::new();
-            for i in 0..n {
-                s.push_str(&format!(
-                    "## Section {i}\n\n\
-                     Some plain text with **bold** and _italic_ markup, and a \
-                     [link {i}](http://example.com/{i}).\n\n\
-                     - first point {i}\n- second point {i}\n\n"
-                ));
-            }
-            s
-        }
-
-        let input = synthetic_source(5000);
-
-        // events()/parse() run outside the tracked window — see texinfo's
-        // identically-shaped benchmark for why (attributing a non-Writer
-        // API's own materialization cost to the Writer would misrepresent
-        // it, same as feeding events() lazily-but-not-really would).
-        let events: Vec<Event<'static>> =
-            crate::events_str(&input).map(Event::into_owned).collect();
-        let (doc, _diags) = crate::parse::parse_str(&input);
-
-        let baseline = CURRENT.with(|c| c.get());
-        PEAK.with(|p| p.set(baseline));
-        let start = std::time::Instant::now();
-        let sink = DiscardSink(0);
-        let bytes_written = {
-            let mut w = Writer::new(sink);
-            for e in events {
-                w.write_event(e);
-            }
-            w.finish().0
+        let next = match event {
+            Event::Verbatim { .. } | Event::RawInline { .. } => b'`',
+            Event::MathInline { .. } | Event::MathDisplay { .. } => b'$',
+            Event::StartLink { .. }
+            | Event::StartSpan { bare: false, .. }
+            | Event::FootnoteRef { .. } => b'[',
+            Event::StartImage { .. } => b'!',
+            Event::Symbol { .. } => b':',
+            Event::Autolink { .. } => b'<',
+            Event::SmartPunct { kind, braced } => kind.source(*braced).as_bytes()[0],
+            Event::HardBreak if !self.in_cell => b'\\',
+            Event::EndEmphasis
+            | Event::EndStrong
+            | Event::EndDelete
+            | Event::EndInsert
+            | Event::EndHighlight
+            | Event::EndSubscript
+            | Event::EndSuperscript
+            | Event::EndQuoted
+            | Event::EndLink
+            | Event::EndImage
+            | Event::EndSpan => self
+                .inlines
+                .last()
+                .and_then(|open| open.close.bytes().next())
+                .unwrap_or(b' '),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::EndParagraph
+            | Event::EndHeading
+            | Event::EndDefinitionTerm
+            | Event::EndTableCaption
+            | Event::EndTableCell => b' ',
+            // Another delimiter, none of which combines with text before it.
+            _ => b'{',
         };
-        let streaming_elapsed = start.elapsed();
-        let streaming_peak = PEAK.with(|p| p.get()).saturating_sub(baseline);
-        std::hint::black_box(bytes_written);
-
-        let baseline = CURRENT.with(|c| c.get());
-        PEAK.with(|p| p.set(baseline));
-        let start = std::time::Instant::now();
-        let built = crate::emit::emit(std::hint::black_box(&doc));
-        let builder_elapsed = start.elapsed();
-        let builder_peak = PEAK.with(|p| p.get()).saturating_sub(baseline);
-        std::hint::black_box(&built);
-
-        eprintln!(
-            "djot streaming Writer vs parse()+emit() builder, {} bytes input, 5000 sections:\n\
-             \x20 streaming: {:>10} peak bytes, {:>10?}\n\
-             \x20 builder:   {:>10} peak bytes, {:>10?}\n\
-             \x20 peak ratio (builder/streaming): {:.2}x\n\
-             \x20 throughput ratio (streaming/builder): {:.2}x",
-            input.len(),
-            streaming_peak,
-            streaming_elapsed,
-            builder_peak,
-            builder_elapsed,
-            builder_peak as f64 / streaming_peak.max(1) as f64,
-            builder_elapsed.as_secs_f64() / streaming_elapsed.as_secs_f64().max(1e-12),
-        );
+        self.put_text(next);
     }
 
-    #[test]
-    fn test_writer_heading() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartHeading {
-            level: 1,
-            id: None,
-            classes: vec![],
-            kv: vec![],
-        });
-        w.write_event(Event::Text(std::borrow::Cow::Owned("Hello".to_string())));
-        w.write_event(Event::EndHeading);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("# Hello"), "got: {s:?}");
-    }
+    // Lines
 
-    #[test]
-    fn test_writer_paragraph() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartParagraph {
-            id: None,
-            classes: vec![],
-            kv: vec![],
-        });
-        w.write_event(Event::Text(std::borrow::Cow::Owned("World".to_string())));
-        w.write_event(Event::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("World"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_via_events() {
-        let input = "# Hello\n\nA paragraph with *strong* text.\n\n- item one\n- item two\n";
-        let (doc, _) = crate::parse::parse_str(input);
-        let evts: Vec<_> = crate::events_str(input).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
+    fn put(&mut self, s: &str) {
+        let before = self.out.len();
+        if !self.line.started {
+            self.out.push_str(&self.prefix);
+            self.line = Line {
+                started: true,
+                rule: true,
+                ..Line::default()
+            };
         }
-        let bytes = w.finish();
-        let emitted_text = String::from_utf8(bytes).unwrap();
-        let (doc2, _) = crate::parse::parse_str(&emitted_text);
-        assert_eq!(
-            doc.strip_spans(),
-            doc2.strip_spans(),
-            "writer roundtrip mismatch"
-        );
-    }
-
-    #[test]
-    fn test_writer_table_caption_roundtrip() {
-        let input = "^ Caption text\n| A | B |\n|---|---|\n| x | y |\n";
-        let (doc, _) = crate::parse::parse_str(input);
-
-        match &doc.blocks[0] {
-            crate::ast::Block::Table {
-                caption: Some(_), ..
-            } => {}
-            other => panic!(
-                "Expected Table with caption after direct parse, got {:?}",
-                other
-            ),
+        if std::mem::take(&mut self.line.pad) {
+            self.out.push(' ');
         }
-
-        let evts: Vec<_> = crate::events_str(input).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
-        }
-        let bytes = w.finish();
-        let emitted_text = String::from_utf8(bytes).unwrap();
-        let (doc2, _) = crate::parse::parse_str(&emitted_text);
-
-        assert_eq!(
-            doc.strip_spans(),
-            doc2.strip_spans(),
-            "table caption lost in event path; emitted: {emitted_text:?}"
-        );
-    }
-
-    /// The streaming `Writer` must produce byte-identical output to the
-    /// tree-based `emit()` for the same document.
-    #[test]
-    fn test_writer_byte_identical_to_builder() {
-        let inputs = [
-            "# Hello\n\nSome *bold* and _em_ and `code`.\n",
-            "## Sub\n\ntext with a [link](http://x/) here.\n",
-            "- one\n- two\n- three\n",
-            "1. first\n2. second\n",
-            "```rust\nfn main() {}\n```\n",
-            "> A quote.\n>\n> Second para.\n",
-            ": term\n  definition body\n\n: term2\n  another\n",
-            "^ Caption\n| A | B |\n|---|---|\n| x | y |\n",
-            "See[^1] for details.\n\n[^1]: Footnote body text.\n",
-            "---\n\nAfter the break.\n",
-            "![alt](img.png)\n",
-            ":::note\nDiv body.\n:::\n",
-            "[label]: http://example.com \"a title\"\n\nSee [label][].\n",
-            "text with {-del-} and {+ins+} and {=hl=} and ~sub~ and ^sup^.\n",
-            "A [span]{.cls} here.\n",
-            "$x^2$ and $$y = mx + b$$\n",
-        ];
-        for input in inputs {
-            let (doc, _) = crate::parse::parse_str(input);
-            let built = crate::emit::emit(&doc);
-
-            let mut w = Writer::new(Vec::<u8>::new());
-            for e in crate::events_str(input) {
-                w.write_event(e);
+        self.out.push_str(s);
+        if self.line.rule {
+            for b in s.bytes() {
+                match b {
+                    b'-' | b'*' => self.line.marks += 1,
+                    b' ' => {}
+                    _ => self.line.rule = false,
+                }
             }
-            let streamed = String::from_utf8(w.finish()).unwrap();
-
-            assert_eq!(
-                built, streamed,
-                "streaming Writer diverged from emit() for input:\n{input}\n\
-                 emit():\n{built:?}\nWriter:\n{streamed:?}"
-            );
         }
+        self.line.width += self.out.len() - before;
+        self.written += self.out.len() - before;
+    }
+
+    fn newline(&mut self) {
+        if self.line.started {
+            self.out.push('\n');
+            self.line = Line::default();
+            if self.out.len() >= FLUSH_SIZE {
+                self.flush();
+            }
+        }
+        self.last = None;
+    }
+
+    fn blank_line(&mut self) {
+        self.out.push_str(self.prefix.trim_end());
+        self.out.push('\n');
+    }
+
+    fn put_attr(&mut self, attr: &Attr) {
+        let mut spec = String::new();
+        write_specifier(attr, false, &mut spec);
+        self.put(&spec);
+    }
+
+    // Blocks
+
+    fn frame(&mut self) -> &mut Frame {
+        self.frames
+            .last_mut()
+            .expect("the root frame is not popped")
+    }
+
+    fn push_frame(&mut self, kind: FrameKind, prefix: &str) {
+        let colon_limit = match kind {
+            FrameKind::Quote => usize::MAX,
+            FrameKind::Div { colons } => self.frame().colon_limit.min(colons),
+            _ => self.frame().colon_limit,
+        };
+        self.frames.push(Frame {
+            kind,
+            outer_prefix: self.prefix.len(),
+            children: 0,
+            previous: None,
+            blank: false,
+            colon_limit,
+        });
+        self.prefix.push_str(prefix);
+    }
+
+    fn pop_frame(&mut self) -> Option<FrameKind> {
+        if self.frames.len() == 1 {
+            return None;
+        }
+        let frame = self.frames.pop()?;
+        self.prefix.truncate(frame.outer_prefix);
+        Some(frame.kind)
+    }
+
+    /// Separate a block from what precedes it and write its attributes.
+    ///
+    /// `aligned`: the block's continuation lines are matched against the
+    /// column it starts in, so it can only share a line with an item marker if
+    /// that is the column those lines get.
+    fn begin_block(&mut self, kind: Sibling, aligned: bool, attr: &Attr) {
+        let depth = self.frames.len();
+        let taken_in = self
+            .tail
+            .take()
+            .is_some_and(|tail| tail.takes_in(depth, &kind, attr));
+        let frame = self.frame();
+        let first = frame.children == 0;
+        frame.children += 1;
+        let separate =
+            !matches!(frame.kind, FrameKind::Item) || std::mem::take(&mut frame.blank) || taken_in;
+        let absorbed = frame.previous.as_ref().is_some_and(|p| p.absorbs(&kind));
+        let is_list = matches!(kind, Sibling::List(_));
+        let is_paragraph = matches!(kind, Sibling::Paragraph);
+        frame.previous = Some(kind);
+        if !first {
+            self.newline();
+            if separate {
+                self.blank_line();
+            }
+            if absorbed && attr.is_empty() && (is_list || !separate) {
+                self.put("{}");
+                self.newline();
+            }
+        } else if let FrameKind::Definition { has_term } = frame.kind
+            && (has_term || is_paragraph)
+        {
+            // The first paragraph of an item would be the term.
+            if !has_term {
+                self.put("{}");
+            }
+            self.newline();
+            self.blank_line();
+        }
+        if !attr.is_empty() {
+            self.put_attr(attr);
+            self.newline();
+        } else if aligned
+            && self.line.started
+            && self.line.width + self.line.pad as usize != self.prefix.len()
+        {
+            self.newline();
+        }
+    }
+
+    fn end_block(&mut self) {
+        self.flush();
+    }
+
+    fn start_item(&mut self, checked: Option<bool>, number: Option<u32>) {
+        self.tail = None;
+        let frame = self.frame();
+        let blank = std::mem::take(&mut frame.blank);
+        let first = frame.children == 0;
+        frame.children += 1;
+        let FrameKind::List {
+            kind: Some(kind),
+            items,
+        } = &mut frame.kind
+        else {
+            return;
+        };
+        let index = *items;
+        *items = index.saturating_add(1);
+        let (marker, width) = match kind {
+            ListKind::Bullet(style) | ListKind::Task(style) => {
+                let bullet = match style {
+                    BulletStyle::Dash => "-",
+                    BulletStyle::Star => "*",
+                    BulletStyle::Plus => "+",
+                };
+                let is_task = matches!(kind, ListKind::Task(_)) || checked.is_some();
+                let marker = match (is_task, checked) {
+                    (false, _) => bullet.to_string(),
+                    (true, Some(true)) => format!("{bullet} [x]"),
+                    (true, _) => format!("{bullet} [ ]"),
+                };
+                (marker, 2)
+            }
+            ListKind::Ordered {
+                style,
+                delimiter,
+                start,
+            } => {
+                let label = ordered_label(*style, *start, index, number);
+                let marker = match delimiter {
+                    OrderedDelimiter::Period => format!("{label}."),
+                    OrderedDelimiter::Paren => format!("{label})"),
+                    OrderedDelimiter::Enclosed => format!("({label})"),
+                };
+                let width = marker.len() + 1;
+                (marker, width)
+            }
+        };
+        if !first {
+            self.newline();
+            if blank {
+                self.blank_line();
+            }
+        } else if self.line.started && self.line.rule && self.line.marks >= 2 {
+            // Three bullets in a row can be a thematic break.
+            self.newline();
+        }
+        self.put(&marker);
+        self.line.pad = true;
+        self.push_frame(FrameKind::Item, &" ".repeat(width));
+    }
+
+    fn start_code(&mut self, fence: Fence, info: &str) {
+        let marker = match fence.marker {
+            FenceMarker::Backtick => "`",
+            FenceMarker::Tilde => "~",
+        };
+        // The slot for a heading's repeated marks holds the closing fence;
+        // the two are never open at once.
+        self.heading = marker.repeat(fence.len.max(3));
+        let open = format!("{}{info}", self.heading);
+        self.put(&open);
+        self.newline();
+    }
+
+    fn code_content(&mut self, content: &str) {
+        for piece in content.split_inclusive('\n') {
+            let line = piece.strip_suffix('\n');
+            let text = line.unwrap_or(piece);
+            if !text.is_empty() {
+                self.put(text);
+            }
+            if line.is_some() {
+                if self.line.started {
+                    self.newline();
+                } else {
+                    self.blank_line();
+                }
+            }
+        }
+    }
+
+    /// Go to the next line of a table.
+    fn table_line(&mut self) {
+        let frame = self.frame();
+        frame.children += 1;
+        if frame.children > 1 {
+            self.newline();
+        }
+    }
+
+    fn put_separator(&mut self, alignments: &[Alignment]) {
+        let mut line = String::from("|");
+        for alignment in alignments {
+            line.push_str(match alignment {
+                Alignment::Left => ":--|",
+                Alignment::Right => "--:|",
+                Alignment::Center => ":-:|",
+                Alignment::Default => "---|",
+            });
+        }
+        if alignments.is_empty() {
+            line.push_str("---|");
+        }
+        self.put(&line);
+    }
+
+    // Inlines
+
+    fn start_inlines(&mut self, is_paragraph: bool) {
+        self.last = None;
+        self.at_block_start = is_paragraph;
+        self.first_line = is_paragraph;
+        self.line_break = false;
+        self.after_verbatim = false;
+        self.cell_blank = false;
+        if is_paragraph {
+            self.heading.clear();
+        }
+    }
+
+    fn end_inlines(&mut self) {
+        if matches!(self.frame().kind, FrameKind::DefItem) {
+            // Marks whether the item has a term.
+            self.frame().children = !self.at_block_start as usize;
+        }
+        self.inlines.clear();
+        self.unopened.clear();
+        self.tail = Some(Tail {
+            depth: self.frames.len(),
+            kind: match self.heading.len() {
+                0 => TailKind::Text,
+                level => TailKind::Heading(level),
+            },
+        });
+        self.heading.clear();
+        self.line_break = false;
+        self.at_block_start = false;
+        self.first_line = false;
+        self.end_block();
+    }
+
+    fn put_heading_marks(&mut self) {
+        let marks = std::mem::take(&mut self.heading);
+        self.put(&marks);
+        self.line.pad = true;
+        self.heading = marks;
+    }
+
+    fn next_line(&mut self) {
+        self.newline();
+        self.first_line = false;
+        if !self.heading.is_empty() {
+            self.put_heading_marks();
+        }
+    }
+
+    fn put_inline(&mut self, s: &str) {
+        if std::mem::take(&mut self.line_break) {
+            self.next_line();
+        }
+        self.put(s);
+        if let Some(last) = s.chars().next_back() {
+            self.last = Some(last);
+            self.at_block_start = false;
+        }
+        self.cell_blank &= s.bytes().all(|b| b == b':');
+        self.after_verbatim = false;
+    }
+
+    fn push_inline(&mut self, delimiter: Option<char>, close: String) {
+        self.inlines.push(OpenInline {
+            delimiter,
+            start: self.written,
+            close,
+        });
+    }
+
+    fn close_inline(&mut self) {
+        if let Some(open) = self.inlines.pop() {
+            self.put_inline(&open.close);
+        }
+    }
+
+    fn hold(&mut self, delimiter: char, braced: bool, attr: Attr) {
+        self.unopened.push(Unopened {
+            delimiter,
+            braced,
+            attr,
+        });
+    }
+
+    /// Open the containers held back until something is in them.
+    fn open_held(&mut self) {
+        if self.unopened.is_empty() {
+            return;
+        }
+        self.settle(&Event::StartStrong {
+            braced: true,
+            attr: Attr::default(),
+        });
+        let mut held = std::mem::take(&mut self.unopened);
+        for container in held.drain(..) {
+            self.open_delimited(container.delimiter, container.braced, &container.attr);
+        }
+        self.unopened = held;
+    }
+
+    /// Write what comes closest to a container without content.
+    fn put_empty(&mut self, mut container: Unopened) {
+        if matches!(container.delimiter, '\'' | '"') {
+            // Reads as two quotation marks without a container.
+            container.braced = true;
+            self.unopened.push(container);
+            self.open_held();
+            self.close_inline();
+        } else if !container.attr.is_empty() {
+            self.put_empty_span(container.attr);
+        }
+    }
+
+    fn put_empty_span(&mut self, attr: Attr) {
+        self.write_event(Event::StartSpan { bare: false, attr });
+        self.write_event(Event::EndSpan);
+    }
+
+    fn put_unclosed(&mut self, opener: &str) {
+        let (content, attr) = ("".into(), Attr::default());
+        self.settle(&if opener.starts_with('$') {
+            Event::MathInline { content, attr }
+        } else {
+            Event::Verbatim { content, attr }
+        });
+        if self.after_verbatim && opener == "`" {
+            self.put_inline("{}");
+        }
+        self.put_inline(opener);
+    }
+
+    fn open_delimited(&mut self, delimiter: char, braced: bool, attr: &Attr) {
+        // Unbraced, the mark would close an open one of its kind, unless it
+        // follows directly.
+        let closes = self
+            .inlines
+            .iter()
+            .rev()
+            .find(|open| open.delimiter == Some(delimiter))
+            .is_some_and(|open| open.start != self.written);
+        let apostrophe = delimiter == '\''
+            && !self.line_break
+            && self
+                .last
+                .is_some_and(|c| !matches!(c, ' ' | '\t' | '"' | '\'' | '-' | '(' | '['));
+        let braced = braced || closes || apostrophe;
+        let mut close = String::from(delimiter);
+        if braced {
+            self.put_inline(&format!("{{{delimiter}"));
+            close.push('}');
+        } else {
+            self.put_inline(delimiter.encode_utf8(&mut [0; 4]));
+        }
+        if !attr.is_empty() {
+            write_specifier(attr, self.in_cell, &mut close);
+        }
+        self.push_inline((!braced).then_some(delimiter), close);
+    }
+
+    fn open_link(&mut self, open: &str, target: &LinkTarget, attr: &Attr) {
+        self.put_inline(open);
+        let mut close = String::from("]");
+        match target {
+            LinkTarget::Url(url) => {
+                close.push('(');
+                escape_url(url, self.in_cell, &mut close);
+                close.push(')');
+            }
+            LinkTarget::Reference(label) => {
+                close.push('[');
+                for c in label.chars() {
+                    if "\\[]`{}<".contains(c) || c == '|' && self.in_cell {
+                        close.push('\\');
+                    }
+                    close.push(c);
+                }
+                close.push(']');
+            }
+            LinkTarget::Collapsed(_) => close.push_str("[]"),
+        }
+        if !attr.is_empty() {
+            write_specifier(attr, self.in_cell, &mut close);
+        }
+        self.push_inline(None, close);
+    }
+
+    fn put_leaf(&mut self, open: &str, content: &str, close: &str, attr: &Attr) {
+        let mut out = format!("{open}{content}{close}");
+        if !attr.is_empty() {
+            write_specifier(attr, self.in_cell, &mut out);
+        }
+        self.put_inline(&out);
+    }
+
+    fn put_verbatim(&mut self, sigil: &str, content: &str, format: Option<&str>, attr: &Attr) {
+        if self.after_verbatim && sigil.is_empty() {
+            self.put_inline("{}");
+        }
+        let mut runs = Vec::new();
+        let mut run = 0;
+        for b in content.bytes().chain([0]) {
+            if b == b'`' {
+                run += 1;
+            } else if run > 0 {
+                runs.push(run);
+                run = 0;
+            }
+        }
+        runs.sort_unstable();
+        let mut len = 1;
+        for run in runs {
+            if run == len {
+                len += 1;
+            }
+        }
+        let ticks = "`".repeat(len);
+        let first_line = content.split(['\n', '\r']).next().unwrap_or("");
+        if self.at_block_start
+            && sigil.is_empty()
+            && len >= 3
+            && !first_line.contains([' ', '\t', '`'])
+        {
+            // This would be the fence of a code block.
+            self.put_inline("{}");
+        }
+        self.put_inline(sigil);
+        self.put_inline(&ticks);
+        if content.starts_with('`') {
+            self.put_inline(" ");
+        }
+        for (index, line) in content.split(['\n', '\r']).enumerate() {
+            if index > 0 && !line.is_empty() {
+                if self.in_cell {
+                    self.put_inline(" ");
+                } else {
+                    self.line_break = true;
+                }
+            }
+            self.put_inline(line);
+        }
+        if content.ends_with('\n') && !self.in_cell {
+            self.next_line();
+        }
+        if content.ends_with('`') {
+            self.put_inline(" ");
+        }
+        self.put_inline(&ticks);
+        let format = format.filter(|format| !format.is_empty());
+        if let Some(format) = format {
+            self.put_inline(&format!("{{={}}}", inline_format(format)));
+        }
+        if attr.is_empty() {
+            self.after_verbatim = format.is_none();
+        } else {
+            let mut spec = String::new();
+            write_specifier(attr, self.in_cell, &mut spec);
+            self.put_inline(&spec);
+        }
+    }
+
+    /// Write the pending text; `next` is the first byte of what follows.
+    fn put_text(&mut self, next: u8) {
+        let mut text = std::mem::take(&mut self.text);
+        if self.line_break {
+            self.put_inline("");
+        }
+        if self.last.is_none() {
+            // Blanks here would not be read as text, but would hide a marker
+            // that has to be escaped.
+            text = text.trim_start_matches([' ', '\t']).to_string();
+            if text.is_empty() {
+                return;
+            }
+        }
+        let line_start = self.last.is_none() && self.heading.is_empty() && !self.in_cell;
+        let block_start = self.at_block_start;
+        let marker = if block_start {
+            parse_marker(&text).map(|marker| match text.as_bytes()[0] {
+                b if b.is_ascii_alphanumeric() => marker.len - 1,
+                _ => 0,
+            })
+        } else {
+            None
+        };
+        let could_be_rule = self.first_line && self.line.rule;
+        let mut out = String::with_capacity(text.len());
+        let mut prev = self.last;
+        // Whether the text so far could belong to a rule or table separator.
+        let mut only_rule = true;
+        let mut only_colons = self.in_cell && self.cell_blank;
+        let mut dots_end = 0;
+        for (i, c) in text.char_indices() {
+            let rest = &text[i + c.len_utf8()..];
+            let follow = rest.bytes().next().unwrap_or(next);
+            let first = i == 0;
+            let escape = match c {
+                '\\' | '*' | '_' | '^' | '~' | '`' | '[' | ']' | '{' | '}' | '"' | '\'' => true,
+                '<' => follow != b' ',
+                '|' => self.in_cell || block_start && first,
+                '#' | '>' => block_start && first,
+                '-' => {
+                    follow == b'-'
+                        || prev == Some('-')
+                        || block_start && first
+                        || could_be_rule && only_rule
+                        || only_colons
+                }
+                '$' => matches!(next, b'`' | b'$') && rest.bytes().all(|b| b == b'$'),
+                '!' => rest.is_empty() && next == b'[',
+                '.' => {
+                    if i >= dots_end {
+                        let run = 1 + rest.bytes().take_while(|&b| b == b'.').count();
+                        let joined = run > rest.len() && next == b'.';
+                        dots_end = if run >= 3 || joined { i + run } else { i };
+                    }
+                    i < dots_end || marker == Some(i)
+                }
+                ':' => {
+                    let name = rest
+                        .bytes()
+                        .take_while(|&b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-')
+                        })
+                        .count();
+                    let symbol = if name == rest.len() {
+                        matches!(next, b':' | b'-')
+                    } else {
+                        name > 0 && rest.as_bytes()[name] == b':'
+                    };
+                    let fence = first && line_start && rest.starts_with("::");
+                    symbol || fence || marker == Some(i) || first && prev == Some(']')
+                }
+                _ => marker == Some(i),
+            };
+            if escape {
+                out.push('\\');
+            }
+            // A line break here would not be text.
+            out.push(if matches!(c, '\n' | '\r') { ' ' } else { c });
+            only_rule &= matches!(c, '-' | '*' | ' ' | '\t');
+            only_colons &= c == ':';
+            prev = Some(c);
+        }
+        self.put_inline(&out);
+    }
+}
+
+fn escape_url(url: &str, in_cell: bool, out: &mut String) {
+    let mut depth = 0i32;
+    let balanced = url.bytes().all(|b| {
+        depth += (b == b'(') as i32 - (b == b')') as i32;
+        depth >= 0
+    }) && depth == 0;
+    for c in url.chars() {
+        match c {
+            '\n' | '\r' => continue,
+            '\\' | '`' | '[' | ']' | '{' | '<' => out.push('\\'),
+            '(' | ')' if !balanced => out.push('\\'),
+            '|' if in_cell => out.push('\\'),
+            _ => {}
+        }
+        out.push(c);
+    }
+}
+
+/// Whether `event` ends a block of inline content, other than a table cell.
+fn ends_text(event: &Event<'_>) -> bool {
+    matches!(
+        event,
+        Event::EndParagraph | Event::EndHeading | Event::EndDefinitionTerm | Event::EndTableCaption
+    )
+}
+
+fn is_fence_class(class: &str) -> bool {
+    class
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// `s` with characters replaced that cannot stand after a code fence.
+pub(crate) fn info_word(s: &str) -> String {
+    s.replace([' ', '\t', '\n', '\r', '`'], "-")
+}
+
+/// The language as it is written after a code fence, where a `=` would start
+/// the format of a raw block.
+pub(crate) fn block_info(language: &str) -> String {
+    let mut info = info_word(language);
+    if info.starts_with('=') {
+        info.replace_range(..1, "-");
+    }
+    info
+}
+
+/// The format as it is written after raw inline content.
+pub(crate) fn inline_format(format: &str) -> String {
+    format.replace(|c: char| c.is_whitespace() || "`{}".contains(c), "-")
+}
+
+/// Label of the item at `index` in a list that starts at `start`.
+fn ordered_label(style: OrderedStyle, start: u32, index: u32, number: Option<u32>) -> String {
+    let number = number
+        .filter(|_| index > 0)
+        .unwrap_or(start.saturating_add(index));
+    let label = match style {
+        OrderedStyle::Decimal => return number.to_string(),
+        OrderedStyle::LowerRoman | OrderedStyle::UpperRoman => roman(number),
+        OrderedStyle::LowerAlpha | OrderedStyle::UpperAlpha => {
+            ((b'a' + (number.clamp(1, 26) - 1) as u8) as char).to_string()
+        }
+    };
+    match style {
+        OrderedStyle::UpperRoman | OrderedStyle::UpperAlpha => label.to_ascii_uppercase(),
+        _ => label,
     }
 }

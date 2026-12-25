@@ -1,0 +1,7 @@
+{
+  "description": "The source style applies to a paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "ruby", "content": "puts 1\nputs 2" } }
+  ]
+}

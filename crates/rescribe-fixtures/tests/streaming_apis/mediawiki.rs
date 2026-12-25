@@ -1,194 +1,264 @@
-//! Streaming-API cross-checks for mediawiki. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for mediawiki.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use crate::common::{find_input, fixtures_root};
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------
-// mediawiki-fmt: events() vs parse(), StreamingParser vs events(), streaming
-// writer vs build() -- all fully wired
-// ---------------------------------------------------------------------------
-//
-// mediawiki-fmt's `events()` (`EventIter::new`, events.rs) is architecturally
-// parse()-then-walk: it calls `crate::parse::parse(input)` and then walks the
-// resulting tree with `emit_doc_events`/`emit_block_events`/
-// `emit_inline_events`. Unlike html-fmt's `events_from_doc` (a generic,
-// structure-free depth-first walk over an html5ever DOM -- see the `html`
-// `CAPABILITIES` entry), mediawiki-fmt's walk makes real per-variant semantic
-// decisions (one arm per `Block`/`Inline` variant, e.g. `Inline::Link`
-// unpacks into `StartLink`/`Text`/`EndLink`), so an independently-derived
-// projection from the AST can and does diverge from the walk when the walk
-// has a real mapping bug -- it is not guaranteed to pass by construction the
-// way html's would be. This mirrors asciidoc's narrower-than-rst "Wired"
-// claim (see the comment above `asciidoc_events_check`): it validates the
-// AST->event projection layer, not two independent parsers, because both
-// `events()` and this check's `mw_ast_to_events` start from the same
-// `parse()` output.
+/// `events()` against a projection of the tree `parse()` returns.
 mod mediawiki_events_check {
     use super::{assert_or_known_failure, find_input, fixtures_root};
-    use mediawiki_fmt::ast::{Block, Inline, MediawikiDoc};
+    use mediawiki_fmt::ast::{Block, DefinitionKind, Inline, MediawikiDoc, TableCaption};
     use mediawiki_fmt::events::OwnedEvent;
-    use std::borrow::Cow;
     type Event = OwnedEvent;
 
     fn mw_ast_to_events(doc: &MediawikiDoc) -> Vec<Event> {
         let mut out = Vec::new();
-        for b in &doc.blocks {
-            mw_block_events(b, &mut out);
-        }
+        mw_blocks(&doc.blocks, &mut out);
         out
     }
 
+    fn mw_blocks(blocks: &[Block], out: &mut Vec<Event>) {
+        blocks.iter().for_each(|b| mw_block_events(b, out));
+    }
+
+    fn mw_nest(start: Event, children: &[Inline], end: Event, out: &mut Vec<Event>) {
+        out.push(start);
+        children.iter().for_each(|i| mw_inline_event(i, out));
+        out.push(end);
+    }
+
+    fn mw_captions(captions: &[TableCaption], row: usize, out: &mut Vec<Event>) {
+        for c in captions.iter().filter(|c| c.row == row) {
+            let start = Event::StartTableCaption {
+                attrs: c.attrs.clone().into(),
+            };
+            mw_nest(start, &c.inlines, Event::EndTableCaption, out);
+        }
+    }
+
     fn mw_block_events(b: &Block, out: &mut Vec<Event>) {
-        match b {
+        match b.clone() {
             Block::Paragraph { inlines, .. } => {
-                out.push(Event::StartParagraph);
-                mw_inline_events(inlines, out);
-                out.push(Event::EndParagraph);
+                mw_nest(Event::StartParagraph, &inlines, Event::EndParagraph, out);
             }
             Block::Heading { level, inlines, .. } => {
-                out.push(Event::StartHeading { level: *level });
-                mw_inline_events(inlines, out);
-                out.push(Event::EndHeading);
+                let start = Event::StartHeading { level };
+                mw_nest(start, &inlines, Event::EndHeading, out);
+            }
+            Block::Preformatted { inlines, .. } => {
+                mw_nest(
+                    Event::StartPreformatted,
+                    &inlines,
+                    Event::EndPreformatted,
+                    out,
+                );
             }
             Block::CodeBlock {
-                language, content, ..
-            } => {
-                out.push(Event::CodeBlock {
-                    language: language.clone(),
-                    content: Cow::Owned(content.clone()),
-                });
-            }
+                tag,
+                language,
+                attrs,
+                content,
+                ..
+            } => out.push(Event::CodeBlock {
+                tag: tag.into(),
+                language: language.map(Into::into),
+                attrs: attrs.into(),
+                content: content.into(),
+            }),
+            Block::PreBlock { attrs, content, .. } => out.push(Event::PreBlock {
+                attrs: attrs.into(),
+                content: content.into(),
+            }),
             Block::List { ordered, items, .. } => {
-                out.push(Event::StartList { ordered: *ordered });
-                for item_blocks in items {
+                out.push(Event::StartList { ordered });
+                for item in &items {
                     out.push(Event::StartListItem);
-                    for b in item_blocks {
-                        mw_block_events(b, out);
-                    }
+                    mw_blocks(&item.blocks, out);
                     out.push(Event::EndListItem);
                 }
                 out.push(Event::EndList);
             }
             Block::DefinitionList { items, .. } => {
                 out.push(Event::StartDefinitionList);
-                for item in items {
-                    out.push(Event::StartDefinitionTerm);
-                    mw_inline_events(&item.term, out);
-                    out.push(Event::EndDefinitionTerm);
-                    out.push(Event::StartDefinitionDesc);
-                    mw_inline_events(&item.desc, out);
-                    out.push(Event::EndDefinitionDesc);
+                for item in &items {
+                    match item.kind {
+                        DefinitionKind::Term => {
+                            out.push(Event::StartDefinitionTerm);
+                            mw_blocks(&item.blocks, out);
+                            out.push(Event::EndDefinitionTerm);
+                        }
+                        DefinitionKind::Description { same_line } => {
+                            out.push(Event::StartDefinitionDesc { same_line });
+                            mw_blocks(&item.blocks, out);
+                            out.push(Event::EndDefinitionDesc);
+                        }
+                    }
                 }
                 out.push(Event::EndDefinitionList);
             }
-            Block::HorizontalRule => out.push(Event::HorizontalRule),
-            Block::Table { rows, caption, .. } => {
+            Block::HorizontalRule { tag, .. } => out.push(Event::HorizontalRule { tag }),
+            Block::Table {
+                attrs,
+                captions,
+                rows,
+                ..
+            } => {
                 out.push(Event::StartTable {
-                    caption: caption.clone(),
+                    attrs: attrs.into(),
                 });
-                for row in rows {
-                    out.push(Event::StartTableRow);
+                for (i, row) in rows.iter().enumerate() {
+                    mw_captions(&captions, i, out);
+                    out.push(Event::StartTableRow {
+                        marker: row.marker,
+                        attrs: row.attrs.clone().into(),
+                    });
                     for cell in &row.cells {
                         out.push(Event::StartTableCell {
                             is_header: cell.is_header,
+                            same_line: cell.same_line,
+                            attrs: cell.attrs.clone().into(),
                         });
-                        mw_inline_events(&cell.inlines, out);
+                        mw_blocks(&cell.blocks, out);
                         out.push(Event::EndTableCell);
                     }
                     out.push(Event::EndTableRow);
                 }
+                mw_captions(&captions, rows.len(), out);
                 out.push(Event::EndTable);
             }
-            Block::Blockquote { children, .. } => {
-                out.push(Event::StartBlockquote);
-                for child in children {
-                    mw_block_events(child, out);
-                }
+            Block::Blockquote {
+                attrs, children, ..
+            } => {
+                out.push(Event::StartBlockquote {
+                    attrs: attrs.into(),
+                });
+                mw_blocks(&children, out);
                 out.push(Event::EndBlockquote);
             }
-            Block::PreBlock { content, .. } => {
-                out.push(Event::PreBlock {
-                    content: Cow::Owned(content.clone()),
-                });
+            Block::HtmlBlock { tag, children, .. } => {
+                out.push(Event::StartHtmlBlock { tag });
+                mw_blocks(&children, out);
+                out.push(Event::EndHtmlBlock);
             }
-            Block::RawBlock { content, .. } => {
-                out.push(Event::RawBlock {
-                    content: Cow::Owned(content.clone()),
-                });
-            }
+            Block::Comment { content, .. } => out.push(Event::BlockComment {
+                content: content.into(),
+            }),
+            Block::Redirect { target, .. } => out.push(Event::Redirect {
+                target: target.into(),
+            }),
+            Block::RawBlock { content, .. } => out.push(Event::RawBlock {
+                content: content.into(),
+            }),
         }
     }
 
-    fn mw_inline_events(inlines: &[Inline], out: &mut Vec<Event>) {
-        for i in inlines {
-            match i {
-                Inline::Text(s) => out.push(Event::Text(Cow::Owned(s.clone()))),
-                Inline::Bold(children) => {
-                    out.push(Event::StartBold);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndBold);
-                }
-                Inline::Italic(children) => {
-                    out.push(Event::StartItalic);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndItalic);
-                }
-                Inline::Code(s) => out.push(Event::InlineCode(Cow::Owned(s.clone()))),
-                Inline::Link { url, text } => {
-                    out.push(Event::StartLink { url: url.clone() });
-                    out.push(Event::Text(Cow::Owned(text.clone())));
-                    out.push(Event::EndLink);
-                }
-                Inline::Image { url, alt } => out.push(Event::InlineImage {
-                    url: url.clone(),
-                    alt: alt.clone(),
-                }),
-                Inline::LineBreak => out.push(Event::LineBreak),
-                Inline::Strikeout(children) => {
-                    out.push(Event::StartStrikethrough);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndStrikethrough);
-                }
-                Inline::Underline(children) => {
-                    out.push(Event::StartUnderline);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndUnderline);
-                }
-                Inline::Subscript(children) => {
-                    out.push(Event::StartSubscript);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndSubscript);
-                }
-                Inline::Superscript(children) => {
-                    out.push(Event::StartSuperscript);
-                    mw_inline_events(children, out);
-                    out.push(Event::EndSuperscript);
-                }
-                Inline::FootnoteRef { label, content } => out.push(Event::FootnoteRef {
-                    label: label.clone(),
-                    content: content.clone(),
-                }),
-                Inline::MathInline { source } => out.push(Event::MathInline {
-                    source: source.clone(),
-                }),
-                Inline::Template { content } => out.push(Event::Template {
-                    content: content.clone(),
-                }),
-                Inline::Nowiki { content } => out.push(Event::Nowiki {
-                    content: content.clone(),
-                }),
+    fn mw_inline_event(i: &Inline, out: &mut Vec<Event>) {
+        match i.clone() {
+            Inline::Text { text, .. } => out.push(Event::Text(text.into())),
+            Inline::Bold { tag, children, .. } => {
+                mw_nest(Event::StartBold { tag }, &children, Event::EndBold, out);
             }
+            Inline::Italic { tag, children, .. } => {
+                mw_nest(Event::StartItalic { tag }, &children, Event::EndItalic, out);
+            }
+            Inline::Strikeout { tag, children, .. } => {
+                let start = Event::StartStrikethrough { tag };
+                mw_nest(start, &children, Event::EndStrikethrough, out);
+            }
+            Inline::Underline {
+                attrs, children, ..
+            } => {
+                let attrs = attrs.into();
+                let start = Event::StartUnderline { attrs };
+                mw_nest(start, &children, Event::EndUnderline, out);
+            }
+            Inline::Subscript {
+                attrs, children, ..
+            } => {
+                let attrs = attrs.into();
+                let start = Event::StartSubscript { attrs };
+                mw_nest(start, &children, Event::EndSubscript, out);
+            }
+            Inline::Superscript {
+                attrs, children, ..
+            } => {
+                let attrs = attrs.into();
+                let start = Event::StartSuperscript { attrs };
+                mw_nest(start, &children, Event::EndSuperscript, out);
+            }
+            Inline::Code { tag, children, .. } => {
+                mw_nest(Event::StartCode { tag }, &children, Event::EndCode, out);
+            }
+            Inline::Html { tag, children, .. } => {
+                mw_nest(Event::StartHtml { tag }, &children, Event::EndHtml, out);
+            }
+            Inline::Link {
+                kind,
+                target,
+                children,
+                trail,
+                ..
+            } => {
+                let target = target.into();
+                let trail = trail.into();
+                let start = Event::StartLink { kind, target };
+                mw_nest(start, &children, Event::EndLink { trail }, out);
+            }
+            Inline::Image {
+                namespace,
+                target,
+                options,
+                caption,
+                ..
+            } => {
+                let start = Event::StartImage {
+                    namespace: namespace.into(),
+                    target: target.into(),
+                    options: options.into_iter().map(Into::into).collect(),
+                };
+                mw_nest(start, &caption, Event::EndImage, out);
+            }
+            Inline::LineBreak { attrs, .. } => out.push(Event::LineBreak {
+                attrs: attrs.into(),
+            }),
+            Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
+            Inline::FootnoteRef {
+                label,
+                attrs,
+                content,
+                ..
+            } => {
+                let (label, attrs) = (label.into(), attrs.into());
+                match content {
+                    Some(content) => {
+                        let start = Event::StartFootnote { label, attrs };
+                        mw_nest(start, &content, Event::EndFootnote, out);
+                    }
+                    None => out.push(Event::FootnoteRef { label, attrs }),
+                }
+            }
+            Inline::MathInline { attrs, source, .. } => out.push(Event::MathInline {
+                attrs: attrs.into(),
+                source: source.into(),
+            }),
+            Inline::Template { content, .. } => out.push(Event::Template {
+                content: content.into(),
+            }),
+            Inline::Nowiki { content, .. } => out.push(Event::Nowiki {
+                content: content.into(),
+            }),
+            Inline::MagicWord { word, .. } => out.push(Event::MagicWord { word: word.into() }),
+            Inline::Comment { content, .. } => out.push(Event::InlineComment {
+                content: content.into(),
+            }),
+            Inline::Extension { tag, content, .. } => out.push(Event::Extension {
+                tag,
+                content: content.map(Into::into),
+            }),
+            Inline::RawInline { content, .. } => out.push(Event::RawInline {
+                content: content.into(),
+            }),
         }
     }
 
@@ -231,11 +301,6 @@ mod mediawiki_events_check {
 /// `StreamingParser` fed a mediawiki fixture under an adversarial chunking
 /// must deliver the same event sequence `events()` delivers over the whole
 /// input.
-///
-/// `mediawiki_fmt::batch::StreamingParser::emit_block` re-parses each
-/// accumulated block in isolation via `crate::events::events(&text)`
-/// (batch.rs) -- the same "re-parse each block" architecture already found to
-/// split cross-block constructs for rst/org/asciidoc's `StreamingParser`s.
 #[test]
 fn mediawiki_streaming_parser_matches_events_under_adversarial_chunking() {
     let root = fixtures_root().join("mediawiki");
@@ -288,11 +353,8 @@ fn mediawiki_streaming_parser_matches_events_under_adversarial_chunking() {
 }
 
 /// The streaming `Writer` driven with `events(input)` must reproduce what
-/// `emit()` produces for the AST `parse(input)` returned. Also probes for
-/// genuine incrementality: `Writer::write_event` (writer.rs) only pushes onto
-/// an internal `Vec<OwnedEvent>`; `finish()` reconstructs the AST via
-/// `events_to_doc` and calls `crate::emit::emit` -- a buffer-then-emit
-/// architecture, not incremental streaming, per CLAUDE.md.
+/// `emit()` produces for the AST `parse(input)` returned, and must reach the
+/// sink before `finish()`.
 #[test]
 fn mediawiki_streaming_writer_matches_builder_over_all_fixtures() {
     let root = fixtures_root().join("mediawiki");
@@ -341,12 +403,10 @@ fn mediawiki_streaming_writer_matches_builder_over_all_fixtures() {
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
-            result = Err("Writer wrote zero bytes to the sink after a complete \
-                 StartParagraph/Text/EndParagraph sequence and before finish() -- \
-                 mediawiki_fmt::writer::Writer buffers all events into a Vec<OwnedEvent> and \
-                 only reconstructs the AST + calls emit() inside finish(), so it is not a \
-                 genuine incremental streaming writer despite content round-tripping correctly"
-                .to_string());
+            result = Err(
+                "Writer wrote nothing to the sink for a complete paragraph before finish()"
+                    .to_string(),
+            );
         }
     }
     assert_or_known_failure("mediawiki", "streaming_writer", result);

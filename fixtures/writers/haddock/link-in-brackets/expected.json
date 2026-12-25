@@ -1,0 +1,4 @@
+{
+  "description": "A literal [ before a link is escaped, or else the link would start there",
+  "output_contains": ["see &#91;[1](http://example.com)]"]
+}

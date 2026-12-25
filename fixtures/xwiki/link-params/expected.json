@@ -1,0 +1,8 @@
+{
+  "description": "Link with parameters",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com", "xwiki:params": "target=\"_blank\"" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "label" } }
+  ]
+}

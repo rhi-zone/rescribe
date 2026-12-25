@@ -1,15 +1,15 @@
-//! Typst reader for rescribe.
+//! `TypstDoc` to `Document`.
 //!
-//! Thin AST→IR translator over `typst-fmt`'s `TypstDoc`/`Block`/`Inline` —
-//! all Typst parsing lives in the rest of this crate (see its module
-//! docs), not here. This module's only job is mapping `typst-fmt`'s
-//! domain-typed AST onto rescribe's `Node` tree; the construct mapping
-//! (which node kind/property each `Block`/`Inline` variant becomes) is
-//! unchanged from the pre-collapse `rescribe-read-typst` crate.
+//! Source details without a counterpart in the IR go into `typst:*`
+//! properties, which [`super::write`] reads back.
 
-use crate::{Block, Inline, TypstDoc};
-use rescribe_core::{ConversionResult, Document, Node, ParseError, ParseOptions};
-use rescribe_format_api::Parse as _;
+use crate::ast::shorthand_char;
+use crate::{
+    Block, BlockKind, Comment, Image, Inline, InlineKind, LinkForm, RowKind, Severity, Table,
+};
+use rescribe_core::{
+    ConversionResult, Document, FidelityWarning, Node, ParseError, ParseOptions, WarningKind,
+};
 use rescribe_std::{node, prop};
 
 /// Parse Typst source into a document.
@@ -22,312 +22,385 @@ pub fn parse_with_options(
     input: &str,
     _options: &ParseOptions,
 ) -> Result<ConversionResult<Document>, ParseError> {
-    let (doc, _diags) = TypstDoc::parse(input.as_bytes());
-    let children: Vec<Node> = doc.blocks.iter().map(convert_block).collect();
-    let doc_node = Node::new(node::DOCUMENT).children(children);
-    let doc = Document::new().with_content(doc_node);
-    Ok(ConversionResult::ok(doc))
+    let (doc, diagnostics) = crate::parse_str(input);
+    let content = Node::new(node::DOCUMENT).children(blocks(&doc.blocks));
+    let warnings = diagnostics
+        .into_iter()
+        .map(|d| {
+            FidelityWarning::new(
+                match d.severity {
+                    Severity::Error => rescribe_core::Severity::Major,
+                    _ => rescribe_core::Severity::Minor,
+                },
+                WarningKind::UnsupportedNode("typst:syntax-error".to_owned()),
+                format!("{} at {}..{}", d.message, d.span.start, d.span.end),
+            )
+        })
+        .collect();
+    Ok(ConversionResult::with_warnings(
+        Document::new().with_content(content),
+        warnings,
+    ))
 }
 
-fn convert_blocks(blocks: &[Block]) -> Vec<Node> {
-    blocks.iter().map(convert_block).collect()
+fn blocks(blocks: &[Block]) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        // A label names the element before it.
+        if let BlockKind::Label(name) = &b.kind
+            && let Some(last) = out.last_mut()
+            && matches!(
+                last.kind.as_str(),
+                node::HEADING | node::FIGURE | node::TABLE
+            )
+            && last.props.get_str(prop::ID).is_none()
+        {
+            last.props.set(prop::ID, name.clone());
+            continue;
+        }
+        out.push(block(b));
+    }
+    out
 }
 
-fn convert_inlines(inlines: &[Inline]) -> Vec<Node> {
-    inlines.iter().map(convert_inline).collect()
+fn inlines(inlines: &[Inline]) -> Vec<Node> {
+    inlines.iter().map(inline).collect()
 }
 
-fn convert_block(block: &Block) -> Node {
-    match block {
-        Block::Paragraph(inlines) => Node::new(node::PARAGRAPH).children(convert_inlines(inlines)),
-        Block::Heading { level, body } => Node::new(node::HEADING)
+/// Inline content that may hold blocks, as blocks if it does.
+fn mixed(content: &[Inline]) -> Vec<Node> {
+    let is_break = |i: &Inline| matches!(i.kind, InlineKind::Block(_) | InlineKind::Parbreak);
+    if !content.iter().any(is_break) {
+        return inlines(content);
+    }
+    let mut out = Vec::new();
+    for run in content.split_inclusive(is_break) {
+        let (text, end) = match run.split_last() {
+            Some((last, text)) if is_break(last) => (text, Some(last)),
+            _ => (run, None),
+        };
+        if !text.is_empty() {
+            out.push(Node::new(node::PARAGRAPH).children(inlines(text)));
+        }
+        if let Some(Inline {
+            kind: InlineKind::Block(b),
+            ..
+        }) = end
+        {
+            out.push(block(b));
+        }
+    }
+    out
+}
+
+fn opt(node: Node, key: &str, value: &Option<String>) -> Node {
+    match value {
+        Some(value) => node.prop(key, value.clone()),
+        None => node,
+    }
+}
+
+fn raw(kind: &str, source: &str) -> Node {
+    Node::new(kind)
+        .prop(prop::FORMAT, "typst")
+        .prop(prop::CONTENT, source.to_owned())
+}
+
+fn image(image: &Image) -> Node {
+    let n = Node::new(node::IMAGE).prop(prop::URL, image.url.clone());
+    opt(opt(n, prop::ALT, &image.alt), "typst:args", &image.args)
+}
+
+fn code(kind: &str, lang: &Option<String>, content: &str, fence: usize) -> Node {
+    let n = Node::new(kind).prop(prop::CONTENT, content.to_owned());
+    let n = opt(n, prop::LANGUAGE, lang);
+    let default = if kind == node::CODE { 1 } else { 3 };
+    if fence == default {
+        n
+    } else {
+        n.prop("typst:fence", fence as i64)
+    }
+}
+
+fn comments(node: Node, comments: &[Comment]) -> Node {
+    if comments.is_empty() {
+        return node;
+    }
+    let text: Vec<&str> = comments.iter().map(|c| c.text.as_str()).collect();
+    node.prop("typst:trailing-comments", text.join("\n"))
+}
+
+fn table(table: &Table) -> Node {
+    let rows = table.rows.iter().map(|row| {
+        let cell_kind = match row.kind {
+            RowKind::Header => node::TABLE_HEADER,
+            _ => node::TABLE_CELL,
+        };
+        let cells = row.cells.iter().map(|cell| {
+            let mut n = Node::new(cell_kind).children(mixed(&cell.content));
+            if cell.colspan != 1 {
+                n = n.prop(prop::COLSPAN, cell.colspan as i64);
+            }
+            if cell.rowspan != 1 {
+                n = n.prop(prop::ROWSPAN, cell.rowspan as i64);
+            }
+            opt(n, "typst:args", &cell.args)
+        });
+        let n = Node::new(node::TABLE_ROW).children(cells);
+        match row.kind {
+            RowKind::Header => n.prop("typst:row", "header"),
+            RowKind::Footer => n.prop("typst:row", "footer"),
+            RowKind::Body => n,
+        }
+    });
+    let n = Node::new(node::TABLE)
+        .prop("columns", table.columns as i64)
+        .children(rows);
+    opt(
+        opt(n, "typst:columns", &table.tracks),
+        "typst:args",
+        &table.args,
+    )
+}
+
+fn block(block: &Block) -> Node {
+    match &block.kind {
+        BlockKind::Paragraph(body) => Node::new(node::PARAGRAPH).children(inlines(body)),
+        BlockKind::Heading { level, body } => Node::new(node::HEADING)
             .prop(prop::LEVEL, *level as i64)
-            .children(convert_inlines(body)),
-        Block::CodeBlock { lang, content } => {
-            let mut n = Node::new(node::CODE_BLOCK).prop(prop::CONTENT, content.clone());
-            if let Some(lang) = lang
-                && !lang.is_empty()
-            {
-                n = n.prop(prop::LANGUAGE, lang.clone());
+            .children(mixed(body)),
+        BlockKind::CodeBlock {
+            lang,
+            content,
+            fence,
+        } => code(node::CODE_BLOCK, lang, content, *fence),
+        BlockKind::List {
+            ordered,
+            tight,
+            items,
+        } => {
+            let children = items.iter().map(|item| {
+                let mut n = Node::new(node::LIST_ITEM).children(blocks(&item.blocks));
+                if let Some(number) = item.number {
+                    n = match i64::try_from(number) {
+                        Ok(number) => n.prop("typst:number", number),
+                        Err(_) => n.prop("typst:number", number.to_string()),
+                    };
+                }
+                comments(n, &item.trailing_comments)
+            });
+            let n = Node::new(node::LIST)
+                .prop(prop::ORDERED, *ordered)
+                .prop(prop::TIGHT, *tight)
+                .children(children);
+            match items.first().and_then(|i| i64::try_from(i.number?).ok()) {
+                Some(start) => n.prop(prop::START, start),
+                None => n,
             }
-            n
         }
-        Block::List { ordered, items } => Node::new(node::LIST)
-            .prop(prop::ORDERED, *ordered)
-            .children(items.iter().map(|item| convert_list_item(item))),
-        Block::DefinitionList(entries) => {
-            let mut children = Vec::with_capacity(entries.len() * 2);
-            for (term, desc) in entries {
-                children.push(Node::new(node::DEFINITION_TERM).children(convert_inlines(term)));
-                children.push(Node::new(node::DEFINITION_DESC).children(convert_inlines(desc)));
+        BlockKind::DefinitionList { tight, items } => {
+            let children = items.iter().flat_map(|item| {
+                let desc = Node::new(node::DEFINITION_DESC).children(mixed(&item.desc));
+                [
+                    Node::new(node::DEFINITION_TERM).children(mixed(&item.term)),
+                    comments(desc, &item.trailing_comments),
+                ]
+            });
+            Node::new(node::DEFINITION_LIST)
+                .prop(prop::TIGHT, *tight)
+                .children(children)
+        }
+        BlockKind::Quote { args, body } => opt(
+            called(
+                Node::new(node::BLOCKQUOTE).children(blocks(body)),
+                args.is_none(),
+            ),
+            "typst:args",
+            args,
+        ),
+        BlockKind::Table(t) => table(t),
+        BlockKind::Figure(figure) => {
+            let mut children = blocks(&figure.body);
+            if let Some(caption) = &figure.caption {
+                children.push(Node::new(node::CAPTION).children(mixed(caption)));
             }
-            Node::new(node::DEFINITION_LIST).children(children)
+            let n = Node::new(node::FIGURE).children(children);
+            opt(n, "typst:args", &figure.args)
         }
-        Block::Quote(body) => Node::new(node::BLOCKQUOTE).children(convert_blocks(body)),
-        Block::Table { columns, rows } => {
-            let row_nodes: Vec<Node> =
-                rows.iter()
-                    .map(|row| {
-                        Node::new(node::TABLE_ROW).children(row.iter().map(|cell| {
-                            Node::new(node::TABLE_CELL).children(convert_inlines(cell))
-                        }))
-                    })
-                    .collect();
-            Node::new(node::TABLE)
-                .prop("columns", *columns as i64)
-                .children(row_nodes)
-        }
-        Block::Figure { body, caption } => {
-            let mut children = Vec::new();
-            if let Some(b) = body {
-                children.push(convert_block(b));
-            }
-            if let Some(cap) = caption {
-                children.push(Node::new(node::PARAGRAPH).children(convert_inlines(cap)));
-            }
-            Node::new(node::FIGURE).children(children)
-        }
-        Block::HorizontalRule => Node::new(node::HORIZONTAL_RULE),
-        Block::MathDisplay(source) => Node::new("math_display").prop("math:source", source.clone()),
-        Block::Image { url } => Node::new(node::IMAGE).prop(prop::URL, url.clone()),
-        Block::Raw(text) => Node::new(node::RAW_BLOCK)
-            .prop(prop::FORMAT, "typst")
-            .prop(prop::CONTENT, text.clone()),
+        BlockKind::HorizontalRule => Node::new(node::HORIZONTAL_RULE),
+        BlockKind::Image(i) => image(i),
+        BlockKind::Call { name, args, body } => opt(
+            Node::new(node::DIV)
+                .prop("typst:call", name.clone())
+                .children(blocks(body)),
+            "typst:args",
+            args,
+        ),
+        BlockKind::Label(name) => raw(node::RAW_BLOCK, &format!("<{name}>")),
+        BlockKind::Comment(source) | BlockKind::Raw(source) => raw(node::RAW_BLOCK, source),
     }
 }
 
-fn convert_list_item(item: &[Block]) -> Node {
-    Node::new(node::LIST_ITEM).children(convert_blocks(item))
+fn math(kind: &str, source: &str) -> Node {
+    Node::new(kind)
+        .prop("math:source", source.to_owned())
+        .prop("math:format", "typst")
 }
 
-fn convert_inline(inline: &Inline) -> Node {
-    match inline {
-        Inline::Text(t) => Node::new(node::TEXT).prop(prop::CONTENT, t.clone()),
-        Inline::Strong(body) => Node::new(node::STRONG).children(convert_inlines(body)),
-        Inline::Emph(body) => Node::new(node::EMPHASIS).children(convert_inlines(body)),
-        Inline::Underline(body) => Node::new(node::UNDERLINE).children(convert_inlines(body)),
-        Inline::Strike(body) => Node::new(node::STRIKEOUT).children(convert_inlines(body)),
-        Inline::Subscript(body) => Node::new(node::SUBSCRIPT).children(convert_inlines(body)),
-        Inline::Superscript(body) => Node::new(node::SUPERSCRIPT).children(convert_inlines(body)),
-        Inline::Code(content) => Node::new(node::CODE).prop(prop::CONTENT, content.clone()),
-        Inline::Link { url, body } => Node::new(node::LINK)
-            .prop(prop::URL, url.clone())
-            .children(convert_inlines(body)),
-        Inline::Image { url } => Node::new(node::IMAGE).prop(prop::URL, url.clone()),
-        Inline::LineBreak => Node::new(node::LINE_BREAK),
-        Inline::MathInline(source) => Node::new("math_inline").prop("math:source", source.clone()),
-        Inline::MathDisplay(source) => Node::new("math_block").prop("math:source", source.clone()),
-        Inline::Footnote(body) => Node::new(node::FOOTNOTE_DEF).children(convert_inlines(body)),
-        Inline::SmallCaps(body) => Node::new(node::SMALL_CAPS).children(convert_inlines(body)),
-        Inline::Quoted { double, body } => Node::new(node::QUOTED)
-            .prop(prop::QUOTE_TYPE, if *double { "double" } else { "single" })
-            .children(convert_inlines(body)),
-        Inline::Raw(text) => Node::new(node::RAW_BLOCK)
-            .prop(prop::FORMAT, "typst")
-            .prop(prop::CONTENT, text.clone()),
+fn wrap(kind: &str, body: &[Inline]) -> Node {
+    Node::new(kind).children(mixed(body))
+}
+
+fn text(content: impl Into<String>) -> Node {
+    Node::new(node::TEXT).prop(prop::CONTENT, content.into())
+}
+
+fn called(node: Node, call: bool) -> Node {
+    if call {
+        node.prop("typst:function", true)
+    } else {
+        node
     }
 }
 
-#[cfg(test)]
+/// The node kind a call with arguments has when it has none.
+fn call_kind(name: &str) -> &'static str {
+    match name {
+        "strong" => node::STRONG,
+        "emph" => node::EMPHASIS,
+        "underline" => node::UNDERLINE,
+        "strike" => node::STRIKEOUT,
+        "sub" => node::SUBSCRIPT,
+        "super" => node::SUPERSCRIPT,
+        "smallcaps" => node::SMALL_CAPS,
+        "quote" => node::QUOTED,
+        _ => node::SPAN,
+    }
+}
+
+fn inline(inline: &Inline) -> Node {
+    match &inline.kind {
+        InlineKind::Text(t) => text(t.clone()),
+        InlineKind::Strong { call, body } => called(wrap(node::STRONG, body), *call),
+        InlineKind::Emph { call, body } => called(wrap(node::EMPHASIS, body), *call),
+        InlineKind::Underline(body) => wrap(node::UNDERLINE, body),
+        InlineKind::Strike(body) => wrap(node::STRIKEOUT, body),
+        InlineKind::Subscript(body) => wrap(node::SUBSCRIPT, body),
+        InlineKind::Superscript(body) => wrap(node::SUPERSCRIPT, body),
+        InlineKind::SmallCaps(body) => wrap(node::SMALL_CAPS, body),
+        InlineKind::Footnote(body) => wrap(node::FOOTNOTE_DEF, body),
+        InlineKind::Code {
+            lang,
+            content,
+            fence,
+        } => code(node::CODE, lang, content, *fence),
+        InlineKind::Link { url, form, body } => {
+            let n = Node::new(node::LINK).prop(prop::URL, url.clone());
+            match form {
+                LinkForm::CallWithBody => n.children(mixed(body)),
+                LinkForm::Call => n.prop("typst:link", "call").child(text(url.clone())),
+                LinkForm::Bare => n.prop("typst:link", "bare").child(text(url.clone())),
+            }
+        }
+        InlineKind::Image(i) => image(i),
+        InlineKind::LineBreak => Node::new(node::LINE_BREAK),
+        InlineKind::SoftBreak => Node::new(node::SOFT_BREAK),
+        InlineKind::Parbreak => raw(node::RAW_INLINE, "#parbreak()"),
+        InlineKind::MathInline(source) => math("math_inline", source),
+        InlineKind::MathDisplay(source) => math("math_block", source),
+        InlineKind::SmartQuote { double } => {
+            text(if *double { "\"" } else { "'" }).prop("typst:smartquote", true)
+        }
+        InlineKind::Shorthand(source) => {
+            let content = shorthand_char(source).map_or(source.clone(), String::from);
+            text(content).prop("typst:shorthand", source.clone())
+        }
+        InlineKind::Ref { target, supplement } => {
+            let n = Node::new(node::LINK)
+                .prop(prop::URL, format!("#{target}"))
+                .prop("typst:ref", target.clone());
+            match supplement {
+                Some(body) => n.children(mixed(body)),
+                None => n,
+            }
+        }
+        InlineKind::Label(name) => Node::new(node::SPAN)
+            .prop(prop::ID, name.clone())
+            .prop("typst:label", true),
+        InlineKind::Call { name, args, body } => {
+            let n = wrap(call_kind(name), body).prop("typst:call", name.clone());
+            let n = if name == "quote" {
+                n.prop(prop::QUOTE_TYPE, "double")
+            } else {
+                n
+            };
+            opt(n, "typst:args", args)
+        }
+        InlineKind::Comment(source) | InlineKind::Raw(source) => raw(node::RAW_INLINE, source),
+        InlineKind::Block(b) => block(b),
+    }
+}
+
+#[cfg(all(test, feature = "writer-builder"))]
 mod tests {
     use super::*;
 
-    fn parse_str(input: &str) -> Document {
-        parse(input).unwrap().value
-    }
-
-    #[test]
-    fn test_parse_heading() {
-        let doc = parse_str("= Title");
-        let heading = &doc.content.children[0];
-        assert_eq!(heading.kind.as_str(), node::HEADING);
-        assert_eq!(heading.props.get_int(prop::LEVEL), Some(1));
-    }
-
-    #[test]
-    fn test_parse_heading_levels() {
-        let doc = parse_str("= Level 1\n\n== Level 2\n\n=== Level 3");
-        assert_eq!(doc.content.children[0].props.get_int(prop::LEVEL), Some(1));
-        assert_eq!(doc.content.children[1].props.get_int(prop::LEVEL), Some(2));
-        assert_eq!(doc.content.children[2].props.get_int(prop::LEVEL), Some(3));
-    }
-
-    #[test]
-    fn test_parse_paragraph() {
-        let doc = parse_str("Hello world!");
-        let para = &doc.content.children[0];
-        assert_eq!(para.kind.as_str(), node::PARAGRAPH);
-    }
-
-    #[test]
-    fn test_parse_bold() {
-        let doc = parse_str("This is *bold* text.");
-        let para = &doc.content.children[0];
-        let strong = para
+    fn kinds(input: &str) -> Vec<String> {
+        let doc = parse(input).unwrap().value;
+        doc.content.children[0]
             .children
             .iter()
-            .find(|c| c.kind.as_str() == node::STRONG);
-        assert!(strong.is_some(), "Expected a strong node in paragraph");
+            .map(|n| n.kind.as_str().to_owned())
+            .collect()
     }
 
     #[test]
-    fn test_parse_italic() {
-        let doc = parse_str("This is _italic_ text.");
-        let para = &doc.content.children[0];
-        let emph = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::EMPHASIS);
-        assert!(emph.is_some(), "Expected an emphasis node in paragraph");
-    }
-
-    #[test]
-    fn test_parse_code() {
-        let doc = parse_str("Use `code` here.");
-        let para = &doc.content.children[0];
-        let code = para.children.iter().find(|c| c.kind.as_str() == node::CODE);
-        assert!(code.is_some(), "Expected a code node in paragraph");
-    }
-
-    #[test]
-    fn test_parse_code_block() {
-        let doc = parse_str("```rust\nfn main() {}\n```");
-        let code = &doc.content.children[0];
-        assert_eq!(code.kind.as_str(), node::CODE_BLOCK);
-        assert_eq!(code.props.get_str(prop::LANGUAGE), Some("rust"));
-    }
-
-    #[test]
-    fn test_parse_list() {
-        let doc = parse_str("- Item 1\n- Item 2");
-        let list = &doc.content.children[0];
-        assert_eq!(list.kind.as_str(), node::LIST);
-        assert_eq!(list.props.get_bool(prop::ORDERED), Some(false));
-        assert_eq!(list.children.len(), 2);
-    }
-
-    #[test]
-    fn test_parse_ordered_list() {
-        let doc = parse_str("+ First\n+ Second");
-        let list = &doc.content.children[0];
-        assert_eq!(list.kind.as_str(), node::LIST);
-        assert_eq!(list.props.get_bool(prop::ORDERED), Some(true));
-    }
-
-    #[test]
-    fn test_parse_image() {
-        let doc = parse_str("#image(\"photo.png\")");
-        let img = &doc.content.children[0];
-        assert_eq!(img.kind.as_str(), node::IMAGE);
-        assert_eq!(img.props.get_str(prop::URL), Some("photo.png"));
-    }
-
-    #[test]
-    fn test_parse_math_inline() {
-        let doc = parse_str("Here is $x^2$ math.");
-        let para = &doc.content.children[0];
-        let math = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == "math_inline");
-        assert!(math.is_some(), "Expected a math_inline node");
-    }
-
-    #[test]
-    fn test_parse_link() {
-        let doc = parse_str("Visit https://typst.app for info.");
-        let para = &doc.content.children[0];
-        let link = para.children.iter().find(|c| c.kind.as_str() == node::LINK);
-        assert!(link.is_some(), "Expected a link node");
-    }
-
-    #[test]
-    fn test_parse_term_list() {
-        let doc = parse_str("/ Rust: A systems language\n/ Python: A scripting language");
+    fn inline_kinds() {
         assert_eq!(
-            doc.content.children.len(),
-            1,
-            "Adjacent term items should merge"
-        );
-        let dl = &doc.content.children[0];
-        assert_eq!(dl.kind.as_str(), node::DEFINITION_LIST);
-        // Two terms merged: 4 children total (term+desc, term+desc).
-        assert_eq!(dl.children.len(), 4);
-        assert_eq!(dl.children[0].kind.as_str(), node::DEFINITION_TERM);
-        assert_eq!(dl.children[1].kind.as_str(), node::DEFINITION_DESC);
-    }
-
-    #[test]
-    fn test_parse_footnote() {
-        let doc = parse_str("#footnote[A note here]");
-        // Footnotes are inline; they end up inside a paragraph.
-        let para = &doc.content.children[0];
-        assert_eq!(para.kind.as_str(), node::PARAGRAPH);
-        let footnote = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::FOOTNOTE_DEF);
-        let Some(footnote) = footnote else {
-            panic!("Expected a footnote_def node in paragraph");
-        };
-        assert!(!footnote.children.is_empty());
-    }
-
-    #[test]
-    fn test_parse_sub_super() {
-        let doc = parse_str("#sub[2] and #super[3]");
-        let para = &doc.content.children[0];
-        let sub = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::SUBSCRIPT);
-        assert!(sub.is_some(), "Expected subscript node");
-        let sup = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::SUPERSCRIPT);
-        assert!(sup.is_some(), "Expected superscript node");
-    }
-
-    #[test]
-    fn test_parse_underline_strike() {
-        let doc = parse_str("#underline[hello] and #strike[world]");
-        let para = &doc.content.children[0];
-        let u = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::UNDERLINE);
-        assert!(u.is_some(), "Expected underline node");
-        let s = para
-            .children
-            .iter()
-            .find(|c| c.kind.as_str() == node::STRIKEOUT);
-        assert!(s.is_some(), "Expected strikeout node");
-    }
-
-    #[test]
-    fn test_parse_table() {
-        let doc = parse_str("#table(columns: 2, [A], [B], [C], [D])");
-        let table = &doc.content.children[0];
-        assert_eq!(table.kind.as_str(), node::TABLE);
-        // 4 cells / 2 columns = 2 rows
-        assert_eq!(table.children.len(), 2, "Expected 2 rows");
-        assert_eq!(table.children[0].kind.as_str(), node::TABLE_ROW);
-        assert_eq!(
-            table.children[0].children.len(),
-            2,
-            "Expected 2 cells per row"
+            kinds("a *b* _c_ `d` $e$ #sub[f]"),
+            [
+                "text",
+                "strong",
+                "text",
+                "emphasis",
+                "text",
+                "code",
+                "text",
+                "math_inline",
+                "text",
+                "subscript"
+            ]
         );
     }
 
     #[test]
-    fn test_parse_figure() {
-        let doc = parse_str("#figure(image(\"cat.png\"), caption: [A cat])");
-        let figure = &doc.content.children[0];
-        assert_eq!(figure.kind.as_str(), node::FIGURE);
-        // First child should be an image.
-        assert_eq!(figure.children[0].kind.as_str(), node::IMAGE);
-        // Second child should be a paragraph (caption).
-        assert_eq!(figure.children[1].kind.as_str(), node::PARAGRAPH);
+    fn heading_label_is_its_id() {
+        let doc = parse("= A <a>\n\nText").unwrap().value;
+        assert_eq!(doc.content.children.len(), 2);
+        assert_eq!(doc.content.children[0].props.get_str(prop::ID), Some("a"));
+    }
+
+    #[test]
+    fn number_over_i64() {
+        let input = "18446744073709551615. a\n";
+        let doc = parse(input).unwrap().value;
+        let written = super::super::emit(&doc).unwrap().value;
+        assert_eq!(String::from_utf8(written).unwrap(), input);
+    }
+
+    #[test]
+    fn deep_nesting() {
+        for unit in ["#[", "#emph[", "- ", "*_", "#f(a)[", "#footnote[- "] {
+            let doc = parse(&unit.repeat(3000)).unwrap();
+            assert_eq!(doc.warnings[0].severity, rescribe_core::Severity::Major);
+            // As deep as it gets without being cut off.
+            let input = unit.repeat(crate::MAX_NESTING / 3);
+            assert!(!parse(&input).unwrap().value.content.children.is_empty());
+        }
+    }
+
+    #[test]
+    fn syntax_errors_are_warnings() {
+        assert_eq!(parse("*a").unwrap().warnings.len(), 1);
     }
 }

@@ -85,3 +85,52 @@ spec.
 - [x] very long line (>64 KB) with no escape sequences — `path-long-line`
 - [x] deeply nested SGR resets (many opens before reset) — `path-deep-sgr`
 - [x] thousands of color changes on one line — `path-many-colors`
+
+## Constructs beyond the lists above
+
+- [x] CR LF line ending — `crlf`
+- [x] other C0 controls — `rare-control-char`
+- [x] rapid blink (SGR 6) — `rapid-blink`
+- [x] underline color (SGR 58) — `underline-color`
+- [x] colon-separated color (T.416) — `rare-fg-truecolor-colon`
+- [x] curly underline (SGR 4:3) — `rare-curly-underline`
+- [ ] dotted and dashed underline (SGR 4:4, 4:5)
+- [x] superscript and subscript (SGR 73, 74) — `rare-superscript`, `rare-subscript`
+- [x] alternative font (SGR 11–19) — `rare-font`
+- [x] fraktur (SGR 20) — `rare-fraktur`
+- [x] proportional spacing (SGR 26) — `rare-proportional`
+- [x] framed and encircled (SGR 51, 52) — `rare-framed`, `rare-encircled`
+- [x] ideogram attributes (SGR 60–64) — `rare-ideogram`
+- [x] codes that clear one attribute (SGR 22, 23) — `attributes-off`
+- [x] reset combined with other codes (SGR 0;1) — `reset-then-set`
+- [x] cursor position via HVP, omitted parameter — `rare-cursor-position-hvp`
+- [x] save and restore cursor (CSI s, CSI u) — `save-cursor`, `restore-cursor`
+- [x] DECSC and DECRC — `save-restore-dec`
+- [x] rendition saved by CSI s — `rare-save-cursor-style`
+- [x] cursor visibility — `cursor-hide`, `cursor-show`
+- [x] scroll region (CSI r) — `scroll-region`, `rare-scroll-region-default`
+- [x] erase scrollback (CSI 3 J) — `rare-erase-scrollback`
+- [x] control function inside a paragraph — `control-in-text`
+- [x] hyperlink with parameters, ST and styled text — `styled-hyperlink`
+- [x] other OSC, kept verbatim — `rare-osc-title`
+- [x] DCS, kept verbatim — `rare-dcs`
+- [x] SOS, PM and APC, kept verbatim — `rare-sos-pm-apc`
+- [x] character set designation, kept verbatim — `rare-charset`
+- [x] private mode, kept verbatim — `rare-private-mode`
+- [x] control sequence with an intermediate byte, kept verbatim — `rare-csi-intermediate`
+- [x] unterminated OSC — `adv-unterminated-osc`
+- [x] interrupted control sequence — `adv-interrupted-csi`
+- [x] C0 control inside a control sequence — `adv-control-in-csi`
+- [x] unterminated hyperlink — `adv-unterminated-hyperlink`
+- [ ] invalid UTF-8 (the fixture runner only accepts UTF-8 input for this format)
+- [x] stray OSC introducer before more lines — `adv-stray-osc-introducer`
+- [x] C1 control encoded as UTF-8 — `adv-c1-character`
+- [x] erase under a background color — `erase-with-background`
+- [x] hyperlink without text — `rare-hyperlink-empty`
+- [x] rendition saved by the alternate screen (CSI ? 1049 h/l) — `rare-alternate-screen`
+- [x] XTPUSHSGR and XTPOPSGR — `rare-push-sgr`
+- [x] XTPUSHSGR with parameters — `rare-push-sgr-partial`
+- [x] control string over 64 KiB — `rare-long-osc`
+- [ ] CSI and other escape sequences over 64 KiB, cut there by this suite's policy
+
+The `adv-` fixtures whose description says so fix a recovery policy that no specification defines.

@@ -1,226 +1,251 @@
-//! TikiWiki emitter.
+//! Writes an AST, by feeding its events to the [`Writer`].
+
+use std::borrow::Cow;
 
 use crate::ast::*;
+use crate::events::Event;
+use crate::writer::Writer;
 
-/// Build a TikiWiki string from a [`TikiwikiDoc`]. Crate-internal now —
-/// external callers use the [`rescribe_format_api::Emit`] impl
-/// (`doc.emit()`), which wraps this and converts to bytes. This is the
-/// validated `build()` → `Emit` rename path for the `-fmt` crates that
-/// used to expose `build()` instead of the documented `emit()` name (see
-/// `rst-fmt`'s identical precedent).
-pub(crate) fn build(doc: &TikiwikiDoc) -> String {
-    let mut output = String::new();
+pub(crate) fn emit(doc: &TikiwikiDoc) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
     for block in &doc.blocks {
-        build_block(block, &mut output);
+        block_events(block, &mut |e| writer.write_event(e));
     }
-    output
+    writer.finish()
 }
 
-/// Collect plain text from a slice of inlines.
-pub fn collect_inline_text(inlines: &[Inline]) -> String {
-    let mut s = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text(t, _) => s.push_str(t),
-            Inline::Bold(c, _)
-            | Inline::Italic(c, _)
-            | Inline::Underline(c, _)
-            | Inline::Strikethrough(c, _)
-            | Inline::Superscript(c, _)
-            | Inline::Subscript(c, _) => s.push_str(&collect_inline_text(c)),
-            Inline::Code(t, _) => s.push_str(t),
-            Inline::Link { children, .. } | Inline::WikiLink { children, .. } => {
-                s.push_str(&collect_inline_text(children));
-            }
-            Inline::Image { alt, .. } => s.push_str(alt),
-            Inline::Nowiki(t, _) => s.push_str(t),
-            Inline::LineBreak { .. } => s.push('\n'),
-        }
-    }
-    s
-}
+type Out<'f, 'a> = &'f mut dyn FnMut(Event<'a>);
 
-fn build_block(block: &Block, output: &mut String) {
+fn block_events<'a>(block: &'a Block, out: Out<'_, 'a>) {
     match block {
         Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, output);
-            output.push_str("\n\n");
+            out(Event::StartParagraph);
+            inline_events(inlines, out);
+            out(Event::EndParagraph);
         }
-
-        Block::Heading { level, inlines, .. } => {
-            for _ in 0..(*level as usize).min(6) {
-                output.push('!');
-            }
-            output.push(' ');
-            build_inlines(inlines, output);
-            output.push('\n');
-        }
-
-        Block::CodeBlock {
-            content, language, ..
+        Block::Heading {
+            level,
+            fold,
+            numbering,
+            inlines,
+            ..
         } => {
-            if let Some(lang) = language {
-                output.push_str(&format!("{{CODE(lang={})}}\n", lang));
-            } else {
-                output.push_str("{CODE()}\n");
-            }
-            output.push_str(content);
-            if !content.ends_with('\n') {
-                output.push('\n');
-            }
-            output.push_str("{CODE}\n\n");
+            out(Event::StartHeading {
+                level: *level,
+                fold: *fold,
+                numbering: *numbering,
+            });
+            inline_events(inlines, out);
+            out(Event::EndHeading);
         }
-
-        Block::Blockquote { blocks, .. } => {
-            output.push_str("{QUOTE()}\n");
+        Block::TitleBar { inlines, .. } => {
+            out(Event::StartTitleBar);
+            inline_events(inlines, out);
+            out(Event::EndTitleBar);
+        }
+        Block::CodeBlock {
+            params, content, ..
+        } => out(Event::CodeBlock {
+            params: params.clone(),
+            content: content.into(),
+        }),
+        Block::Preformatted { wiki, content, .. } => out(Event::Preformatted {
+            wiki: *wiki,
+            content: content.into(),
+        }),
+        Block::Blockquote { params, blocks, .. } => {
+            out(Event::StartBlockquote {
+                params: params.clone(),
+            });
             for block in blocks {
-                build_block(block, output);
+                block_events(block, out);
             }
-            output.push_str("{QUOTE}\n\n");
+            out(Event::EndBlockquote);
         }
-
+        Block::Container {
+            kind,
+            params,
+            blocks,
+            ..
+        } => {
+            out(Event::StartContainer {
+                kind: *kind,
+                params: params.clone(),
+            });
+            for block in blocks {
+                block_events(block, out);
+            }
+            out(Event::EndContainer);
+        }
         Block::List { ordered, items, .. } => {
-            let marker = if *ordered { '#' } else { '*' };
-            build_list_items(items, output, marker, 1);
-            output.push('\n');
-        }
-
-        Block::Table { rows, .. } => {
-            for row in rows {
-                output.push_str("||");
-                for (i, cell) in row.cells.iter().enumerate() {
-                    if i > 0 {
-                        output.push('|');
-                    }
-                    if row.is_header {
-                        output.push('^');
-                        build_inlines(&cell.inlines, output);
-                        output.push('^');
-                    } else {
-                        build_inlines(&cell.inlines, output);
-                    }
+            out(Event::StartList { ordered: *ordered });
+            for item in items {
+                out(Event::StartListItem {
+                    implicit: item.implicit,
+                    fold: item.fold,
+                });
+                inline_events(&item.inlines, out);
+                for block in &item.children {
+                    block_events(block, out);
                 }
-                output.push_str("||\n");
+                out(Event::EndListItem);
             }
-            output.push('\n');
+            out(Event::EndList);
         }
-
-        Block::HorizontalRule { .. } => {
-            output.push_str("---\n\n");
+        Block::DefinitionList { items, .. } => {
+            out(Event::StartDefinitionList);
+            for item in items {
+                out(Event::StartDefinitionItem);
+                out(Event::StartDefinitionTerm);
+                inline_events(&item.term, out);
+                out(Event::EndDefinitionTerm);
+                out(Event::StartDefinitionDesc);
+                inline_events(&item.desc, out);
+                out(Event::EndDefinitionDesc);
+                out(Event::EndDefinitionItem);
+            }
+            out(Event::EndDefinitionList);
         }
+        Block::Table { rows, .. } => {
+            out(Event::StartTable);
+            for row in rows {
+                out(Event::StartTableRow {
+                    delimiter: row.delimiter,
+                });
+                for cell in &row.cells {
+                    out(Event::StartTableCell);
+                    inline_events(&cell.inlines, out);
+                    out(Event::EndTableCell);
+                }
+                out(Event::EndTableRow);
+            }
+            out(Event::EndTable);
+        }
+        Block::HorizontalRule { width, .. } => out(Event::HorizontalRule { width: *width }),
+        Block::PageBreak { .. } => out(Event::PageBreak),
     }
 }
 
-fn build_list_items(items: &[ListItem], output: &mut String, marker: char, depth: usize) {
-    for item in items {
-        for _ in 0..depth {
-            output.push(marker);
-        }
-        output.push(' ');
-        build_inlines(&item.inlines, output);
-        output.push('\n');
-        for child in &item.children {
-            if let Block::List {
-                items: nested_items,
-                ..
-            } = child
-            {
-                build_list_items(nested_items, output, marker, depth + 1);
-            }
-        }
-    }
-}
-
-fn build_inlines(inlines: &[Inline], output: &mut String) {
+fn inline_events<'a>(inlines: &'a [Inline], out: Out<'_, 'a>) {
     for inline in inlines {
-        build_inline(inline, output);
+        let (start, children, end) = match inline {
+            Inline::Bold(c, _) => (Event::StartBold, c, Event::EndBold),
+            Inline::Italic(c, _) => (Event::StartItalic, c, Event::EndItalic),
+            Inline::Underline(c, _) => (Event::StartUnderline, c, Event::EndUnderline),
+            Inline::Strikethrough(c, _) => (Event::StartStrikethrough, c, Event::EndStrikethrough),
+            Inline::Superscript(c, _) => (Event::StartSuperscript, c, Event::EndSuperscript),
+            Inline::Subscript(c, _) => (Event::StartSubscript, c, Event::EndSubscript),
+            Inline::Box(c, _) => (Event::StartBox, c, Event::EndBox),
+            Inline::Center(c, _) => (Event::StartCenter, c, Event::EndCenter),
+            Inline::Color {
+                foreground,
+                background,
+                children,
+                ..
+            } => (
+                Event::StartColor {
+                    foreground: foreground.into(),
+                    background: borrowed(background),
+                },
+                children,
+                Event::EndColor,
+            ),
+            Inline::Link {
+                url,
+                children,
+                relation,
+                ..
+            } => (
+                Event::StartLink {
+                    url: url.into(),
+                    relation: borrowed(relation),
+                },
+                children,
+                Event::EndLink,
+            ),
+            Inline::WikiLink {
+                page,
+                anchor,
+                relation,
+                children,
+                ..
+            } => (
+                Event::StartWikiLink {
+                    page: page.into(),
+                    anchor: borrowed(anchor),
+                    relation: borrowed(relation),
+                },
+                children,
+                Event::EndWikiLink,
+            ),
+            Inline::Text(s, _) => {
+                out(Event::Text(s.into()));
+                continue;
+            }
+            Inline::SoftBreak { .. } => {
+                out(Event::SoftBreak);
+                continue;
+            }
+            Inline::LineBreak { .. } => {
+                out(Event::LineBreak);
+                continue;
+            }
+            Inline::Code(s, _) => {
+                out(Event::InlineCode(s.into()));
+                continue;
+            }
+            Inline::Nowiki(s, _) => {
+                out(Event::Nowiki(s.into()));
+                continue;
+            }
+            Inline::Image {
+                url, alt, params, ..
+            } => {
+                out(Event::InlineImage {
+                    url: url.clone(),
+                    alt: alt.clone(),
+                    params: params.clone(),
+                });
+                continue;
+            }
+            Inline::Preformatted { wiki, content, .. } => {
+                out(Event::InlinePreformatted {
+                    wiki: *wiki,
+                    content: content.into(),
+                });
+                continue;
+            }
+            Inline::Comment { html, content, .. } => {
+                out(Event::Comment {
+                    html: *html,
+                    content: content.into(),
+                });
+                continue;
+            }
+            Inline::CharRef { source, ch, .. } => {
+                out(Event::CharRef {
+                    source: source.into(),
+                    ch: *ch,
+                });
+                continue;
+            }
+            Inline::Plugin {
+                name, args, body, ..
+            } => {
+                out(Event::Plugin {
+                    name: name.into(),
+                    args: args.into(),
+                    body: borrowed(body),
+                });
+                continue;
+            }
+        };
+        out(start);
+        inline_events(children, out);
+        out(end);
     }
 }
 
-fn build_inline(inline: &Inline, output: &mut String) {
-    match inline {
-        Inline::Text(s, _) => output.push_str(s),
-
-        Inline::Bold(children, _) => {
-            output.push_str("__");
-            build_inlines(children, output);
-            output.push_str("__");
-        }
-
-        Inline::Italic(children, _) => {
-            output.push_str("''");
-            build_inlines(children, output);
-            output.push_str("''");
-        }
-
-        Inline::Underline(children, _) => {
-            output.push_str("===");
-            build_inlines(children, output);
-            output.push_str("===");
-        }
-
-        Inline::Strikethrough(children, _) => {
-            output.push_str("--");
-            build_inlines(children, output);
-            output.push_str("--");
-        }
-
-        Inline::Superscript(children, _) => {
-            output.push('^');
-            build_inlines(children, output);
-            output.push('^');
-        }
-
-        Inline::Subscript(children, _) => {
-            output.push_str(",,");
-            build_inlines(children, output);
-            output.push_str(",,");
-        }
-
-        Inline::Code(s, _) => {
-            output.push_str("-+");
-            output.push_str(s);
-            output.push_str("+-");
-        }
-
-        Inline::Link { url, children, .. } => {
-            output.push('[');
-            output.push_str(url);
-            if !children.is_empty() {
-                output.push('|');
-                build_inlines(children, output);
-            }
-            output.push(']');
-        }
-
-        Inline::WikiLink { page, children, .. } => {
-            output.push_str("((");
-            output.push_str(page);
-            // Only emit |label if the label differs from the page name
-            let label_text = collect_inline_text(children);
-            if label_text != *page {
-                output.push('|');
-                build_inlines(children, output);
-            }
-            output.push_str("))");
-        }
-
-        Inline::Image { url, alt, .. } => {
-            output.push_str("{img src=\"");
-            output.push_str(url);
-            if !alt.is_empty() {
-                output.push_str("\" alt=\"");
-                output.push_str(alt);
-            }
-            output.push_str("\"}");
-        }
-
-        Inline::Nowiki(s, _) => {
-            output.push_str("~np~");
-            output.push_str(s);
-            output.push_str("~/np~");
-        }
-
-        Inline::LineBreak { .. } => output.push_str("%%%"),
-    }
+fn borrowed(s: &Option<String>) -> Option<Cow<'_, str>> {
+    s.as_deref().map(Cow::Borrowed)
 }

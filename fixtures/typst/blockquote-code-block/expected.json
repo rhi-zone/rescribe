@@ -1,0 +1,8 @@
+{
+  "description": "A code block in a block quote",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0", "kind": "code_block", "props": { "language": "rust", "content": "fn f() {}" } }
+  ]
+}

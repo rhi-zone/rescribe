@@ -1,7 +1,10 @@
 {
-  "description": "Unclosed bold markup does not panic",
+  "description": "Unclosed bold ends with its paragraph",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "This has " } },
+    { "path": "/0/1", "kind": "strong" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "unclosed bold" } }
   ]
 }

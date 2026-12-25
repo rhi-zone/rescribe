@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xml [
+  <!ENTITY acme "Acme &amp; &co;">
+  <!ENTITY co "Co">
+]>
+<xml><records><record><titles><title>By &acme;</title></titles><publisher>&other; Press</publisher></record></records></xml>

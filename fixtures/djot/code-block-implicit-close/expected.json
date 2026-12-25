@@ -1,0 +1,8 @@
+{
+  "description": "A code block ends with the container it is in",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "code_block", "props": { "content": "code in a\nblock quote\n" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

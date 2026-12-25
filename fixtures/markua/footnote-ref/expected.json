@@ -1,8 +1,11 @@
 {
-  "description": "^[text] produces a footnote_ref node with inline content",
+  "description": "[^label] refers to the footnote defined by [^label]: elsewhere in the document",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "footnote_ref" }
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "note" } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "note" } },
+    { "path": "/1/0", "kind": "paragraph" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "A footnote." } }
   ]
 }

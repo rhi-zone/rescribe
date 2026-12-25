@@ -1,0 +1,10 @@
+{
+  "description": "The body of {html} can span lines, also empty ones, and nothing in it is markup",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "jira", "content": "{html}\n<b>\n\n* x\n</b>\n{html}" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "after" } }
+  ]
+}

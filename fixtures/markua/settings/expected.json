@@ -1,0 +1,9 @@
+{
+  "description": "A block in curly braces at the start of the document holds its settings",
+  "category": "happy",
+  "metadata": { "title": "My Book" },
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "markua" } },
+    { "path": "/1", "kind": "heading" }
+  ]
+}

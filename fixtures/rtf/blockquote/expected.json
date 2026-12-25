@@ -1,0 +1,9 @@
+{
+  "description": "RTF has no quotations, only paragraphs indented on both sides",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "rtf:para-props": "\\li720\\ri720" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "quoted" } },
+    { "path": "/1", "kind": "paragraph", "props": { "rtf:para-props": null } }
+  ]
+}

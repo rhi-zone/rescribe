@@ -5,6 +5,10 @@
     "A Great Paper",
     "Nature",
     "10.1000/xyz123",
-    "2020"
+    "2020",
+    "<ref-type name=\"Journal Article\">17</ref-type>",
+    "<authors><author>Smith, John</author></authors>",
+    "<secondary-title>Nature</secondary-title>",
+    "<electronic-resource-num>10.1000/xyz123</electronic-resource-num>"
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "description": "<literal> with style and exact",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "content": "*x*\n\ny", "format": "latex", "muse:exact": true } }
+  ]
+}

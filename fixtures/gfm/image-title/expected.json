@@ -1,8 +1,8 @@
 {
-  "description": "Image with title produces image node; title is not tracked in IR",
+  "description": "Image with title produces an image node with url, alt and title",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "image", "props": { "url": "image.png" } }
+    { "path": "/0/0", "kind": "image", "props": { "url": "image.png", "alt": "alt", "title": "My Title" } }
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "description": "The authors' addresses. EndNote's schema spells auth-affiliaton like this",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "auth-address" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "1 Main St" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "auth-affiliaton" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "ACME" } }
+  ]
+}

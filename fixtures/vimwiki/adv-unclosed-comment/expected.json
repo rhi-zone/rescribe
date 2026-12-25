@@ -1,0 +1,8 @@
+{
+  "description": "An unclosed comment runs to the end of the document",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "vimwiki", "content": "%%+ never closed\n= not a heading =+%%" } }
+  ]
+}

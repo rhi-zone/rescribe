@@ -1,7 +1,18 @@
 {
-  "description": "csv-table directive becomes div with rst:directive prop",
+  "description": "A csv-table is a table with a caption and a header row from the header option",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "csv-table" } }
+    { "path": "/0", "kind": "table" },
+    { "path": "/0/0", "kind": "caption" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "My CSV Table" } },
+    { "path": "/0/1", "kind": "table_header" },
+    { "path": "/0/1/0", "kind": "table_cell" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Name" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "Value" } },
+    { "path": "/0/2", "kind": "table_row" },
+    { "path": "/0/2/0/0", "kind": "text", "props": { "content": "Alpha" } },
+    { "path": "/0/2/1/0", "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/3", "kind": "table_row" },
+    { "path": "/0/3/1/0", "kind": "text", "props": { "content": "2" } }
   ]
 }

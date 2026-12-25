@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <abstract>First line.&#xD;Second line.</abstract>
+      <notes>One&#13;&#13;Two</notes>
+    </record>
+  </records>
+</xml>

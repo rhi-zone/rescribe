@@ -1,0 +1,4 @@
+{
+  "description": "Text that would be linked is escaped, and nothing else is",
+  "output_contains": ["!JavaScript. It's good"]
+}

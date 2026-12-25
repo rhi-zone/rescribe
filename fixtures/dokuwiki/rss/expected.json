@@ -1,0 +1,7 @@
+{
+  "description": "Feed aggregation is kept as raw DokuWiki",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "dokuwiki", "content": "{{rss>http://example.org/feed 5 date}}" } }
+  ]
+}

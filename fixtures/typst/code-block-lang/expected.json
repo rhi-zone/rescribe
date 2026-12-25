@@ -1,0 +1,7 @@
+{
+  "description": "Language tag, and removal of the common indentation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "rust", "content": "fn main() {\n  x\n}" } }
+  ]
+}

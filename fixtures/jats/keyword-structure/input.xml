@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><article-meta><kwd-group><compound-kwd><compound-kwd-part>a</compound-kwd-part><compound-kwd-part>b</compound-kwd-part></compound-kwd><nested-kwd><kwd>c</kwd><nested-kwd><kwd>d</kwd></nested-kwd></nested-kwd></kwd-group><kwd-group><unstructured-kwd-group>x, y</unstructured-kwd-group></kwd-group></article-meta></front>
+  <body><p>Body.</p></body>
+</article>

@@ -1,0 +1,9 @@
+{
+  "description": ".RS and .RE leave the font as it is",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/1", "kind": "blockquote" },
+    { "path": "/1/0/0", "kind": "strong" }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "a cell with role=label, the attribute the Guidelines define for headings, is a table_header",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header", "props": { "tei:attr:role": "label" } },
+    { "path": "/0/0/1", "kind": "table_cell", "props": { "tei:attr:role": "data" } }
+  ]
+}

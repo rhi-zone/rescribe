@@ -1,0 +1,12 @@
+{
+  "description": "Colons in the delimiter row align the columns; the first row is the header",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header", "props": { "style:align": "left" } },
+    { "path": "/0/0/1", "kind": "table_header", "props": { "style:align": "center" } },
+    { "path": "/0/0/2", "kind": "table_header", "props": { "style:align": "right" } },
+    { "path": "/0/0/3", "kind": "table_header", "props": { "style:align": null } },
+    { "path": "/0/1/0", "kind": "table_cell", "props": { "style:align": "left" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "a|b" } }
+  ]
+}

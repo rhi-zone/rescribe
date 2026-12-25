@@ -1,0 +1,7 @@
+{
+  "description": "An embedded PNG is an image that refers to a resource",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "rtf:raw": "{\\pict\\pngblip\\picw1\\pich1 89504e470d0a1a0a}" } }
+  ]
+}

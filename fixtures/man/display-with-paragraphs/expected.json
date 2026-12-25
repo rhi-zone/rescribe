@@ -1,0 +1,10 @@
+{
+  "description": "Lines stay unfilled across paragraph macros until .fi",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a" } },
+    { "path": "/1", "kind": "definition_list" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "foo" } },
+    { "path": "/1/1/0", "kind": "code_block", "props": { "content": "b\nc" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Image with a width, alignment and caption",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "alt": "A caption", "muse:image-options": "50 r", "url": "a.png" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "text after the root element is reported and kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 2 },
+    { "path": "/1", "kind": "text", "props": {"content": "b\n"} }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "an <array> has table rows and cells, but isn't a table",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": {"id": "a1","jats:tag": "array"} },
+    { "path": "/0/0/0", "kind": "table_body" },
+    { "path": "/0/0/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0/1", "kind": "table_cell" }
+  ]
+}

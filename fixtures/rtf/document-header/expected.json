@@ -1,0 +1,10 @@
+{
+  "description": "Header content is not document text; title and author are metadata",
+  "category": "happy",
+  "metadata": { "title": "My \u20ac title", "author": "Ann" },
+  "assertions": [
+    { "path": "/", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

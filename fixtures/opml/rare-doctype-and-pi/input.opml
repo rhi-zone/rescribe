@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="opml.xsl" type="text/xsl"?>
+<!DOCTYPE opml SYSTEM "opml.dtd">
+<opml version="2.0">
+  <body>
+    <outline text="Item"/>
+  </body>
+</opml>

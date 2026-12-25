@@ -1,0 +1,21 @@
+{
+  "description": "The roles of a book's secondary authors (series editors), tertiary authors (editors), secondary title (series) and pages (their number) differ from those of an article; likewise for proceedings, cases and patents. The meanings are those of Zotero's EndNote XML translator",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "secondary-authors/author" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "editor", "endnote:field": "tertiary-authors/author" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/secondary-title" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "pages" } },
+    { "path": "/0/1/0", "kind": "bibliography_field", "props": { "field:role": "editor", "endnote:field": "secondary-authors/author" } },
+    { "path": "/0/1/1", "kind": "bibliography_field", "props": { "field:role": "container_title", "endnote:field": "titles/secondary-title" } },
+    { "path": "/0/1/2", "kind": "bibliography_field", "props": { "field:role": "issue", "endnote:field": "number" } },
+    { "path": "/0/2/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/secondary-title" } },
+    { "path": "/0/2/1", "kind": "bibliography_field", "props": { "field:role": "container_title", "endnote:field": "custom3" } },
+    { "path": "/0/2/2", "kind": "bibliography_field", "props": { "field:role": "publisher_location", "endnote:field": "custom1" } },
+    { "path": "/0/3/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "publisher" } },
+    { "path": "/0/3/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "number" } },
+    { "path": "/0/4/0", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "secondary-authors/author" } },
+    { "path": "/0/4/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "volume" } },
+    { "path": "/0/4/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "publisher" } }
+  ]
+}

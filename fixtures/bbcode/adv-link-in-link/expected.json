@@ -1,0 +1,10 @@
+{
+  "description": "A link tag in a link is text; the first end tag ends the outer link",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://a.example" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "[url=http://b.example]x" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "[/url]" } }
+  ]
+}

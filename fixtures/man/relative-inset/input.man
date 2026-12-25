@@ -1,0 +1,5 @@
+Before.
+.RS 4
+Inside.
+.RE
+After.

@@ -1,0 +1,12 @@
+{
+  "description": "White space around a value is layout, and within it stands for one space",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "endnote:rec-number": "7", "endnote:key": "7", "endnote:type": "17" }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "children_count": 3 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "A long title in " } },
+    { "path": "/0/0/0/1/0", "kind": "text", "props": { "content": "two" } },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": " styles" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "10.1000/1" } }
+  ]
+}

@@ -1,0 +1,5 @@
+#+title: T
+#+date: d
+#+AUTHOR: A
+
+Text

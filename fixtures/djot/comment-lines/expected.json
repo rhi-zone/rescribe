@@ -1,0 +1,9 @@
+{
+  "description": "Unindented lines do not continue a block attribute, but an inline comment can span them",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "djot", "content": "{% text %}" } }
+  ]
+}

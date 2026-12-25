@@ -1,0 +1,4 @@
+{
+  "description": "Strong text in a footnote in strong text has no delimiters, which would end the outer one",
+  "output_contains": ["**a((bc))**"]
+}

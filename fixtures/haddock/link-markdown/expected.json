@@ -1,0 +1,8 @@
+{
+  "description": "[label](url) is a link; the label may contain markup",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com" }, "children_count": 2 },
+    { "path": "/0/1/1", "kind": "emphasis" }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "repeated body tags only add attributes to the body and do not interrupt the paragraph",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "xy" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Text on the line after a heading is a paragraph",
+  "category": "integration",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

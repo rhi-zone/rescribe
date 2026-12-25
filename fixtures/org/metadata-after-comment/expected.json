@@ -1,0 +1,7 @@
+{
+  "description": "A comment above the keywords does not keep them from being metadata",
+  "metadata": { "title": "T" },
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "org", "content": "# -*- mode: org -*-" } }
+  ]
+}

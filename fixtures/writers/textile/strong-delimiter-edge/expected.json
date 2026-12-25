@@ -1,0 +1,4 @@
+{
+  "description": "Delimiter characters at the edge of a phrase are escaped",
+  "output_contains": ["*ab&#42;&#42;*"]
+}

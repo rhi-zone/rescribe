@@ -1,0 +1,8 @@
+{
+  "description": "Tag names ignore case, next to letters whose lowercase form has another length",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "İ" } },
+    { "path": "/1", "kind": "code_block", "props": { "content": "İẞ" } }
+  ]
+}

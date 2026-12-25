@@ -1,0 +1,7 @@
+{
+  "description": "Diary timestamp with a time range",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "org:timestamp-active": true, "content": "%%(diary-float t 4 2) 12:00-14:00" } }
+  ]
+}

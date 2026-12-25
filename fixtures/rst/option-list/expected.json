@@ -1,8 +1,15 @@
 {
-  "description": "RST option list has no dedicated parser support; falls through to paragraph",
+  "description": "An option list maps to a definition list with the options as code",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text" }
+    { "path": "/0", "kind": "definition_list", "props": { "rst:option-list": true } },
+    { "path": "/0/0", "kind": "definition_term" },
+    { "path": "/0/0/0", "kind": "code", "props": { "content": "-v" } },
+    { "path": "/0/1", "kind": "definition_desc" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Verbose output" } },
+    { "path": "/0/2", "kind": "definition_term" },
+    { "path": "/0/2/0", "kind": "code", "props": { "content": "--help" } },
+    { "path": "/0/3", "kind": "definition_desc" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "Show help message" } }
   ]
 }

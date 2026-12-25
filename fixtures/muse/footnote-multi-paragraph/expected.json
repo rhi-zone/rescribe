@@ -1,0 +1,10 @@
+{
+  "description": "Footnote with an indented second paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "1" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/1/1", "kind": "paragraph" },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "Two" } }
+  ]
+}

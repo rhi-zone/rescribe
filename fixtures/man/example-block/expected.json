@@ -1,6 +1,6 @@
 {
-  "description": ".EX/.EE block produces an example_block node with preformatted content",
+  "description": ".EX/.EE produces a code_block node that remembers the macro",
   "assertions": [
-    { "path": "/0", "kind": "example_block", "props": { "content": "int main() {\n    return 0;\n}" } }
+    { "path": "/0", "kind": "code_block", "props": { "content": "int main() {\n    return 0;\n}", "man:macro": "EX" } }
   ]
 }

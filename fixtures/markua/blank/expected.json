@@ -1,0 +1,8 @@
+{
+  "description": "Four or more underscores are a line to fill in",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "span", "props": { "markua:blank": true } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "_____" } }
+  ]
+}

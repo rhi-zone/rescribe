@@ -1,0 +1,7 @@
+{
+  "description": "A link description cannot hold a line break, so two backslashes at its end are text",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://a.example" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a\\\\" } }
+  ]
+}

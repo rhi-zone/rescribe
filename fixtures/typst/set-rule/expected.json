@@ -1,0 +1,8 @@
+{
+  "description": "A set rule is code without content, outside of the paragraph after it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "typst", "content": "#set text(size: 12pt)" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

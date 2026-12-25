@@ -1,8 +1,11 @@
 {
-  "description": "Footnote reference with (( )) syntax",
+  "description": "Inline footnote with (( )) syntax",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "footnote_ref", "props": { "content": "footnote text" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "footnote_def", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "footnote text" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
   ]
 }

@@ -1,7 +1,13 @@
 {
-  "description": "Smart punctuation: em-dash (---), en-dash (--), and ellipsis (...) are converted to Unicode characters",
+  "description": "Three hyphens are an em dash, two an en dash, three periods an ellipsis",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "An em" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u2014" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "dash and an en" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "\u2013" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "dash and an ellipsis" } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "\u2026" } }
   ]
 }

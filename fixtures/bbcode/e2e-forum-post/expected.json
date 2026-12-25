@@ -1,0 +1,23 @@
+{
+  "description": "A forum reply with quote, text, list, code, picture and signature",
+  "category": "e2e",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 7 },
+    { "path": "/0", "kind": "blockquote", "props": { "bbcode:author": "alice" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "blockquote", "props": { "bbcode:author": "bob" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Does it build?" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Not here." } },
+    { "path": "/1", "kind": "paragraph", "children_count": 5 },
+    { "path": "/1/1", "kind": "strong" },
+    { "path": "/1/3", "kind": "line_break" },
+    { "path": "/1/4", "kind": "text", "props": { "content": "Try this:" } },
+    { "path": "/2", "kind": "list", "props": { "ordered": true }, "children_count": 2 },
+    { "path": "/2/0/1", "kind": "link", "props": { "url": "https://example.com/dl" } },
+    { "path": "/2/1/1", "kind": "code_block", "props": { "content": "make clean\n  make" } },
+    { "path": "/3/0", "kind": "text", "props": { "content": "Result:" } },
+    { "path": "/4", "kind": "div", "props": { "style:align": "center" } },
+    { "path": "/4/0/0", "kind": "image", "props": { "url": "https://example.com/ok.png" } },
+    { "path": "/5", "kind": "horizontal_rule" },
+    { "path": "/6/0", "kind": "span", "props": { "style:size": "85" } }
+  ]
+}

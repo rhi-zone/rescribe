@@ -1,0 +1,7 @@
+{
+  "description": "Attribute references in a link target are resolved",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.org/a" } }
+  ]
+}

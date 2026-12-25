@@ -1,0 +1,9 @@
+{
+  "description": "Conditional on its own, kept as source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "typst", "content": "#if x == 1 [one] else if x == 2 [two] else [many]" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Body" } }
+  ]
+}

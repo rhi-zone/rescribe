@@ -1,0 +1,8 @@
+{
+  "description": "An anchor on its own line is the id of the next block",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "props": { "id": "here" } }
+  ]
+}

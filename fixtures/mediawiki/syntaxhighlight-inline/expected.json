@@ -1,0 +1,7 @@
+{
+  "description": "Inline code with a language",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/1","kind":"code","props":{"content":"int i;","language":"c"}}
+  ]
+}

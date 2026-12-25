@@ -1,0 +1,9 @@
+{
+  "description": "A superscript can start a paragraph",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0/0","kind":"superscript"},
+    {"path":"/0/0/0","kind":"text","props":{"content":"2"}},
+    {"path":"/0/1","kind":"text","props":{"content":"H"}}
+  ]
+}

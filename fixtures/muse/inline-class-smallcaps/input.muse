@@ -1,0 +1,1 @@
+<class name="x">a</class> <sc>b</sc> <sf>c</sf>

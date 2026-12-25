@@ -1,0 +1,15 @@
+{
+  "description": "Continuation lines belong to the item they are indented under, also after a nested list",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "continued" } },
+    { "path": "/0/1", "kind": "list_item", "children_count": 3 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Item 2" } },
+    { "path": "/0/1/1", "kind": "list", "children_count": 1 },
+    { "path": "/0/1/1/0/0/2", "kind": "text", "props": { "content": "sub continued" } },
+    { "path": "/0/1/2", "kind": "paragraph" },
+    { "path": "/0/1/2/0", "kind": "text", "props": { "content": "Continuation of Item 2" } }
+  ]
+}

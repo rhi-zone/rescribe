@@ -1,0 +1,12 @@
+{
+  "description": "An indirect target takes the destination of the target it names, here an internal one",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "#two" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "#two" } },
+    { "path": "/1", "kind": "rst:target", "props": { "name": "one", "indirect": true } },
+    { "path": "/2", "kind": "rst:target", "props": { "name": "two", "id": "two" } },
+    { "path": "/3", "kind": "paragraph" }
+  ]
+}

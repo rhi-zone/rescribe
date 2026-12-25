@@ -1,0 +1,7 @@
+{
+  "description": "A leading space guards closing braces in a block and is removed",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "if (x) {\n }}}\n" } }
+  ]
+}

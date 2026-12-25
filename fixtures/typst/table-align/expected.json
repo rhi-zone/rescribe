@@ -1,0 +1,8 @@
+{
+  "description": "Alignment stays in the arguments of the table",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 1, "props": { "columns": 2, "typst:args": "align: (left, right)" } },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 }
+  ]
+}

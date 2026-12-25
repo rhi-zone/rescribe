@@ -1,0 +1,9 @@
+{
+  "description": "Raw HTML, inline and as a block, is kept as raw content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "<div>\n*not emphasis*\n</div>" } },
+    { "path": "/1/1", "kind": "raw_inline", "props": { "format": "html", "content": "<b>" } },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "html", "content": "<!-- a\n\nb -->" } }
+  ]
+}

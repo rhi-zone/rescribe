@@ -1,0 +1,6 @@
+{
+  "description": "Ordered list that starts at 3",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 3 }, "children_count": 2 }
+  ]
+}

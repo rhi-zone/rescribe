@@ -1,6 +1,8 @@
 {
-  "description": "@returns annotation produces a property node with key 'returns'",
+  "description": "Haddock has no @returns; it is text",
+  "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "property", "props": { "key": "returns" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "@returns The computed result" } }
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "description": "- items and * items are in the same list",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 }
+  ]
+}

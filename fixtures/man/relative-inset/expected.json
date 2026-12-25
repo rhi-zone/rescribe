@@ -1,0 +1,10 @@
+{
+  "description": ".RS/.RE indent everything between them, which is a blockquote",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "blockquote", "children_count": 1, "props": { "man:indent": "4" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Inside." } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "After." } }
+  ]
+}

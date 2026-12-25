@@ -1,0 +1,12 @@
+{
+  "description": "Subscript and superscript without braces, whose last character is alphanumeric, and the asterisk form",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/1", "kind": "subscript", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/3", "kind": "superscript" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "x,y" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": ". c" } },
+    { "path": "/0/5/0", "kind": "text", "props": { "content": "*" } }
+  ]
+}

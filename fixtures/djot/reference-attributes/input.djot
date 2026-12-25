@@ -1,0 +1,5 @@
+{title=foo}
+[ref]: /a/
+  b/c
+
+[ref][] and ![ref][ref]{title=bar}

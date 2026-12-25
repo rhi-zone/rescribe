@@ -1,0 +1,4 @@
+{
+  "description": "Code is written in a backtick fence with its language",
+  "output_contains": ["```rust\nfn main() {}\n```"]
+}

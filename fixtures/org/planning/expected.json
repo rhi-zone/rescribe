@@ -1,0 +1,7 @@
+{
+  "description": "All three planning keywords on the line below the heading, followed by a property drawer",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "heading", "props": { "org:todo": "DONE", "org:closed": "[2024-01-21 Sun]", "org:deadline": "<2024-01-20 Sat>", "org:scheduled": "<2024-01-15 Mon>", "org:prop:ID": "x" } }
+  ]
+}

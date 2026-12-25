@@ -1,0 +1,11 @@
+{
+  "description": "Endnotes: [#label] references, note#label. definitions, and notelist. where they are rendered",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "A claim" } },
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "#src" } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "#src" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "The source." } },
+    { "path": "/2", "kind": "textile:notelist" }
+  ]
+}

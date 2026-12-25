@@ -1,0 +1,12 @@
+{
+  "description": "a <p> may contain blocks; it becomes a div tagged jats:tag=\"p\" whose text before and after the block stands in paragraphs marked jats:implied",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0",     "kind": "div", "props": { "jats:tag": "p" }, "children_count": 3 },
+    { "path": "/0/0/0",   "kind": "paragraph", "props": { "jats:implied": true } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Before " } },
+    { "path": "/0/0/1",   "kind": "list" },
+    { "path": "/0/0/2",   "kind": "paragraph", "props": { "jats:implied": true }, "children_count": 3 },
+    { "path": "/0/0/2/1", "kind": "strong" }
+  ]
+}

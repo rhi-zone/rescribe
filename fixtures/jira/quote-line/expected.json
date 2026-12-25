@@ -1,0 +1,10 @@
+{
+  "description": "bq. makes a quote of one line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Quoted text" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

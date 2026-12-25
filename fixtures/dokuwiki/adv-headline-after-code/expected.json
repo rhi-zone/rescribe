@@ -1,0 +1,10 @@
+{
+  "description": "Headline markup on a line that doesn't start with it is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/", "children_count": 2 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "x" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "== y ==" } }
+  ]
+}

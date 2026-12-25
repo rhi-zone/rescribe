@@ -1,0 +1,9 @@
+{
+  "description": "Table cells hold timestamps but not statistics cookies or inline source blocks; src_c is text with a subscript",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "[1/2] src" } },
+    { "path": "/0/0/0/1", "kind": "subscript" },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "{x}" } },
+    { "path": "/0/0/1/0", "kind": "span", "props": { "content": "2024-01-01", "org:timestamp-active": false } }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Brackets around a link don't become part of it",
+  "output_contains": ["[%%%%[[u|a]]<nowiki></nowiki>]"]
+}

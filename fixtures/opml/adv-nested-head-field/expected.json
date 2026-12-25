@@ -1,0 +1,8 @@
+{
+  "description": "An element nested in a head field doesn't cut the field short: its value is all of its text",
+  "category": "adversarial",
+  "metadata": { "title": "before inner after" },
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Item" } }
+  ]
+}

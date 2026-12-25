@@ -1,723 +1,433 @@
-//! VimWiki parser.
+//! Tree reader.
+
+use std::borrow::Cow;
 
 use crate::ast::*;
+use crate::block::Reader;
+use crate::sink::{Construct, Sink, Style};
 
 /// Parse a VimWiki string into a [`VimwikiDoc`].
 pub fn parse(input: &str) -> (VimwikiDoc, Vec<Diagnostic>) {
-    let mut p = Parser::new(input);
-    let blocks = p.parse();
-    (
+    parse_bytes(input.as_bytes())
+}
+
+/// Invalid UTF-8 is replaced with U+FFFD, with a diagnostic.
+pub(crate) fn parse_bytes(input: &[u8]) -> (VimwikiDoc, Vec<Diagnostic>) {
+    let mut reader = Reader::default();
+    let mut builder = TreeBuilder::default();
+    let mut rest = input;
+    while let Some(consumed) = reader.step(rest, true, &mut builder) {
+        rest = &rest[consumed..];
+    }
+    reader.finish(&mut builder);
+    (builder.into_doc(input.len()), reader.take_diagnostics())
+}
+
+/// A node whose end has not been reached.
+enum Open {
+    Block(Block),
+    Item(ListItem),
+    Row(Vec<TableCell>, Span),
+    Cell(TableCell),
+    Term(Vec<Inline>, Span),
+    Definition(Definition),
+    Inline(Inline),
+    Comment {
+        style: CommentStyle,
+        /// `None` before the first line.
+        text: Option<String>,
+        span: Span,
+    },
+}
+
+/// What a comment or placeholder becomes, depending on where it stands.
+enum Place {
+    Block,
+    Row,
+    Inline,
+}
+
+/// Builds the AST directly from what the parser recognizes.
+#[derive(Default)]
+pub(crate) struct TreeBuilder {
+    blocks: Vec<Block>,
+    open: Vec<Open>,
+}
+
+impl TreeBuilder {
+    pub(crate) fn into_doc(self, len: usize) -> VimwikiDoc {
+        debug_assert!(self.open.is_empty());
         VimwikiDoc {
-            blocks,
-            span: Span::NONE,
-        },
-        vec![],
-    )
-}
-
-struct Parser<'a> {
-    lines: Vec<&'a str>,
-    pos: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Self {
-        Self {
-            lines: input.lines().collect(),
-            pos: 0,
+            blocks: self.blocks,
+            span: Span::new(0, len),
         }
     }
 
-    fn parse(&mut self) -> Vec<Block> {
-        let mut blocks = Vec::new();
-
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-
-            if line.trim().is_empty() {
-                self.pos += 1;
-                continue;
-            }
-
-            // Comment line (skip)
-            if line.trim_start().starts_with("%% ") || line.trim() == "%%" {
-                self.pos += 1;
-                continue;
-            }
-
-            // Heading = Title = to ====== Title ======
-            if let Some(block) = self.try_parse_heading(line) {
-                blocks.push(block);
-                self.pos += 1;
-                continue;
-            }
-
-            // Horizontal rule (4+ dashes)
-            if line.trim().chars().all(|c| c == '-') && line.trim().len() >= 4 {
-                blocks.push(Block::HorizontalRule { span: Span::NONE });
-                self.pos += 1;
-                continue;
-            }
-
-            // Preformatted block {{{ ... }}}
-            if line.trim_start().starts_with("{{{") && !is_inline_preformatted(line) {
-                blocks.push(self.parse_preformatted());
-                continue;
-            }
-
-            let trimmed = line.trim_start();
-
-            // Definition list (; term\n: definition)
-            if trimmed.starts_with("; ") {
-                blocks.push(self.parse_definition_list());
-                continue;
-            }
-
-            // Unordered list (* or -)
-            if (trimmed.starts_with("* ") && !trimmed.starts_with("**"))
-                || trimmed.starts_with("- ")
-            {
-                blocks.push(self.parse_list(false));
-                continue;
-            }
-
-            // Ordered list (# or 1. or a))
-            if trimmed.starts_with("# ") || self.is_ordered_list_item(line) {
-                blocks.push(self.parse_list(true));
-                continue;
-            }
-
-            // Blockquote (lines starting with >)
-            if trimmed.starts_with("> ") || trimmed == ">" {
-                blocks.push(self.parse_blockquote());
-                continue;
-            }
-
-            // Table
-            if trimmed.starts_with('|') {
-                blocks.push(self.parse_table());
-                continue;
-            }
-
-            // Regular paragraph
-            blocks.push(self.parse_paragraph());
+    fn push_block(&mut self, block: Block) {
+        match self.open.last_mut() {
+            Some(Open::Block(Block::Blockquote { blocks, .. })) => blocks.push(block),
+            Some(Open::Item(item)) => item.blocks.push(block),
+            _ => self.blocks.push(block),
         }
-
-        blocks
     }
 
-    fn try_parse_heading(&self, line: &str) -> Option<Block> {
-        let trimmed = line.trim();
-
-        // Count leading =
-        let level = trimmed.chars().take_while(|&c| c == '=').count();
-        if level == 0 || level > 6 {
-            return None;
+    fn place(&self) -> Place {
+        match self.open.last() {
+            None | Some(Open::Item(_) | Open::Block(Block::Blockquote { .. })) => Place::Block,
+            Some(Open::Block(Block::Table { .. })) => Place::Row,
+            _ => Place::Inline,
         }
-
-        // Check for matching trailing =
-        let trailing = trimmed.chars().rev().take_while(|&c| c == '=').count();
-        if trailing < level {
-            return None;
-        }
-
-        // Guard against degenerate input like a lone "=" (level + trailing > len).
-        if level + trailing > trimmed.len() {
-            return None;
-        }
-
-        // Extract content
-        let content = &trimmed[level..trimmed.len() - trailing].trim();
-        if content.is_empty() {
-            return None;
-        }
-
-        let inlines = parse_inline(content);
-        Some(Block::Heading {
-            level,
-            inlines,
-            span: Span::NONE,
-        })
     }
 
-    fn parse_preformatted(&mut self) -> Block {
-        let mut content = String::new();
-        let first_line = self.lines[self.pos].trim_start();
-
-        // Check for language after {{{
-        let language = if first_line.len() > 3 {
-            let after = first_line[3..].trim();
-            if !after.is_empty() {
-                // Handle class="lang" style
-                let lang = if let Some(rest) = after.strip_prefix("class=\"") {
-                    rest.strip_suffix('"').unwrap_or(rest).to_string()
-                } else {
-                    after.to_string()
-                };
-                Some(lang)
-            } else {
-                None
+    fn push_inline(&mut self, inline: Inline) {
+        let inlines = match self.open.last_mut() {
+            Some(Open::Block(
+                Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. },
+            )) => inlines,
+            Some(Open::Cell(cell)) => &mut cell.inlines,
+            Some(Open::Term(inlines, _)) => inlines,
+            Some(Open::Definition(definition)) => &mut definition.inlines,
+            Some(Open::Inline(
+                Inline::Bold(inlines, _)
+                | Inline::Italic(inlines, _)
+                | Inline::Strikethrough(inlines, _)
+                | Inline::Superscript(inlines, _)
+                | Inline::Subscript(inlines, _),
+            )) => inlines,
+            Some(Open::Inline(Inline::Link { description, .. })) => {
+                description.get_or_insert_default()
             }
-        } else {
-            None
+            _ => return,
         };
+        inlines.push(inline);
+    }
 
-        self.pos += 1;
+    fn open(&mut self, block: Block) {
+        self.open.push(Open::Block(block));
+    }
 
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            if line.trim() == "}}}" {
-                self.pos += 1;
-                break;
-            }
-            if !content.is_empty() {
-                content.push('\n');
-            }
+    fn push_row(&mut self, row: TableRow) {
+        if let Some(Open::Block(Block::Table { rows, .. })) = self.open.last_mut() {
+            rows.push(row);
+        }
+    }
+
+    /// Append a line to the open code or math block.
+    fn push_line(&mut self, line: &str) {
+        if let Some(Open::Block(
+            Block::CodeBlock { content, .. } | Block::MathBlock { content, .. },
+        )) = self.open.last_mut()
+        {
             content.push_str(line);
-            self.pos += 1;
-        }
-
-        Block::CodeBlock {
-            language,
-            content,
-            span: Span::NONE,
+            content.push('\n');
         }
     }
 
-    fn is_ordered_list_item(&self, line: &str) -> bool {
-        let trimmed = line.trim_start();
-        // Check for # style
-        if trimmed.starts_with("# ") {
-            return true;
+    fn close(&mut self, end: usize) {
+        match self.open.pop() {
+            Some(Open::Block(mut block)) => {
+                let (Block::Paragraph { span, .. }
+                | Block::Heading { span, .. }
+                | Block::CodeBlock { span, .. }
+                | Block::MathBlock { span, .. }
+                | Block::Blockquote { span, .. }
+                | Block::List { span, .. }
+                | Block::Table { span, .. }
+                | Block::HorizontalRule { span }
+                | Block::DefinitionList { span, .. }
+                | Block::Placeholder { span, .. }
+                | Block::PlainHtml { span, .. }
+                | Block::Comment { span, .. }) = &mut block;
+                span.end = end;
+                self.push_block(block);
+            }
+            Some(Open::Item(mut item)) => {
+                item.span.end = end;
+                if let Some(Open::Block(Block::List { items, .. })) = self.open.last_mut() {
+                    items.push(item);
+                }
+            }
+            Some(Open::Row(cells, span)) => self.push_row(TableRow::Cells {
+                cells,
+                span: Span::new(span.start, end),
+            }),
+            Some(Open::Cell(mut cell)) => {
+                cell.span.end = end;
+                if let Some(Open::Row(cells, _)) = self.open.last_mut() {
+                    cells.push(cell);
+                }
+            }
+            Some(Open::Term(term, span)) => {
+                if let Some(Open::Block(Block::DefinitionList { items, .. })) = self.open.last_mut()
+                {
+                    items.push(DefinitionItem {
+                        term,
+                        definitions: Vec::new(),
+                        span: Span::new(span.start, end),
+                    });
+                }
+            }
+            Some(Open::Definition(mut definition)) => {
+                definition.span.end = end;
+                if let Some(Open::Block(Block::DefinitionList { items, .. })) = self.open.last_mut()
+                {
+                    if items.is_empty() {
+                        items.push(DefinitionItem {
+                            term: Vec::new(),
+                            definitions: Vec::new(),
+                            span: definition.span,
+                        });
+                    }
+                    if let Some(item) = items.last_mut() {
+                        item.span.end = end;
+                        item.definitions.push(definition);
+                    }
+                }
+            }
+            Some(Open::Inline(mut inline)) => {
+                if let Inline::Bold(_, span)
+                | Inline::Italic(_, span)
+                | Inline::Strikethrough(_, span)
+                | Inline::Superscript(_, span)
+                | Inline::Subscript(_, span)
+                | Inline::Link { span, .. } = &mut inline
+                {
+                    span.end = end;
+                }
+                self.push_inline(inline);
+            }
+            Some(Open::Comment { style, text, span }) => {
+                let text = text.unwrap_or_default();
+                let span = Span::new(span.start, end);
+                match self.place() {
+                    Place::Block => self.push_block(Block::Comment { style, text, span }),
+                    Place::Row => self.push_row(TableRow::Comment { style, text, span }),
+                    Place::Inline => self.push_inline(Inline::Comment { style, text, span }),
+                }
+            }
+            None => {}
         }
-        // Check for 1. style
-        if let Some(dot_pos) = trimmed.find(". ") {
-            let prefix = &trimmed[..dot_pos];
-            return prefix.chars().all(|c| c.is_ascii_digit());
-        }
-        // Check for a) style
-        if let Some(paren_pos) = trimmed.find(") ") {
-            let prefix = &trimmed[..paren_pos];
-            return prefix.len() == 1 && prefix.chars().all(|c| c.is_ascii_lowercase());
-        }
-        false
+    }
+}
+
+impl<'a> Sink<'a> for TreeBuilder {
+    fn start_paragraph(&mut self, span: Span) {
+        self.open(Block::Paragraph {
+            inlines: Vec::new(),
+            span,
+        });
     }
 
-    fn parse_list(&mut self, ordered: bool) -> Block {
-        let mut items = Vec::new();
-        let base_indent = self.lines[self.pos].len() - self.lines[self.pos].trim_start().len();
+    fn start_heading(&mut self, level: usize, centered: bool, span: Span) {
+        self.open(Block::Heading {
+            level,
+            centered,
+            inlines: Vec::new(),
+            span,
+        });
+    }
 
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            let indent = line.len() - line.trim_start().len();
-            let trimmed = line.trim_start();
+    fn start_blockquote(&mut self, style: QuoteStyle, span: Span) {
+        self.open(Block::Blockquote {
+            style,
+            blocks: Vec::new(),
+            span,
+        });
+    }
 
-            if trimmed.is_empty() {
-                self.pos += 1;
-                continue;
-            }
-
-            // Check if still in list at same or deeper level
-            if indent < base_indent {
-                break;
-            }
-
-            let is_bullet = (trimmed.starts_with("* ") && !trimmed.starts_with("**"))
-                || trimmed.starts_with("- ");
-            let is_hash = trimmed.starts_with("# ");
-            let is_numbered = self.is_ordered_list_item(line);
-
-            if !is_bullet && !is_numbered && !is_hash {
-                break;
-            }
-
-            // A marker-type change (bullet run followed by a numbered/hash
-            // run, or vice versa) ends *this* list rather than being folded
-            // into it — even across a blank line the loop above already
-            // skipped past. `#` and digit/letter markers both count as
-            // "ordered" here, matching the dispatcher above that routes
-            // both to `parse_list(true)`.
-            let marker_is_ordered = is_numbered || is_hash;
-            if marker_is_ordered != ordered {
-                break;
-            }
-
-            // Extract item content
-            let content = if is_bullet || is_hash {
-                &trimmed[2..]
-            } else if let Some(pos) = trimmed.find(". ") {
-                &trimmed[pos + 2..]
-            } else if let Some(pos) = trimmed.find(") ") {
-                &trimmed[pos + 2..]
-            } else {
-                break;
-            };
-
-            // Check for checkbox [ ] or [X]
-            let (checkbox_state, actual_content) = if let Some(rest) = content.strip_prefix("[ ] ")
-            {
-                (Some(false), rest)
-            } else if let Some(rest) = content
-                .strip_prefix("[X] ")
-                .or_else(|| content.strip_prefix("[x] "))
-            {
-                (Some(true), rest)
-            } else {
-                (None, content)
-            };
-
-            let inlines = parse_inline(actual_content);
-            items.push(ListItem {
-                checked: checkbox_state,
-                inlines,
-                span: Span::NONE,
-            });
-            self.pos += 1;
-        }
-
-        Block::List {
+    fn start_list(&mut self, ordered: bool, indent: usize, span: Span) {
+        self.open(Block::List {
             ordered,
-            items,
-            span: Span::NONE,
+            indent,
+            items: Vec::new(),
+            span,
+        });
+    }
+
+    fn start_list_item(&mut self, marker: Cow<'a, str>, checkbox: Option<char>, span: Span) {
+        self.open.push(Open::Item(ListItem {
+            marker: marker.into_owned(),
+            checkbox,
+            blocks: Vec::new(),
+            span,
+        }));
+    }
+
+    fn start_code_block(&mut self, attributes: Option<Cow<'a, str>>, span: Span) {
+        self.open(Block::CodeBlock {
+            attributes: attributes.map(Into::into),
+            content: String::new(),
+            span,
+        });
+    }
+
+    fn code_line(&mut self, line: Cow<'a, str>, _span: Span) {
+        self.push_line(&line);
+    }
+
+    fn start_math_block(&mut self, environment: Option<Cow<'a, str>>, span: Span) {
+        self.open(Block::MathBlock {
+            environment: environment.map(Into::into),
+            content: String::new(),
+            span,
+        });
+    }
+
+    fn math_line(&mut self, line: Cow<'a, str>, _span: Span) {
+        self.push_line(&line);
+    }
+
+    fn horizontal_rule(&mut self, span: Span) {
+        self.push_block(Block::HorizontalRule { span });
+    }
+
+    fn start_table(&mut self, centered: bool, span: Span) {
+        self.open(Block::Table {
+            centered,
+            rows: Vec::new(),
+            span,
+        });
+    }
+
+    fn table_separator(&mut self, columns: Vec<ColumnAlign>, span: Span) {
+        self.push_row(TableRow::Separator { columns, span });
+    }
+
+    fn start_table_row(&mut self, span: Span) {
+        self.open.push(Open::Row(Vec::new(), span));
+    }
+
+    fn start_table_cell(&mut self, kind: CellKind, span: Span) {
+        self.open.push(Open::Cell(TableCell {
+            kind,
+            inlines: Vec::new(),
+            span,
+        }));
+    }
+
+    fn start_definition_list(&mut self, span: Span) {
+        self.open(Block::DefinitionList {
+            items: Vec::new(),
+            span,
+        });
+    }
+
+    fn start_definition_term(&mut self, span: Span) {
+        self.open.push(Open::Term(Vec::new(), span));
+    }
+
+    fn start_definition_desc(&mut self, on_term_line: bool, span: Span) {
+        self.open.push(Open::Definition(Definition {
+            on_term_line,
+            inlines: Vec::new(),
+            span,
+        }));
+    }
+
+    fn placeholder(&mut self, kind: PlaceholderKind, value: Option<Cow<'a, str>>, span: Span) {
+        let value = value.map(Cow::into_owned);
+        match self.place() {
+            Place::Block => self.push_block(Block::Placeholder { kind, value, span }),
+            Place::Row => self.push_row(TableRow::Placeholder { kind, value, span }),
+            Place::Inline => self.push_inline(Inline::Placeholder { kind, value, span }),
         }
     }
 
-    fn parse_blockquote(&mut self) -> Block {
-        let mut content = String::new();
-
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            let trimmed = line.trim_start();
-
-            if !trimmed.starts_with('>') {
-                break;
-            }
-
-            let text = if let Some(rest) = trimmed.strip_prefix("> ") {
-                rest
-            } else if trimmed == ">" {
-                ""
-            } else {
-                break;
-            };
-
-            if !content.is_empty() {
-                content.push(' ');
-            }
-            content.push_str(text);
-            self.pos += 1;
-        }
-
-        let inlines = parse_inline(&content);
-        Block::Blockquote {
-            inlines,
-            span: Span::NONE,
-        }
+    fn plain_html(&mut self, html: Cow<'a, str>, span: Span) {
+        self.push_block(Block::PlainHtml {
+            html: html.into_owned(),
+            span,
+        });
     }
 
-    fn parse_table(&mut self) -> Block {
-        let mut rows = Vec::new();
+    fn start_comment(&mut self, style: CommentStyle, span: Span) {
+        self.open.push(Open::Comment {
+            style,
+            text: None,
+            span,
+        });
+    }
 
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            let trimmed = line.trim();
-
-            if !trimmed.starts_with('|') {
-                break;
-            }
-
-            // Check for separator row (|---|---|)
-            if trimmed.contains("---") {
-                self.pos += 1;
-                continue;
-            }
-
-            let mut cells = Vec::new();
-            let parts: Vec<&str> = trimmed.split('|').collect();
-
-            for part in &parts[1..] {
-                // Skip empty trailing part
-                if part.trim().is_empty() && parts.last() == Some(part) {
-                    continue;
+    fn comment_line(&mut self, line: Cow<'a, str>, _span: Span) {
+        if let Some(Open::Comment { text, .. }) = self.open.last_mut() {
+            match text {
+                Some(text) => {
+                    text.push('\n');
+                    text.push_str(&line);
                 }
-                let inlines = parse_inline(part.trim());
-                cells.push(inlines);
+                None => *text = Some(line.into_owned()),
             }
-
-            if !cells.is_empty() {
-                rows.push(TableRow {
-                    cells,
-                    span: Span::NONE,
-                });
-            }
-            self.pos += 1;
-        }
-
-        Block::Table {
-            rows,
-            span: Span::NONE,
         }
     }
 
-    fn parse_definition_list(&mut self) -> Block {
-        let mut items = Vec::new();
-
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            let trimmed = line.trim_start();
-
-            if !trimmed.starts_with("; ") {
-                break;
-            }
-
-            let term_text = &trimmed[2..];
-            let term = parse_inline(term_text);
-            self.pos += 1;
-
-            // Expect : definition line
-            let desc = if self.pos < self.lines.len() {
-                let dline = self.lines[self.pos].trim_start();
-                if let Some(rest) = dline.strip_prefix(": ") {
-                    self.pos += 1;
-                    parse_inline(rest)
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
-
-            items.push(DefinitionItem {
-                term,
-                desc,
-                span: Span::NONE,
-            });
-        }
-
-        Block::DefinitionList {
-            items,
-            span: Span::NONE,
-        }
+    fn text(&mut self, text: Cow<'a, str>, span: Span) {
+        self.push_inline(Inline::Text(text.into_owned(), span));
     }
 
-    fn parse_paragraph(&mut self) -> Block {
-        let mut text = String::new();
-
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-
-            if line.trim().is_empty() {
-                break;
-            }
-
-            // Check for block elements
-            let trimmed = line.trim_start();
-            if self.try_parse_heading(line).is_some()
-                || (line.trim().chars().all(|c| c == '-') && line.trim().len() >= 4)
-                || (trimmed.starts_with("{{{") && !is_inline_preformatted(line))
-                || (trimmed.starts_with("* ") && !trimmed.starts_with("**"))
-                || trimmed.starts_with("- ")
-                || trimmed.starts_with("# ")
-                || self.is_ordered_list_item(line)
-                || trimmed.starts_with("> ")
-                || trimmed.starts_with('|')
-                || trimmed.starts_with("; ")
-                || trimmed.starts_with("%% ")
-                || trimmed == "%%"
-            {
-                break;
-            }
-
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(line.trim());
-            self.pos += 1;
-        }
-
-        let inlines = parse_inline(&text);
-        Block::Paragraph {
-            inlines,
-            span: Span::NONE,
-        }
-    }
-}
-
-/// Public wrapper for batch module use.
-pub(crate) fn is_inline_preformatted_pub(line: &str) -> bool {
-    is_inline_preformatted(line)
-}
-
-/// Check if a line with `{{{` is an inline preformatted span (contains `}}}` on the same line).
-fn is_inline_preformatted(line: &str) -> bool {
-    if let Some(start) = line.find("{{{") {
-        line[start + 3..].contains("}}}")
-    } else {
-        false
-    }
-}
-
-pub(crate) fn parse_inline(text: &str) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    let mut current = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        // Bold *text*
-        if chars[i] == '*'
-            && i + 1 < chars.len()
-            && chars[i + 1] != '*'
-            && chars[i + 1] != ' '
-            && let Some((end, content)) = find_closing(&chars, i + 1, '*')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            let inner = parse_inline(&content);
-            inlines.push(Inline::Bold(inner, Span::NONE));
-            i = end + 1;
-            continue;
-        }
-
-        // Italic _text_
-        if chars[i] == '_'
-            && i + 1 < chars.len()
-            && chars[i + 1] != ' '
-            && let Some((end, content)) = find_closing(&chars, i + 1, '_')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            let inner = parse_inline(&content);
-            inlines.push(Inline::Italic(inner, Span::NONE));
-            i = end + 1;
-            continue;
-        }
-
-        // Strikethrough ~~text~~
-        if chars[i] == '~'
-            && i + 1 < chars.len()
-            && chars[i + 1] == '~'
-            && let Some((end, content)) = find_double_closing(&chars, i + 2, '~')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            let inner = parse_inline(&content);
-            inlines.push(Inline::Strikethrough(inner, Span::NONE));
-            i = end + 2;
-            continue;
-        }
-
-        // Superscript ^text^
-        if chars[i] == '^'
-            && i + 1 < chars.len()
-            && chars[i + 1] != ' '
-            && let Some((end, content)) = find_closing(&chars, i + 1, '^')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            let inner = parse_inline(&content);
-            inlines.push(Inline::Superscript(inner, Span::NONE));
-            i = end + 1;
-            continue;
-        }
-
-        // Subscript ,,text,,
-        if chars[i] == ','
-            && i + 1 < chars.len()
-            && chars[i + 1] == ','
-            && let Some((end, content)) = find_double_closing(&chars, i + 2, ',')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            let inner = parse_inline(&content);
-            inlines.push(Inline::Subscript(inner, Span::NONE));
-            i = end + 2;
-            continue;
-        }
-
-        // Inline preformatted {{{text}}}
-        if chars[i] == '{'
-            && i + 2 < chars.len()
-            && chars[i + 1] == '{'
-            && chars[i + 2] == '{'
-            && let Some((end, content)) = find_triple_closing(&chars, i + 3, '}')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            inlines.push(Inline::Code(content, Span::NONE));
-            i = end + 3;
-            continue;
-        }
-
-        // Code `text`
-        if chars[i] == '`'
-            && let Some((end, content)) = find_closing(&chars, i + 1, '`')
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            inlines.push(Inline::Code(content, Span::NONE));
-            i = end + 1;
-            continue;
-        }
-
-        // Wiki link [[link]] or [[link|description]]
-        if chars[i] == '['
-            && i + 1 < chars.len()
-            && chars[i + 1] == '['
-            && let Some((end, url, label)) = parse_wiki_link(&chars, i)
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            inlines.push(Inline::Link {
-                url,
-                label,
-                span: Span::NONE,
-            });
-            i = end;
-            continue;
-        }
-
-        // Image {{image.png}} or {{image.png|alt}} or {{image.png|alt|style}}
-        if chars[i] == '{'
-            && i + 1 < chars.len()
-            && chars[i + 1] == '{'
-            && (i + 2 >= chars.len() || chars[i + 2] != '{')
-            && let Some((end, url, alt, style)) = parse_image(&chars, i)
-        {
-            if !current.is_empty() {
-                inlines.push(Inline::Text(current.clone(), Span::NONE));
-                current.clear();
-            }
-            inlines.push(Inline::Image {
-                url,
-                alt,
-                style,
-                span: Span::NONE,
-            });
-            i = end;
-            continue;
-        }
-
-        current.push(chars[i]);
-        i += 1;
+    fn soft_break(&mut self, span: Span) {
+        self.push_inline(Inline::SoftBreak(span));
     }
 
-    if !current.is_empty() {
-        inlines.push(Inline::Text(current, Span::NONE));
+    fn start_style(&mut self, style: Style, span: Span) {
+        let styled = match style {
+            Style::Bold => Inline::Bold,
+            Style::Italic => Inline::Italic,
+            Style::Strikethrough => Inline::Strikethrough,
+            Style::Superscript => Inline::Superscript,
+            Style::Subscript => Inline::Subscript,
+        };
+        self.open.push(Open::Inline(styled(Vec::new(), span)));
     }
 
-    inlines
-}
-
-fn find_closing(chars: &[char], start: usize, marker: char) -> Option<(usize, String)> {
-    let mut i = start;
-    let mut content = String::new();
-
-    while i < chars.len() {
-        if chars[i] == marker
-            && (i + 1 >= chars.len() || chars[i + 1] == ' ' || !chars[i + 1].is_alphanumeric())
-        {
-            return Some((i, content));
-        }
-        content.push(chars[i]);
-        i += 1;
-    }
-    None
-}
-
-fn find_double_closing(chars: &[char], start: usize, marker: char) -> Option<(usize, String)> {
-    let mut i = start;
-    let mut content = String::new();
-
-    while i + 1 < chars.len() {
-        if chars[i] == marker && chars[i + 1] == marker {
-            return Some((i, content));
-        }
-        content.push(chars[i]);
-        i += 1;
-    }
-    None
-}
-
-fn find_triple_closing(chars: &[char], start: usize, marker: char) -> Option<(usize, String)> {
-    let mut i = start;
-    let mut content = String::new();
-
-    while i + 2 < chars.len() {
-        if chars[i] == marker && chars[i + 1] == marker && chars[i + 2] == marker {
-            return Some((i, content));
-        }
-        content.push(chars[i]);
-        i += 1;
-    }
-    None
-}
-
-fn parse_wiki_link(chars: &[char], start: usize) -> Option<(usize, String, String)> {
-    // [[link]] or [[link|description]]
-    if start + 1 >= chars.len() || chars[start] != '[' || chars[start + 1] != '[' {
-        return None;
+    fn code(&mut self, code: Cow<'a, str>, delimiter: CodeDelimiter, span: Span) {
+        self.push_inline(Inline::Code(code.into_owned(), delimiter, span));
     }
 
-    let mut i = start + 2;
-    let mut content = String::new();
-
-    while i < chars.len() {
-        if chars[i] == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
-            let (url, label) = if let Some(pipe_pos) = content.find('|') {
-                (
-                    content[..pipe_pos].to_string(),
-                    content[pipe_pos + 1..].to_string(),
-                )
-            } else {
-                (content.clone(), content)
-            };
-            return Some((i + 2, url, label));
-        }
-        content.push(chars[i]);
-        i += 1;
-    }
-    None
-}
-
-fn parse_image(
-    chars: &[char],
-    start: usize,
-) -> Option<(usize, String, Option<String>, Option<String>)> {
-    // {{image.png}} or {{image.png|alt}} or {{image.png|alt|style}}
-    if start + 1 >= chars.len() || chars[start] != '{' || chars[start + 1] != '{' {
-        return None;
+    fn math(&mut self, math: Cow<'a, str>, span: Span) {
+        self.push_inline(Inline::Math(math.into_owned(), span));
     }
 
-    let mut i = start + 2;
-    let mut content = String::new();
-
-    while i < chars.len() {
-        if chars[i] == '}' && i + 1 < chars.len() && chars[i + 1] == '}' {
-            let parts: Vec<&str> = content.splitn(3, '|').collect();
-            let url = parts[0].to_string();
-            let alt = parts.get(1).map(|s| s.to_string());
-            let style = parts.get(2).map(|s| s.to_string());
-            return Some((i + 2, url, alt, style));
-        }
-        content.push(chars[i]);
-        i += 1;
+    fn start_link(&mut self, url: Cow<'a, str>, described: bool, span: Span) {
+        self.open.push(Open::Inline(Inline::Link {
+            url: url.into_owned(),
+            description: described.then(Vec::new),
+            span,
+        }));
     }
-    None
+
+    fn image(
+        &mut self,
+        url: Cow<'a, str>,
+        alt: Option<Cow<'a, str>>,
+        style: Option<Cow<'a, str>>,
+        span: Span,
+    ) {
+        self.push_inline(Inline::Image {
+            url: url.into_owned(),
+            alt: alt.map(Into::into),
+            style: style.map(Into::into),
+            span,
+        });
+    }
+
+    fn url(&mut self, url: Cow<'a, str>, span: Span) {
+        self.push_inline(Inline::Url(url.into_owned(), span));
+    }
+
+    fn tags(&mut self, tags: Cow<'a, str>, span: Span) {
+        let tags = tags.split(':').map(str::to_string).collect();
+        self.push_inline(Inline::Tags(tags, span));
+    }
+
+    fn html(&mut self, tag: Cow<'a, str>, span: Span) {
+        self.push_inline(Inline::Html(tag.into_owned(), span));
+    }
+
+    fn keyword(&mut self, word: Cow<'a, str>, span: Span) {
+        self.push_inline(Inline::Keyword(word.into_owned(), span));
+    }
+
+    fn end(&mut self, _construct: Construct, span: Span) {
+        self.close(span.end);
+    }
 }

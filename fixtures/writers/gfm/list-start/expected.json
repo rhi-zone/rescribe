@@ -1,0 +1,4 @@
+{
+  "description": "An ordered list keeps its first number",
+  "output_contains": ["5. a\n\n6. b\n"]
+}

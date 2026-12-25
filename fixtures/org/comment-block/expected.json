@@ -1,8 +1,9 @@
 {
-  "description": "#+BEGIN_COMMENT...#+END_COMMENT is silently dropped; surrounding paragraphs are preserved",
+  "description": "A comment block has no cross-format node; its Org source is kept as a raw_block",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "", "kind": "document", "children_count": 3 },
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/1", "kind": "paragraph" }
+    { "path": "/1", "kind": "raw_block", "props": { "format": "org", "content": "#+BEGIN_COMMENT\nThis is ignored.\n#+END_COMMENT" } },
+    { "path": "/2", "kind": "paragraph" }
   ]
 }

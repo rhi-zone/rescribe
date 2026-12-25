@@ -1,0 +1,9 @@
+{
+  "description": "A semicolon keeps text that starts with else out of the conditional",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "typst", "content": "#if c [a]" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " else b" } }
+  ]
+}

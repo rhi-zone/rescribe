@@ -1,0 +1,9 @@
+{
+  "description": "Page borders and compatibility settings belong to the document, not to the first paragraph",
+  "category": "happy",
+  "metadata": { "rtf:prolog": "\\pgbrdrt\\brdrs\\brdrw15\\notabind" },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "rtf:para-props": null } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

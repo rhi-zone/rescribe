@@ -1,7 +1,7 @@
 {
-  "description": "Unknown directive becomes div with rst:directive prop",
+  "description": "An unknown directive is kept as a literal block with its name and argument",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "custom-widget" } }
+    { "path": "/0", "kind": "code_block", "props": { "rst:directive": "custom-widget", "rst:argument": "foo", "content": "Some content here." } }
   ]
 }

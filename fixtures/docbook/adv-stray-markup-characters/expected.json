@@ -1,0 +1,10 @@
+{
+  "description": "an ampersand that starts no reference and a less-than sign that starts no tag are read as text, and everything after them is still parsed",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "AT&T says 1 < 2 " } },
+    { "path": "/0/0/1", "kind": "emphasis" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "Next." } }
+  ]
+}

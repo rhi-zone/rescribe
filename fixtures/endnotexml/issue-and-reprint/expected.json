@@ -1,0 +1,18 @@
+{
+  "description": "<issue> is the issue; the other fields about volumes and reprints are misc",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "issue", "endnote:field": "issue" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "4" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "secondary-volume" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "12" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "secondary-issue" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "5" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "reprint-edition" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "R1" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "reprint-status" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "In file" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "orig-pub" } },
+    { "path": "/0/0/5/0", "kind": "text", "props": { "content": "First 1901" } }
+  ]
+}

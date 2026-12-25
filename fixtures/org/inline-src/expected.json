@@ -1,0 +1,7 @@
+{
+  "description": "Inline source block with header arguments and balanced braces in its body",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "code", "props": { "language": "python", "org:header-args": ":results value", "content": "f({1: 2})" } }
+  ]
+}

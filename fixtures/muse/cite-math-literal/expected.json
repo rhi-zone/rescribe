@@ -1,0 +1,10 @@
+{
+  "description": "<cite>, <math> and inline <literal>",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "cite" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "k" } },
+    { "path": "/0/2", "kind": "math_inline", "props": { "math:source": "x^2" } },
+    { "path": "/0/4", "kind": "raw_inline", "props": { "content": "<b>", "format": "html" } }
+  ]
+}

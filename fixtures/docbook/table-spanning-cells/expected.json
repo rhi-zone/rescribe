@@ -1,14 +1,14 @@
 {
-  "description": "morerows maps to the standard rowspan property (total rows = morerows + 1); namest/nameend (column span by name) are raw-preserved since resolving them to a column count needs sibling-colspec lookup context this per-entry conversion doesn't have",
+  "description": "morerows counts the additional rows, so rowspan is one more; namest and nameend name the first and last column, whose distance in the colspecs gives colspan, and the names are kept",
   "assertions": [
     { "path": "/0",       "kind": "div" },
-    { "path": "/0/0",     "kind": "table" },
-    { "path": "/0/0/0",   "kind": "table_row" },
-    { "path": "/0/0/0/0", "kind": "table_cell", "props": { "rowspan": 2 } },
+    { "path": "/0/0",     "kind": "table", "children_count": 5 },
+    { "path": "/0/0/3",   "kind": "table_row" },
+    { "path": "/0/0/3/0", "kind": "table_cell", "props": { "rowspan": 2, "colspan": null } },
     {
-      "path": "/0/0/0/1",
+      "path": "/0/0/3/1",
       "kind": "table_cell",
-      "props": { "docbook:namest": "c1", "docbook:nameend": "c2" }
+      "props": { "colspan": 2, "docbook:namest": "c2", "docbook:nameend": "c3" }
     }
   ]
 }

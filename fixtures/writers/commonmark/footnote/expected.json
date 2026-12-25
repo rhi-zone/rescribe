@@ -1,0 +1,4 @@
+{
+  "description": "A footnote is referred to and defined",
+  "output_contains": ["a[^1]\n\n[^1]: b\n\n    c\n"]
+}

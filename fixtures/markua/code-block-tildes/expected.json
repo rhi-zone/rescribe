@@ -1,0 +1,7 @@
+{
+  "description": "A code block fenced with tildes can contain backtick fences",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "text", "content": "```\ncode\n```" } }
+  ]
+}

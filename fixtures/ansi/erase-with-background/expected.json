@@ -1,0 +1,8 @@
+{
+  "description": "Erasing fills with the current background color",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "ansi:type": "erase-line", "style:bg_color": "ansi-blue" } },
+    { "path": "/1", "kind": "raw_block", "props": { "ansi:type": "erase-line", "style:bg_color": null } }
+  ]
+}

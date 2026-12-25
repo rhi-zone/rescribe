@@ -1,0 +1,8 @@
+{
+  "description": "A label after a heading names the heading",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "heading", "props": { "id": "intro" } }
+  ]
+}

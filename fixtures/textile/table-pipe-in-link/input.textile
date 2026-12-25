@@ -1,0 +1,3 @@
+|"a|b":http://x.org|c|
+|<!-- a | b -->|c|
+|!a.png(x|y)!|c|

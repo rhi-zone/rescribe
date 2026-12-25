@@ -1,0 +1,1 @@
+Meet <%%(diary-float t 4 2) 12:00-14:00> there.

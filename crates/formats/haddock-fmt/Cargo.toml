@@ -4,22 +4,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Haddock documentation parser, AST, and builder — no rescribe dependency"
+description = "Haddock documentation parser, AST, and builder"
 
 [features]
-default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
+default = ["read", "write"]
+# `parse`
 reader-ast = []
+# `events`
 reader-streaming = ["reader-ast"]
-reader-batch = []
+# `BatchParser` and `StreamingParser`
+reader-batch = ["reader-ast"]
+# `Writer`
 writer-streaming = []
+# `build`, which feeds the streaming writer's emitter
 writer-builder = ["reader-ast", "writer-streaming"]
-# Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]
-# AST<->rescribe::Document translation. Off by default so consumers who only
-# want the standalone Haddock library never pull in rescribe-core. Pulls in
-# translation code gated per-mode via cfg(all(feature = "<mode>", feature = "rescribe")).
-rescribe = ["dep:rescribe-core", "dep:rescribe-std"]
+# Translation to and from rescribe's Document. Off by default, so that the library
+# doesn't depend on rescribe-core. Each direction needs both the parser and the
+# writer, because markup in code is kept as source text.
+rescribe = ["dep:rescribe-core", "dep:rescribe-std", "reader-ast", "writer-builder"]
 
 [dependencies]
 rescribe-format-api = { workspace = true }
@@ -32,3 +36,12 @@ criterion.workspace = true
 [[bench]]
 name = "haddock_bench"
 harness = false
+required-features = ["reader-ast", "writer-builder"]
+
+[[test]]
+name = "markup"
+required-features = ["read", "write"]
+
+[[test]]
+name = "pandoc_harness"
+required-features = ["reader-ast"]

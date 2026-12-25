@@ -1,0 +1,6 @@
+<!DOCTYPE article [
+  <!ENTITY product "<emphasis>Widget</emphasis> 2">
+]>
+<article>
+  <para>Buy &product;!</para>
+</article>

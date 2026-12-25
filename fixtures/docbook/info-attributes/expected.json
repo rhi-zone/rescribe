@@ -1,0 +1,12 @@
+{
+  "description": "the attributes of <info> and of a title in it, and a comment in it, are kept in the metadata",
+  "metadata": {
+    "title": "Title",
+    "title_raw": "<title role=\"main\">Title</title>",
+    "docbook:info-attr:xml:id": "front",
+    "docbook:info-extra": "<!-- note -->"
+  },
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph" }
+  ]
+}

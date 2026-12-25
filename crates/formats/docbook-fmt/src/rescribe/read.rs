@@ -1,14 +1,7 @@
 //! DocBook → rescribe reader.
 //!
-//! Translates `crate::DocBookDoc` (the standalone DocBook/XML AST from this
-//! crate) into rescribe's document IR. Supports DocBook 5 and DocBook 4
-//! elements.
-//!
-//! All XML tokenizing/parsing lives in the rest of `docbook-fmt` — this
-//! module is a thin AST↔IR translator only (per CLAUDE.md's "adapter layer
-//! must never contain parsing or writing logic" rule).
-//!
-//! # Example
+//! Translates `crate::DocBookDoc` into rescribe's document IR. Supports
+//! DocBook 5 and DocBook 4 elements.
 //!
 //! ```
 //! use docbook_fmt::rescribe::parse;
@@ -23,9 +16,11 @@
 //! let doc = result.value;
 //! ```
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
-use crate::{DocBookDoc, Node as DbNode};
+use crate::ast::{Visit, walk};
+use crate::{Attribute, Diagnostic, DocBookDoc, Node as DbNode};
 use rescribe_core::{
     ConversionResult, Document, FidelityWarning, Node, ParseError, PropValue, Properties, Severity,
     WarningKind,
@@ -33,281 +28,744 @@ use rescribe_core::{
 use rescribe_format_api::Parse as _;
 use rescribe_std::{node, prop};
 
-/// Parse DocBook XML into a document.
+pub(super) const DOCBOOK_NS: &str = "http://docbook.org/ns/docbook";
+pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+/// Prefix of the properties that hold attributes with no property of their
+/// own, followed by the attribute's name.
+pub(super) const ATTR_PREFIX: &str = "docbook:attr:";
+
+/// Property with the source of the attributes whose value has an unresolved
+/// entity reference, by value.
+pub(super) const ATTR_SOURCES: &str = "docbook:attr-sources";
+/// Prefix of the metadata that holds the attributes of the document's
+/// `<info>`.
+pub(super) const INFO_ATTR_PREFIX: &str = "docbook:info-attr:";
+/// Metadata with what the document's `<info>` holds besides elements, as XML.
+pub(super) const INFO_EXTRA: &str = "docbook:info-extra";
+
+/// Elements nested deeper than this are kept as raw XML: this module, and
+/// every consumer of the IR, recurses over the tree.
+const MAX_DEPTH: usize = 256;
+
+/// Parse DocBook XML into a document. The text is decoded already, so an
+/// encoding named in its XML declaration has no effect.
 pub fn parse(input: &str) -> Result<ConversionResult<Document>, ParseError> {
-    let (doc, diagnostics) = DocBookDoc::parse(input.as_bytes());
+    let (doc, diagnostics) = crate::parse_str(input);
+    Ok(to_document(&doc, diagnostics))
+}
 
-    let mut warnings: Vec<FidelityWarning> = diagnostics
-        .into_iter()
-        .map(|d| {
-            FidelityWarning::new(
-                Severity::Major,
-                WarningKind::FeatureLost("xml-parse-error".to_string()),
-                format!("DocBook XML parse error: {}", d.message),
-            )
-        })
-        .collect();
+/// Parse DocBook XML in the encoding that its byte order mark or its XML
+/// declaration tells.
+pub fn parse_bytes(input: &[u8]) -> Result<ConversionResult<Document>, ParseError> {
+    let (doc, diagnostics) = DocBookDoc::parse(input);
+    Ok(to_document(&doc, diagnostics))
+}
 
-    let mut metadata = Properties::new();
-    let mut children = Vec::new();
-    for top in &doc.nodes {
-        if let DbNode::Element {
-            name,
-            attrs,
-            children: kids,
-            ..
-        } = top
+fn to_document(doc: &DocBookDoc, diagnostics: Vec<Diagnostic>) -> ConversionResult<Document> {
+    let mut reader = Reader {
+        prefix: docbook_prefix(doc),
+        noted: HashSet::new(),
+        metadata: Properties::new(),
+        warnings: diagnostics
+            .into_iter()
+            .map(|d| {
+                FidelityWarning::new(
+                    Severity::Major,
+                    WarningKind::FeatureLost("xml-parse-error".to_string()),
+                    format!("DocBook XML parse error: {}", d.message),
+                )
+            })
+            .collect(),
+        lossy: false,
+    };
+    walk(&doc.nodes, |visit| {
+        if let Visit::Enter(node) = visit
+            && node.name().map(|n| reader.local_name(n)) == Some("footnoteref")
+            && let Some(id) = node.get_attr("linkend")
         {
-            let converted =
-                convert_children(kids, name, false, false, &mut metadata, &mut warnings);
-            match convert_element(name, attrs, converted.clone(), None) {
-                Some(node) => children.push(node),
-                None => {
-                    // Root element itself carries no rescribe-level
-                    // semantics (shouldn't normally happen for
-                    // article/book/etc, but pass its children through
-                    // rather than dropping them).
-                    children.extend(converted);
-                }
-            }
+            reader.noted.insert(id.to_string());
         }
-        // Leading/trailing Comment/PI/Doctype/whitespace-Text at the very
-        // top level (outside the root element) carry no IR meaning and
-        // have no cross-format equivalent to model; DocBook documents
-        // otherwise consist of exactly one root element.
+    });
+    if let Some(standalone) = doc.xml_decl.as_ref().and_then(|d| d.standalone.as_ref()) {
+        reader
+            .metadata
+            .set("docbook:standalone", standalone.clone());
     }
 
-    let document = Document {
-        content: Node::new(node::DOCUMENT).children(children),
-        resources: Default::default(),
-        metadata,
-        source: None,
+    let is_element = |n: &DbNode| n.name().is_some();
+    let first = doc.nodes.iter().position(is_element);
+    let last = doc.nodes.iter().rposition(is_element);
+    let content = match (first, last) {
+        (Some(first), Some(last)) => {
+            reader.keep_outside("docbook:prolog", &doc.nodes[..first]);
+            reader.keep_outside("docbook:epilog", &doc.nodes[last + 1..]);
+            let content = reader.children(&doc.nodes[first..=last], Scope::default());
+            // Other root elements have a node that says which they are.
+            if let ([only], Some(root)) = (content.as_slice(), doc.root())
+                && !matches!(only.kind.as_str(), node::DIV | node::BIBLIOGRAPHY)
+                && let Some(name) = root.name()
+            {
+                let name = reader.local_name(name).to_string();
+                reader.metadata.set("docbook:root", name);
+            }
+            content
+        }
+        _ => reader.children(&doc.nodes, Scope::default()),
     };
 
-    Ok(ConversionResult::with_warnings(document, warnings))
+    let document = Document {
+        content: Node::new(node::DOCUMENT).children(content),
+        resources: Default::default(),
+        metadata: reader.metadata,
+        source: None,
+    };
+    ConversionResult::with_warnings(document, reader.warnings)
 }
 
-/// Convert a slice of DocBook child nodes into rescribe IR nodes,
-/// discarding nodes that only exist to be unwrapped (e.g. `<info>`, which
-/// is consumed for metadata) and passing through "structural" wrapper
-/// elements (like `<tgroup>`) as their own children.
-///
-/// `in_header` is true when `parent_name` is `<info>`/`<articleinfo>`/
-/// `<bookinfo>` itself or a descendant of it (threaded down through the
-/// recursion below) — i.e. whether the *children* of `parent_name` are
-/// front-matter content that will end up consumed by [`extract_metadata`]
-/// rather than surviving as document content nodes.
-///
-/// `in_biblio` is true when `parent_name` is a bibliographic citation
-/// container (`<biblioentry>`/`<bibliomixed>`/`<biblioset>`/`<bibliomset>`,
-/// or a descendant of one — threaded down the same way `in_header` is) —
-/// i.e. whether the *children* of `parent_name` are citation sub-fields that
-/// should be dispatched through [`convert_biblio_field`] (producing
-/// `bibliography_field` nodes) rather than the generic [`convert_element`].
-fn convert_children(
-    children: &[DbNode],
-    parent_name: &str,
-    in_header: bool,
-    in_biblio: bool,
-    metadata: &mut Properties,
-    warnings: &mut Vec<FidelityWarning>,
-) -> Vec<Node> {
-    let mut out = Vec::new();
-    for child in children {
-        match child {
-            DbNode::Element {
-                name,
-                attrs,
-                children: kids,
-                ..
-            } => {
-                // A MathML root element inside `<equation>`/`<informalequation>`/
-                // `<inlineequation>` is real MathML markup — the DocBook 5.2
-                // reference's content model for all three
-                // (https://tdg.docbook.org/tdg/5.2/equation.html /
-                // inlineequation.html) is `alt? , (mediaobject+ | mathphrase+ |
-                // mml:*+)`, i.e. mutually exclusive alternatives, not a
-                // combination. Recursing through the normal pipeline here
-                // would flatten the MathML element structure through the
-                // generic catch-all and then destroy even that when the
-                // `"equation"`/etc. arm below builds `math:source` — the same
-                // class of bug fixed for `rescribe-read-jats`'s
-                // `disp-formula`/`inline-formula`. Capture the whole MathML
-                // subtree verbatim instead (the same `emit_fragment`
-                // raw-preservation mechanism used for unmodeled `<info>`
-                // children below) as a sentinel `SPAN` tagged
-                // `docbook:tag = "mathml-raw"`, which `split_mathml` pulls
-                // back out in the equation arms. Namespace prefix is matched
-                // by local name (`is_mathml_root`), not hardcoded to `mml:`,
-                // since `docbook-fmt`'s AST keeps whatever prefix the source
-                // document declared (mirroring how `xlink:href` is matched
-                // literally elsewhere in this reader) and DocBook documents
-                // are not required to use the `mml:` prefix by convention the
-                // way JATS's Tag Library documents do.
-                if matches!(
-                    parent_name,
-                    "equation" | "informalequation" | "inlineequation"
-                ) && is_mathml_root(name)
-                {
-                    let raw = String::from_utf8(crate::emit_fragment(std::slice::from_ref(child)))
-                        .unwrap_or_default();
-                    out.push(
-                        Node::new(node::SPAN)
-                            .prop("docbook:tag", "mathml-raw")
-                            .prop(prop::CONTENT, raw),
-                    );
-                    continue;
-                }
-                let child_in_header =
-                    in_header || matches!(name.as_str(), "info" | "articleinfo" | "bookinfo");
-                // Whether *`name`'s own children* should also be dispatched
-                // through `convert_biblio_field` (as opposed to normal
-                // inline conversion): if we're not in biblio scope yet,
-                // entering it requires `name` itself to be a citation
-                // container (`is_biblio_container`); if we're already
-                // inside one, scope only continues through a structural
-                // pass-through wrapper (`is_biblio_field_wrapper`) —
-                // everything else is a *leaf* field (`title`, `author`,
-                // `bibliomisc`, ...), and a leaf field's own children are
-                // ordinary markup-capable inline content, not further
-                // sub-fields. Without this distinction, `<emphasis>` inside
-                // e.g. a `<title>` would itself be mis-dispatched as a
-                // raw-preserved "misc" field instead of a proper `emphasis`
-                // node, silently flattening the markup it exists to
-                // preserve.
-                let child_in_biblio = if in_biblio {
-                    is_biblio_field_wrapper(name)
-                } else {
-                    is_biblio_container(name)
-                };
-                let converted_kids = convert_children(
-                    kids,
+/// The prefix, with its colon, that the root element binds to the DocBook
+/// namespace.
+fn docbook_prefix(doc: &DocBookDoc) -> Option<String> {
+    doc.root()?.attrs()?.iter().find_map(|a| {
+        let prefix = a.name.strip_prefix("xmlns:")?;
+        (a.value == DOCBOOK_NS).then(|| format!("{prefix}:"))
+    })
+}
+
+/// Where a run of sibling nodes is.
+#[derive(Clone, Copy, Default)]
+struct Scope<'a> {
+    /// The element they are in, or "" outside the root element.
+    parent: &'a str,
+    /// They are front matter: `parent` is the document's `<info>`.
+    header: bool,
+    /// They are the fields of a citation, for [`convert_biblio_field`].
+    fields: bool,
+    /// They are somewhere inside a citation's field.
+    in_field: bool,
+    /// `thead`, `tbody` or `tfoot`, inside one.
+    row_group: Option<&'static str>,
+    /// Number of sections around them.
+    sections: i64,
+    /// Number of elements around them.
+    depth: usize,
+    /// The prefix for XLink attributes, if it isn't `xlink`.
+    xlink: Option<&'a str>,
+}
+
+struct Reader {
+    prefix: Option<String>,
+    /// Ids of the footnotes that a `<footnoteref>` refers to.
+    noted: HashSet<String>,
+    metadata: Properties,
+    warnings: Vec<FidelityWarning>,
+    /// Something inside the current element has no place in the nodes made so
+    /// far. The innermost element that has a node of its own then keeps its
+    /// source, which the writer puts back.
+    lossy: bool,
+}
+
+impl Reader {
+    fn warn(&mut self, feature: &str, message: String) {
+        self.warnings.push(FidelityWarning::new(
+            Severity::Minor,
+            WarningKind::FeatureLost(feature.to_string()),
+            message,
+        ));
+    }
+
+    /// Store what is outside the root element, such as the DOCTYPE, as XML.
+    fn keep_outside(&mut self, key: &str, nodes: &[DbNode]) {
+        let is_blank =
+            |n: &DbNode| matches!(n, DbNode::Text { content, .. } if content.trim().is_empty());
+        if !nodes.iter().all(is_blank) {
+            self.metadata.set(key, raw_xml(nodes));
+        }
+    }
+
+    fn children(&mut self, nodes: &[DbNode], scope: Scope<'_>) -> Vec<Node> {
+        let mut out = Vec::new();
+        for (i, child) in nodes.iter().enumerate() {
+            match child {
+                DbNode::Element {
                     name,
-                    child_in_header,
-                    child_in_biblio,
-                    metadata,
-                    warnings,
-                );
-                if in_biblio {
-                    // Inside a citation container, every child is a
-                    // bibliographic sub-field (or a nested citation, for
-                    // `<biblioset>`) — dispatch through the dedicated
-                    // converter instead of the generic element table, and
-                    // splice its result(s) straight in (no header-raw-
-                    // capture logic applies here; see `convert_biblio_field`).
-                    out.extend(convert_biblio_field(name, attrs, converted_kids));
-                    continue;
-                }
-                let mut converted =
-                    convert_element(name, attrs, converted_kids.clone(), Some(parent_name));
-                // Any `<info>` descendant this reader has no explicit
-                // semantic mapping for (i.e. `convert_element` produced it
-                // via its generic catch-all rather than the dedicated
-                // `title` arm — see `is_modeled_header_field`) is about to
-                // be discarded as a tree node and flattened into metadata by
-                // `extract_metadata`. Rather than lose its internal
-                // structure (`<author>`'s personname parts, `<revhistory>`'s
-                // revision entries, or any other unmodeled front-matter
-                // element), capture the whole subtree's original XML
-                // verbatim (mirroring how `rescribe-read-tei` raw-preserves
-                // unmodeled teiHeader children via `tei_fmt::emit_fragment`)
-                // so the writer can splice it back byte-for-byte instead of
-                // reconstructing a lossy approximation from flattened text.
-                if in_header
-                    && !is_modeled_header_field(name)
-                    && let Some(node) = converted.take()
-                {
-                    let raw =
-                        String::from_utf8(crate::emit_fragment(std::slice::from_ref(child))).ok();
-                    converted = Some(match raw {
-                        Some(raw) => node.prop("docbook:raw", raw),
-                        None => node,
-                    });
-                }
-                match converted {
-                    Some(node) => out.push(node),
-                    None => {
-                        if matches!(name.as_str(), "info" | "articleinfo" | "bookinfo") {
-                            extract_metadata(&converted_kids, metadata, warnings);
-                        } else {
-                            // Pass-through wrapper element (e.g. tgroup,
-                            // imageobject, mediaobject): splice its already
-                            // converted children directly into the parent.
-                            out.extend(converted_kids);
-                        }
+                    attrs,
+                    children,
+                    ..
+                } => self.element(child, name, attrs, children, scope, &mut out),
+                DbNode::Text { content, .. } => {
+                    let before = i.checked_sub(1).and_then(|i| nodes.get(i));
+                    if !content.trim().is_empty()
+                        || self.keeps_space(scope.parent, before, nodes.get(i + 1))
+                    {
+                        push_text(&mut out, content);
                     }
                 }
-            }
-            DbNode::Text { content, .. } => {
-                if !content.trim().is_empty() {
-                    out.push(Node::new(node::TEXT).prop(prop::CONTENT, content.clone()));
+                DbNode::Cdata { content, .. } => push_text(&mut out, content),
+                DbNode::EntityRef {
+                    expansion: Some(text),
+                    ..
+                } if !text.contains(['<', '&']) => push_text(&mut out, text),
+                DbNode::EntityRef { name, .. } => match child.expansion_nodes() {
+                    Some(nodes) => {
+                        let scope = Scope {
+                            depth: scope.depth + 1,
+                            ..scope
+                        };
+                        for node in self.children(&nodes, scope) {
+                            match node.props.get_str(prop::CONTENT) {
+                                Some(text) if node.kind.as_str() == node::TEXT => {
+                                    push_text(&mut out, text);
+                                }
+                                _ => out.push(node),
+                            }
+                        }
+                    }
+                    None => out.push(
+                        raw(node::RAW_INLINE, format!("&{name};"))
+                            .prop("docbook:entity", name.clone()),
+                    ),
+                },
+                DbNode::Comment { .. }
+                | DbNode::ProcessingInstruction { .. }
+                | DbNode::Doctype { .. } => {
+                    if holds_flow(scope) || scope.header {
+                        let kind = if is_element_only(scope.parent) {
+                            node::RAW_BLOCK
+                        } else {
+                            node::RAW_INLINE
+                        };
+                        out.push(raw(kind, raw_xml(std::slice::from_ref(child))));
+                    } else {
+                        self.lossy = true;
+                    }
+                }
+                DbNode::Raw { content, .. } => {
+                    out.push(raw(node::RAW_INLINE, content.clone()));
                 }
             }
-            DbNode::Cdata { content, .. } => {
-                out.push(Node::new(node::TEXT).prop(prop::CONTENT, content.clone()));
+        }
+        out
+    }
+
+    fn element(
+        &mut self,
+        source: &DbNode,
+        name: &str,
+        attrs: &[Attribute],
+        kids: &[DbNode],
+        scope: Scope<'_>,
+        out: &mut Vec<Node>,
+    ) {
+        let name = self.local_name(name).to_string();
+        let name = name.as_str();
+        if scope.depth >= MAX_DEPTH {
+            self.warn(
+                "nesting-depth",
+                format!("<{name}> is nested too deeply; kept as raw XML"),
+            );
+            out.push(raw(node::RAW_BLOCK, raw_xml(std::slice::from_ref(source))));
+            return;
+        }
+        let xlink = attrs
+            .iter()
+            .find_map(|a| {
+                let prefix = a.name.strip_prefix("xmlns:")?;
+                (a.value == XLINK_NS).then_some(prefix)
+            })
+            .or(scope.xlink)
+            .filter(|prefix| *prefix != "xlink");
+        let attrs = &*match xlink {
+            Some(prefix) => Cow::Owned(rename_xlink(attrs, prefix)),
+            None => Cow::Borrowed(attrs),
+        };
+        // The content model of the equation elements is `mediaobject+`,
+        // `mathphrase+` or MathML. MathML has no node kinds of its own here,
+        // so its source goes to `split_mathml` by way of a marker span.
+        if matches!(
+            scope.parent,
+            "equation" | "informalequation" | "inlineequation"
+        ) && is_mathml_root(name)
+        {
+            out.push(
+                Node::new(node::SPAN)
+                    .prop("docbook:tag", "mathml-raw")
+                    .prop(prop::CONTENT, raw_xml(std::slice::from_ref(source))),
+            );
+            return;
+        }
+
+        let is_document_info = is_info(name) && scope.depth == 1;
+        let inner = Scope {
+            parent: name,
+            header: is_document_info,
+            // A field's own children are inline content, not more fields,
+            // unless the field only groups others.
+            fields: if scope.fields {
+                is_biblio_field_wrapper(name)
+            } else {
+                is_biblio_container(name)
+            },
+            in_field: scope.in_field || (scope.fields && !is_biblio_field_wrapper(name)),
+            row_group: match name {
+                "thead" => Some("thead"),
+                "tfoot" => Some("tfoot"),
+                "tbody" => Some("tbody"),
+                "table" | "informaltable" | "entrytbl" => None,
+                _ => scope.row_group,
+            },
+            sections: match name {
+                "section" | "simplesect" => scope.sections + 1,
+                "refsection" => scope.sections + 1,
+                "sect1" | "refsect1" => 1,
+                "sect2" | "refsect2" => 2,
+                "sect3" | "refsect3" => 3,
+                "sect4" => 4,
+                "sect5" => 5,
+                _ => scope.sections,
+            },
+            depth: scope.depth + 1,
+            xlink,
+        };
+        let lossy_before = std::mem::take(&mut self.lossy);
+        let mut children = self.children(kids, inner);
+        separate_name_parts(&mut children);
+        if matches!(name, "tgroup" | "entrytbl") {
+            resolve_column_names(&mut children);
+        }
+        let mut lossy =
+            std::mem::take(&mut self.lossy) || self.loses(name, attrs, kids, &children, scope);
+
+        if scope.fields {
+            let mut fields = convert_biblio_field(name, attrs, children);
+            if fields.len() == 1
+                && let Some(field) = fields.pop()
+            {
+                let mut field = attach_generic_attrs(field, name, attrs);
+                if lossy && is_biblio_container(name) {
+                    field = field.prop("docbook:raw", raw_xml(std::slice::from_ref(source)));
+                    lossy = false;
+                }
+                fields.push(field);
+            } else {
+                lossy |= !attrs.is_empty();
             }
-            DbNode::EntityRef { name, .. } => {
-                // Named entity DocBook/the DTD defines but we cannot resolve
-                // without the DTD — raw-preserve verbatim rather than drop.
-                out.push(
-                    Node::new(node::RAW_INLINE)
-                        .prop(prop::CONTENT, format!("&{name};"))
-                        .prop("docbook:entity", name.clone()),
+            out.extend(fields);
+        } else if is_document_info {
+            for attr in attrs {
+                self.metadata.set(
+                    format!("{INFO_ATTR_PREFIX}{}", attr.name),
+                    attr.value.clone(),
                 );
             }
-            DbNode::Comment { .. }
-            | DbNode::ProcessingInstruction { .. }
-            | DbNode::Doctype { .. } => {
-                // No cross-format meaning and no natural IR raw-block slot
-                // inside inline/block flow content; DocBook's own semantic
-                // model has no equivalent for a bare PI/comment here.
-                warnings.push(FidelityWarning::new(
-                    Severity::Minor,
-                    WarningKind::FeatureLost("comment-or-pi".to_string()),
-                    format!("dropped non-content DocBook node inside <{parent_name}>"),
-                ));
+            extract_metadata(&children, &mut self.metadata);
+            lossy = false;
+        } else if is_info(name) {
+            self.inner_info(source, children, scope, out);
+            lossy = false;
+        } else if is_transparent(name) || (name == "personname" && scope.in_field) {
+            // The writer computes `cols`.
+            lossy |= attrs.iter().any(|a| a.name != "cols");
+            out.extend(children);
+        } else {
+            let is_html_table = matches!(name, "table" | "informaltable")
+                && children.iter().any(|c| c.kind.as_str() == node::TABLE_ROW)
+                && !kids
+                    .iter()
+                    .any(|n| n.name().is_some_and(|n| self.local_name(n) == "tgroup"));
+            let is_complex_media =
+                matches!(name, "mediaobject" | "inlinemediaobject") && !self.is_simple_media(kids);
+            let mut node = if is_complex_media {
+                let node = if name == "mediaobject" {
+                    generic_div(name, children)
+                } else {
+                    generic_span(name, children)
+                };
+                attach_generic_attrs(node, name, attrs)
+            } else {
+                convert_element(name, attrs, children, scope)
+            };
+            if scope.header {
+                node = node.prop("docbook:field", name);
             }
-            DbNode::Raw { content, .. } => {
-                // `DbNode::Raw` is never produced by `docbook_fmt::parse`
-                // itself (see its doc comment) — it only exists for
-                // downstream consumers to construct directly. This arm
-                // exists purely so the match stays exhaustive; raw-preserve
-                // the content verbatim rather than drop it if a
-                // `DocBookDoc` containing one is ever fed through this
-                // reader.
-                out.push(Node::new(node::RAW_BLOCK).prop(prop::CONTENT, content.clone()));
+            if is_html_table {
+                node = node.prop("docbook:table-model", "html");
+            }
+            if name == "footnote"
+                && let Some(id) = get_id(attrs)
+                && self.noted.contains(id)
+            {
+                node = node.prop(prop::LABEL, id.to_string());
+            }
+            // The image and its alternative make one IMAGE node. Anything
+            // else keeps its source, for the wrappers that have no node.
+            // `extract_metadata` turns front matter into metadata. Fields
+            // that it can't represent keep their source.
+            let is_complex_field = scope.header
+                && (name != "title" || !attrs.is_empty() || node.children.iter().any(is_markup));
+            // The node of an area is only a carrier for the listing's.
+            let is_carrier = matches!(name, "area" | "areaset" | "areaspec");
+            if is_complex_media || is_complex_field || (lossy && !is_carrier) {
+                node = node.prop("docbook:raw", raw_xml(std::slice::from_ref(source)));
+                lossy = false;
+            }
+            out.push(node);
+        }
+        self.lossy = lossy_before || lossy;
+    }
+
+    /// Whether the node that an element is converted to leaves out something
+    /// of its attributes or children.
+    fn loses(
+        &self,
+        name: &str,
+        attrs: &[Attribute],
+        kids: &[DbNode],
+        children: &[Node],
+        scope: Scope<'_>,
+    ) -> bool {
+        let count = |wanted: &str| {
+            kids.iter()
+                .filter(|n| n.name().is_some_and(|n| self.local_name(n) == wanted))
+                .count()
+        };
+        if scope.fields {
+            // The writer puts one name in a `<publisher>` of its own, and one
+            // city in an `<address>`.
+            let only = |wanted: &str| children.len() == 1 && count(wanted) == 1;
+            return match name {
+                "authorgroup" => true,
+                "publisher" => !only("publishername"),
+                "address" => !only("city") && kids.iter().any(|n| n.name().is_some()),
+                _ => false,
+            };
+        }
+        // The phrase of an `alt` or `textobject`, if it has only text.
+        let is_plain_text = |n: &Node| n.props.len() <= 1 && !n.children.iter().any(is_markup);
+        match name {
+            "table" | "informaltable" => count("tgroup") > 1 || count("tbody") > 1,
+            "mediaobject" | "inlinemediaobject" if self.is_simple_media(kids) => {
+                !attrs.is_empty()
+                    || children
+                        .iter()
+                        .any(|c| c.kind.as_str() != node::IMAGE && !is_plain_text(c))
+            }
+            "area" | "areaset" | "areaspec" => {
+                attrs
+                    .iter()
+                    .any(|a| a.unresolved || a.name == "role" || !is_modeled_attr(name, a))
+                    || children.iter().any(|c| match name {
+                        "area" => !is_plain_text(c),
+                        _ => !c.props.contains("docbook:area"),
+                    })
+            }
+            "programlistingco" => {
+                children.iter().any(|c| c.props.contains("docbook:areas"))
+                    && !children.iter().any(|c| c.kind.as_str() == node::CODE_BLOCK)
+            }
+            _ if is_verbatim(name) => children.iter().any(|c| is_markup(c) && !is_marker(c)),
+            _ if flattens_content(name) => children.iter().any(is_markup),
+            _ => false,
+        }
+    }
+
+    /// The `<info>` of a section or other division. Its title is a heading
+    /// like that of a division without `<info>`; the rest is kept as XML.
+    fn inner_info(
+        &mut self,
+        source: &DbNode,
+        children: Vec<Node>,
+        scope: Scope<'_>,
+        out: &mut Vec<Node>,
+    ) {
+        for mut title in children {
+            if title.kind.as_str() != node::HEADING {
+                continue;
+            }
+            // `scope` has the element that the `<info>` is about.
+            if heading_level(scope).is_none() {
+                title.kind = node::CAPTION.into();
+                title.props.remove(prop::LEVEL);
+            }
+            out.push(title);
+        }
+        let mut rest = source.clone();
+        if let DbNode::Element {
+            attrs, children, ..
+        } = &mut rest
+        {
+            children.retain(|n| n.name().is_none_or(|n| self.local_name(n) != "title"));
+            if attrs.is_empty() && children.iter().all(|n| matches!(n, DbNode::Text { .. })) {
+                return;
+            }
+        }
+        out.push(raw(node::RAW_BLOCK, raw_xml(&[rest])));
+    }
+
+    /// Whether an IMAGE node can represent this media object's children: one
+    /// image, and optionally a phrase as its text alternative.
+    fn is_simple_media(&self, kids: &[DbNode]) -> bool {
+        let mut images = 0;
+        let mut texts = 0;
+        for kid in kids {
+            let only_child = |wanted: &str| {
+                let mut names = kid
+                    .children()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(DbNode::name);
+                names.next().is_some_and(|n| self.local_name(n) == wanted) && names.next().is_none()
+            };
+            match kid.name().map(|n| self.local_name(n)) {
+                None => {}
+                Some("imageobject")
+                    if only_child("imagedata")
+                        && kid
+                            .children()
+                            .is_some_and(|c| c.iter().any(|n| n.get_attr("fileref").is_some())) =>
+                {
+                    images += 1;
+                }
+                Some("textobject") if only_child("phrase") => texts += 1,
+                _ => return false,
+            }
+        }
+        images == 1 && texts <= 1
+    }
+
+    fn local_name<'n>(&self, name: &'n str) -> &'n str {
+        self.prefix
+            .as_deref()
+            .and_then(|prefix| name.strip_prefix(prefix))
+            .unwrap_or(name)
+    }
+
+    /// Whether whitespace in `parent` between two nodes separates words, as
+    /// opposed to being indentation.
+    fn keeps_space(&self, parent: &str, before: Option<&DbNode>, after: Option<&DbNode>) -> bool {
+        let is_inline = |n: Option<&DbNode>| match n {
+            Some(DbNode::Element { name, .. }) => !is_block_element(self.local_name(name)),
+            Some(_) => true,
+            None => false,
+        };
+        if is_element_only(parent) {
+            false
+        } else if (is_block_element(parent) && !is_verbatim(parent))
+            || matches!(
+                parent,
+                "title" | "subtitle" | "titleabbrev" | "term" | "entry" | "td" | "th" | "caption"
+            )
+        {
+            is_inline(before) && is_inline(after)
+        } else {
+            true
+        }
+    }
+}
+
+fn raw_xml(nodes: &[DbNode]) -> String {
+    String::from_utf8_lossy(&crate::emit_fragment(nodes)).into_owned()
+}
+
+fn raw(kind: &str, content: String) -> Node {
+    Node::new(kind)
+        .prop(prop::FORMAT, "docbook")
+        .prop(prop::CONTENT, content)
+}
+
+/// Append text, joining it to a text node before it.
+fn push_text(out: &mut Vec<Node>, text: &str) {
+    if let Some(last) = out.last_mut()
+        && last.kind.as_str() == node::TEXT
+        && let Some(PropValue::String(mut content)) = last.props.remove(prop::CONTENT)
+    {
+        content.push_str(text);
+        last.props.set(prop::CONTENT, content);
+        return;
+    }
+    out.push(Node::new(node::TEXT).prop(prop::CONTENT, text.to_string()));
+}
+
+/// The parts of a name are separate elements, often with nothing between
+/// them. Put a space there, as DocBook's processing expectations do.
+fn separate_name_parts(nodes: &mut Vec<Node>) {
+    fn is_part(n: &Node) -> bool {
+        matches!(
+            n.props.get_str("docbook:tag"),
+            Some("honorific" | "firstname" | "givenname" | "othername" | "surname" | "lineage")
+        )
+    }
+    if !nodes.windows(2).any(|w| is_part(&w[0]) && is_part(&w[1])) {
+        return;
+    }
+    let mut after_part = false;
+    for node in std::mem::take(nodes) {
+        let part = is_part(&node);
+        if after_part && part {
+            nodes.push(Node::new(node::TEXT).prop(prop::CONTENT, " "));
+        }
+        after_part = part;
+        nodes.push(node);
+    }
+}
+
+/// Whether a comment or PI can stand in this scope as a raw node. It can't
+/// where each child node has a role, as in lists and tables.
+fn holds_flow(scope: Scope<'_>) -> bool {
+    !scope.header
+        && !scope.fields
+        && !is_transparent(scope.parent)
+        && !flattens_content(scope.parent)
+        && !matches!(
+            scope.parent,
+            "itemizedlist"
+                | "orderedlist"
+                | "variablelist"
+                | "procedure"
+                | "substeps"
+                | "calloutlist"
+                | "table"
+                | "informaltable"
+                | "row"
+                | "tr"
+                | "mediaobject"
+                | "inlinemediaobject"
+                | "areaspec"
+                | "areaset"
+                | "programlistingco"
+                | "qandaset"
+                | "qandadiv"
+                | "equation"
+                | "informalequation"
+                | "inlineequation"
+        )
+}
+
+/// Wrappers with no node of their own: the parent's node takes the children.
+fn is_transparent(name: &str) -> bool {
+    matches!(
+        name,
+        "varlistentry"
+            | "qandaentry"
+            | "mathphrase"
+            | "imageobject"
+            | "textobject"
+            | "tgroup"
+            | "thead"
+            | "tbody"
+            | "tfoot"
+    )
+}
+
+/// `<info>` and its DocBook 4 variants (`articleinfo`, `sect1info`, ...).
+fn is_info(name: &str) -> bool {
+    name == "info"
+        || name.strip_suffix("info").is_some_and(|base| {
+            is_block_element(base) && base != "para"
+                || matches!(base, "block" | "blockquote" | "object" | "set")
+        })
+}
+
+fn is_verbatim(name: &str) -> bool {
+    matches!(
+        name,
+        "programlisting" | "screen" | "literallayout" | "synopsis" | "address"
+    )
+}
+
+/// Elements whose node holds its content as a string property.
+fn flattens_content(name: &str) -> bool {
+    is_verbatim(name)
+        || matches!(
+            name,
+            "code" | "literal" | "command" | "filename" | "option" | "computeroutput" | "userinput"
+        )
+}
+
+/// Whether a node is lost when only the text is taken.
+fn is_markup(node: &Node) -> bool {
+    node.kind.as_str() != node::TEXT
+}
+
+/// Whether a node is a `<co/>` that [`collect_verbatim`] can represent.
+fn is_marker(node: &Node) -> bool {
+    node.props.get_str("docbook:tag") == Some("co")
+        && node.children.is_empty()
+        && node
+            .props
+            .iter()
+            .all(|(key, _)| matches!(key.as_str(), "docbook:tag" | "docbook:label" | prop::ID))
+}
+
+/// Give the XLink attributes, written with `prefix`, the usual prefix.
+fn rename_xlink(attrs: &[Attribute], prefix: &str) -> Vec<Attribute> {
+    let rename = |attr: &Attribute| {
+        let mut attr = attr.clone();
+        if let Some(name) = attr.name.strip_prefix(prefix)
+            && let Some(name) = name.strip_prefix(':')
+        {
+            attr.name = format!("xlink:{name}");
+        }
+        attr
+    };
+    attrs.iter().map(rename).collect()
+}
+
+/// Set the column span of the cells that name their first and last column.
+fn resolve_column_names(group: &mut [Node]) {
+    let mut columns: HashMap<String, i64> = HashMap::new();
+    let mut column = 0i64;
+    for spec in group.iter() {
+        if spec.kind.as_str() == "docbook:colspec" {
+            let number = spec.props.get_str("docbook:colnum");
+            column = number
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(column.saturating_add(1));
+            if let Some(name) = spec.props.get_str("docbook:colname") {
+                columns.insert(name.to_string(), column);
             }
         }
     }
-    out
+    let rows = group
+        .iter_mut()
+        .filter(|n| n.kind.as_str() == node::TABLE_ROW);
+    for cell in rows.flat_map(|row| &mut row.children) {
+        let position = |key: &str| columns.get(cell.props.get_str(key)?).copied();
+        if let (Some(first), Some(last)) = (position("docbook:namest"), position("docbook:nameend"))
+            && last > first
+        {
+            let span = last.saturating_sub(first).saturating_add(1);
+            cell.props.set(prop::COLSPAN, span);
+        }
+    }
 }
 
-/// Whether `name` (the DocBook AST's literal element name, prefix included —
-/// see the `mathml-raw` interception in `convert_children`) is a MathML root
-/// element: either bare `math` (default-namespaced) or `{prefix}:math` for
-/// any namespace prefix the source document chose.
+/// Elements whose content model has no character data, so that whitespace in
+/// them is indentation.
+fn is_element_only(name: &str) -> bool {
+    match name {
+        "para" | "simpara" | "cmdsynopsis" | "funcsynopsis" => false,
+        _ if is_verbatim(name) => false,
+        "" | "personname" | "author" | "editor" | "othercredit" | "personblurb" | "affiliation"
+        | "publisher" | "copyright" | "footnote" | "textobject" | "imageobject"
+        | "inlinemediaobject" | "inlineequation" | "indexterm" | "keywordset" | "subjectset"
+        | "subject" | "areaset" | "biblioentry" | "biblioset" => true,
+        _ => is_info(name) || is_block_element(name),
+    }
+}
+
+/// Whether `name` is a MathML root element, with or without a prefix.
 fn is_mathml_root(name: &str) -> bool {
-    name == "math"
-        || name
-            .rsplit_once(':')
-            .is_some_and(|(_, local)| local == "math")
+    name.rsplit(':').next() == Some("math")
 }
 
-/// Pull the raw-captured MathML sentinel (see `convert_children`'s
-/// `mathml-raw` interception) out of an equation's already-converted
-/// children, returning its verbatim MathML source alongside the remaining
-/// children (normally empty in the MathML case — MathML, `<mathphrase>`, and
-/// `<mediaobject>` are alternatives per the DocBook 5.2 content model, not
-/// combined).
+/// Take the MathML marker span that [`Reader::element`] left out of an
+/// equation's children.
 fn split_mathml(children: Vec<Node>) -> (Option<String>, Vec<Node>) {
     let mut mathml = None;
     let mut rest = Vec::with_capacity(children.len());
     for child in children {
-        if mathml.is_none()
-            && child.kind.as_str() == node::SPAN
-            && child.props.get_str("docbook:tag") == Some("mathml-raw")
-        {
-            mathml = child.props.get_str(prop::CONTENT).map(|s| s.to_string());
+        if mathml.is_none() && child.props.get_str("docbook:tag") == Some("mathml-raw") {
+            mathml = child.props.get_str(prop::CONTENT).map(str::to_string);
         } else {
             rest.push(child);
         }
@@ -315,165 +773,181 @@ fn split_mathml(children: Vec<Node>) -> (Option<String>, Vec<Node>) {
     (mathml, rest)
 }
 
-/// Build a `math_display`/`math_inline` node from an already-converted
-/// `<equation>`/`<informalequation>`/`<inlineequation>` child list, per the
-/// DocBook 5.2 content model (`alt?, (mediaobject+ | mathphrase+ | mml:*+)`,
-/// optionally preceded by `title`/`info` — see `heading_level_for_parent`,
-/// which already routes an equation's own `<title>` to `CAPTION` rather than
-/// `HEADING`, so it survives here as an ordinary child, same as `<figure>`'s
-/// caption).
-///
-/// Three content alternatives, each handled differently:
-/// - MathML (`<mml:math>` or similar): raw-captured verbatim by
-///   `convert_children` into the `mathml-raw` sentinel this function pulls
-///   back out via `split_mathml` — `math:source` + `math:format = "mathml"`.
-/// - `<mathphrase>`: DocBook *phrase-level markup* (DocBook 5.2 reference:
-///   `<mathphrase>` holds ordinary inline content like `<superscript>`, e.g.
-///   `x<superscript>n</superscript> + y<superscript>n</superscript>` — it is
-///   NOT a flattenable-to-text format the way MathML or TeX source is), so
-///   its already-converted children (superscript/emphasis/text nodes, from
-///   the ordinary `"mathphrase"` catch-all pass-through below) are kept as
-///   real child nodes of the math node — matching the repo's existing
-///   "nested markup survives as real nodes, not a flat string" convention
-///   (see `bibliography_field`'s markup-in-field fixtures) — rather than
-///   collapsed into `math:source` the way `extract_text` would.
-/// - `<mediaobject>`/`<inlinemediaobject>` (an image standing in for the
-///   equation): already converts to a plain `IMAGE` node via the existing
-///   `"mediaobject"`/`"inlinemediaobject"` arm; kept as an ordinary child of
-///   the math node (same treatment as the `<mathphrase>` case) rather than
-///   invented as a special image-only equation representation — it's still
-///   equation content per the spec, just a different encoding of it.
+/// Build the math node of an equation element. MathML becomes `math:source`.
+/// The other content models, `<mathphrase>` (inline markup) and
+/// `<mediaobject>`, stay as child nodes, as does a title.
 fn build_math_node(kind: &str, children: Vec<Node>) -> Node {
     let (mathml, rest) = split_mathml(children);
+    let node = Node::new(kind).children(rest);
     match mathml {
-        Some(source) => Node::new(kind)
+        Some(source) => node
             .prop("math:source", source)
-            .prop("math:format", "mathml")
-            .children(rest),
-        None => Node::new(kind).children(rest),
+            .prop("math:format", "mathml"),
+        None => node,
     }
 }
 
-fn get_attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+fn get_attr<'a>(attrs: &'a [Attribute], key: &str) -> Option<&'a str> {
     attrs
         .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.as_str())
+        .find(|a| a.name == key)
+        .map(|a| a.value.as_str())
 }
 
-/// Attach the small set of DocBook attributes worth round-tripping
-/// generically (id, role, xml:lang) regardless of which element carries
-/// them. Applied to *every* element `convert_element` produces (see the
-/// `.map()` wrapping its `match` at the end of that function) — not just
-/// the generic-fallback span/div nodes — so e.g. `xml:id` on a `<section>`
-/// or `xml:lang` on a `<para>` round-trips the same way it would on an
-/// unrecognized element.
-fn attach_generic_attrs(mut node: Node, attrs: &[(String, String)]) -> Node {
-    if let Some(id) = get_attr(attrs, "id").or_else(|| get_attr(attrs, "xml:id")) {
+fn get_id(attrs: &[Attribute]) -> Option<&str> {
+    get_attr(attrs, "xml:id").or_else(|| get_attr(attrs, "id"))
+}
+
+/// Attach the attributes every element can have, and those that
+/// [`convert_element`] has no property for.
+fn attach_generic_attrs(mut node: Node, name: &str, attrs: &[Attribute]) -> Node {
+    if let Some(id) = get_id(attrs) {
         node = node.prop(prop::ID, id.to_string());
     }
     if let Some(role) = get_attr(attrs, "role") {
         node = node.prop("docbook:role", role.to_string());
     }
-    // `xml:lang` is the standard XML language attribute (DocBook doesn't
-    // define its own) — maps to rescribe's cross-format `language`
-    // property, the same convention `rescribe-read-tei` uses for the same
-    // attribute.
-    if let Some(lang) = get_attr(attrs, "xml:lang") {
+    if let Some(lang) = get_attr(attrs, "xml:lang")
+        && !flattens_content(name)
+    {
         node = node.prop(prop::LANGUAGE, lang.to_string());
+    }
+    let mut sources = HashMap::new();
+    for attr in attrs {
+        if !is_modeled_attr(name, attr) {
+            node = node.prop(format!("{ATTR_PREFIX}{}", attr.name), attr.value.clone());
+        }
+        if attr.unresolved
+            && let Some(source) = &attr.source
+        {
+            sources.insert(attr.value.clone(), PropValue::from(source.as_str()));
+        }
+    }
+    if !sources.is_empty() {
+        node = node.prop(ATTR_SOURCES, PropValue::Map(sources));
     }
     node
 }
 
-/// The document-outline heading level a `<title>` should use, if its parent
-/// is a genuine DocBook sectioning container (DocBook 5.2 reference:
-/// article/book/chapter/part/appendix are the top-level divisions;
-/// section/sect1 nest one level deeper than that; sect2-sect5 each nest one
-/// level deeper still; simplesect is a non-nesting subsection, kept at the
-/// same level `section`/`sect1` used before this function existed to avoid
-/// changing existing round-trip behavior). `None` for every other parent
-/// (including `table`, `example`, `figure`, admonitions, `qandaset`,
-/// `refentry`, or no parent at all) — those containers' `<title>` is a
-/// caption, not an outline heading; see the `"title"` arm in
-/// `convert_element`.
-fn heading_level_for_parent(parent: Option<&str>) -> Option<i64> {
-    match parent {
-        // A document's own title, inside <info>/<articleinfo>/<bookinfo>,
-        // is level 1 — the same level as article/book/chapter/part/appendix
-        // — not a caption; `extract_metadata` specifically looks for a
-        // `HEADING` child to find it (see `is_modeled_header_field`).
-        // `<bibliography>` is a top-level division exactly like `<chapter>`
-        // (DocBook 5.2 reference lists it alongside chapter/glossary/index),
-        // so its own `<title>` is a heading, not a caption.
-        Some("article") | Some("book") | Some("chapter") | Some("part") | Some("appendix")
-        | Some("bibliography") | Some("info") | Some("articleinfo") | Some("bookinfo") => Some(1),
-        Some("sect1") | Some("section") | Some("simplesect") => Some(2),
-        Some("sect2") => Some(3),
-        Some("sect3") => Some(4),
-        Some("sect4") => Some(5),
-        Some("sect5") => Some(6),
+/// Whether an attribute reaches the IR as a property of its own, or is one
+/// that the writer puts on every root element.
+fn is_modeled_attr(name: &str, attr: &Attribute) -> bool {
+    match attr.name.as_str() {
+        "id" | "xml:id" | "role" => true,
+        // `language` has the node property for these.
+        "xml:lang" => !flattens_content(name),
+        "xmlns" => attr.value == DOCBOOK_NS,
+        "xmlns:xlink" => attr.value == XLINK_NS,
+        "version" => attr.value == "5.0",
+        "language" => flattens_content(name),
+        "spacing" => matches!(name, "itemizedlist" | "orderedlist"),
+        "numeration" => name == "orderedlist",
+        "startingnumber" => name == "orderedlist" && attr.value.parse::<i64>().is_ok(),
+        "url" | "xlink:href" | "xlink:type" | "xlink:role" | "xlink:title" => {
+            matches!(name, "link" | "ulink" | "xref")
+        }
+        "linkend" => matches!(name, "link" | "xref" | "footnoteref"),
+        "frame" => matches!(name, "table" | "informaltable"),
+        "colsep" | "rowsep" => matches!(name, "table" | "informaltable"),
+        "colname" | "colnum" | "colwidth" | "align" => name == "colspec",
+        "morerows" => name == "entry" && attr.value.parse::<i64>().is_ok(),
+        "colspan" | "rowspan" => matches!(name, "td" | "th") && html_span(&attr.value).is_some(),
+        "namest" | "nameend" => name == "entry",
+        "fileref" => matches!(name, "imagedata" | "graphic"),
+        "renderas" => name == "bridgehead",
+        "defaultlabel" => name == "qandaset",
+        "class" => name == "biblioid",
+        "relation" => matches!(name, "biblioset" | "bibliomset"),
+        "label" => matches!(name, "co" | "area" | "areaset"),
+        "units" | "otherunits" => matches!(name, "area" | "areaset" | "areaspec"),
+        "coords" => name == "area",
+        "arearefs" => name == "callout",
+        _ => false,
+    }
+}
+
+/// The value of `colspan` or `rowspan`. Zero, which stands for all rows up to
+/// the end of the group, isn't a number of rows.
+fn html_span(value: &str) -> Option<i64> {
+    value.trim().parse().ok().filter(|n| *n > 0)
+}
+
+/// Elements that divide the document and whose title is a heading.
+pub(super) fn is_division(name: &str) -> bool {
+    matches!(
+        name,
+        "article"
+            | "book"
+            | "chapter"
+            | "part"
+            | "appendix"
+            | "bibliography"
+            | "preface"
+            | "glossary"
+            | "index"
+            | "colophon"
+            | "dedication"
+            | "acknowledgements"
+            | "reference"
+    ) || is_section(name)
+}
+
+fn is_section(name: &str) -> bool {
+    matches!(
+        name,
+        "section"
+            | "simplesect"
+            | "sect1"
+            | "sect2"
+            | "sect3"
+            | "sect4"
+            | "sect5"
+            | "refsect1"
+            | "refsect2"
+            | "refsect3"
+            | "refsection"
+    )
+}
+
+/// The outline level of a `<title>` in this scope, if its parent is a
+/// division of the document. Elsewhere (`table`, `example`, ...) a title is a
+/// caption.
+///
+/// The top-level divisions are level 1, whether or not they are inside a
+/// `<book>` or `<part>`, and each section adds one.
+fn heading_level(scope: Scope<'_>) -> Option<i64> {
+    match scope.parent {
+        parent if is_section(parent) => Some(scope.sections + 1),
+        parent if is_division(parent) => Some(1),
+        parent if is_info(parent) => Some(scope.sections + 1),
         _ => None,
     }
 }
 
-/// `spacing="compact"` on `<itemizedlist>`/`<orderedlist>` (DocBook 5.2
-/// reference) maps to the standard `tight` property — the same semantic
-/// concept CommonMark/GFM readers use for "no paragraph wrapping between
-/// items." `spacing="normal"` is the default and needs no property.
-fn attach_list_spacing(mut node: Node, attrs: &[(String, String)]) -> Node {
-    if let Some(spacing) = get_attr(attrs, "spacing") {
-        node = node.prop(prop::TIGHT, spacing == "compact");
-    }
-    node
-}
-
-/// A generic inline "wrapper" element: DocBook markup that has no dedicated
-/// IR node kind but must still round-trip losslessly. Represented as a
-/// `span` tagged with the original element name (`docbook:tag`) per the
-/// raw-preservation pattern — this is exactly what `span` exists for.
-fn generic_span(name: &str, _attrs: &[(String, String)], children: Vec<Node>) -> Node {
+/// An element with no node kind of its own, in inline content.
+fn generic_span(name: &str, children: Vec<Node>) -> Node {
     Node::new(node::SPAN)
         .prop("docbook:tag", name.to_string())
         .children(children)
 }
 
-/// A generic block-level "wrapper" element: the block-level counterpart to
-/// [`generic_span`]. DocBook markup with no dedicated IR node kind, but
-/// whose content model is block-shaped (per [`is_block_element`]) rather
-/// than running inline text — represented as a `div` tagged with the
-/// original element name (`docbook:tag`) so the writer can re-emit the exact
-/// tag rather than `<para>`-wrapping a bare span, which would misrepresent
-/// an unrecognized block element as an inline one.
-fn generic_div(name: &str, _attrs: &[(String, String)], children: Vec<Node>) -> Node {
+/// An element with no node kind of its own, in block content.
+fn generic_div(name: &str, children: Vec<Node>) -> Node {
     Node::new(node::DIV)
         .prop("docbook:tag", name.to_string())
         .children(children)
 }
 
-/// Collect a `<qandaset>`/`<qandadiv>`'s already-converted children into
-/// their final shape (see the `"qandaset"`/`"qandadiv"`/`"qandaentry"` arms
-/// in [`convert_element`]): any `DEFINITION_TERM`/`DEFINITION_DESC` nodes —
-/// produced by that element's directly-owned `<qandaentry>` children
-/// flattening their `question`/`answer`s straight into this list, the same
-/// way `<varlistentry>` does for `<variablelist>` — are pulled out (in
-/// order) and wrapped in one synthesized `DEFINITION_LIST` tagged
-/// `docbook:list-kind = "qanda"`, appended after every other child. Returns
-/// `children` unchanged if there are no such nodes (the `qandadiv+` content
-/// model alternative, or a `qandaset`/`qandadiv` with only a title/block
-/// content and no entries yet).
+/// Collect the `question`s and `answer`s of a `<qandaset>` or `<qandadiv>` in
+/// one definition list after its other children. The content model puts all
+/// `qandaentry`s last.
 fn wrap_qanda_entries(children: Vec<Node>) -> Vec<Node> {
-    let mut rest = Vec::with_capacity(children.len());
-    let mut entries = Vec::new();
-    for child in children {
-        if matches!(
+    let (entries, mut rest): (Vec<_>, Vec<_>) = children.into_iter().partition(|child| {
+        matches!(
             child.kind.as_str(),
             node::DEFINITION_TERM | node::DEFINITION_DESC
-        ) {
-            entries.push(child);
-        } else {
-            rest.push(child);
-        }
-    }
+        )
+    });
     if !entries.is_empty() {
         rest.push(
             Node::new(node::DEFINITION_LIST)
@@ -484,19 +958,10 @@ fn wrap_qanda_entries(children: Vec<Node>) -> Vec<Node> {
     rest
 }
 
-/// Known DocBook block-level elements — used only by the catch-all fallback
-/// in [`convert_element`] to decide whether an element name this reader
-/// doesn't specifically recognize should become a [`generic_div`] (block
-/// position) or a [`generic_span`] (inline position); every element
-/// `convert_element` already gives dedicated handling to never reaches the
-/// catch-all, so this list exists purely to classify the *unrecognized*
-/// remainder. It deliberately includes both this reader's own recognized
-/// block vocabulary (as a cross-reference) and additional DocBook elements
-/// that are unambiguously block-shaped but have no dedicated IR mapping yet.
+/// Elements formatted as a displayed block, per the DocBook 5.2 reference.
 pub(crate) fn is_block_element(tag: &str) -> bool {
     matches!(
         tag,
-        // Document / sectioning
         "article"
             | "book"
             | "chapter"
@@ -504,6 +969,7 @@ pub(crate) fn is_block_element(tag: &str) -> bool {
             | "appendix"
             | "preface"
             | "colophon"
+            | "acknowledgements"
             | "dedication"
             | "glossary"
             | "bibliography"
@@ -523,12 +989,6 @@ pub(crate) fn is_block_element(tag: &str) -> bool {
             | "refsection"
             | "setindex"
             | "partintro"
-            // Bibliography/glossary/qanda/index subdivisions and standalone
-            // list-shaped elements. All confirmed "Formatted as a displayed
-            // block" against the DocBook 5.2 reference (tdg.docbook.org) —
-            // found missing by a full audit of every DocBook 5.2 element
-            // name against this list (see TODO.md), not just the four
-            // element families that audit flagged as confirmed code gaps.
             | "glossentry"
             | "glossdef"
             | "glossdiv"
@@ -551,7 +1011,6 @@ pub(crate) fn is_block_element(tag: &str) -> bool {
             | "productionrecap"
             | "constraintdef"
             | "msgset"
-            // Block content
             | "para"
             | "simpara"
             | "formalpara"
@@ -601,20 +1060,8 @@ pub(crate) fn is_block_element(tag: &str) -> bool {
             | "task"
             | "revhistory"
             | "revision"
-            // Front-matter wrappers: never inline in running text, always a
-            // displayed-block/title-page structural container (confirmed
-            // against the DocBook 5.1 reference: authorgroup wraps
-            // author/editor/othercredit and "does not appear inline within
-            // paragraph content"; legalnotice holds para/lists/tables and
-            // "operates at the block level"; revision documents a single
-            // revhistory entry — revnumber/date/authorinitials/revremark —
-            // structurally block like a table row).
             | "authorgroup"
             | "legalnotice"
-            // Callout listing composition (see the `"programlistingco"`/
-            // `"areaspec"`/`"calloutlist"`/`"callout"` arms below) — all
-            // block-shaped; `<co>`/`<area>`/`<areaset>` are the inline/
-            // EMPTY members of this family and correctly excluded here.
             | "programlistingco"
             | "areaspec"
             | "calloutlist"
@@ -622,726 +1069,398 @@ pub(crate) fn is_block_element(tag: &str) -> bool {
     )
 }
 
-/// Convert one DocBook element (with its already-converted children) into a
-/// rescribe node. Returns `None` for elements that either have no IR
-/// representation of their own (pass-through wrappers) or are consumed for
-/// side effects (metadata extraction) — see [`convert_children`] for how
-/// those two cases are told apart.
-fn convert_element(
-    name: &str,
-    attrs: &[(String, String)],
-    children: Vec<Node>,
-    parent: Option<&str>,
-) -> Option<Node> {
-    let role = get_attr(attrs, "role");
-    let url = get_attr(attrs, "url").or_else(|| get_attr(attrs, "xlink:href"));
-    let language = get_attr(attrs, "language");
+/// Convert one element, whose children are already converted.
+fn convert_element(name: &str, attrs: &[Attribute], children: Vec<Node>, scope: Scope<'_>) -> Node {
+    let string = |key: &str| get_attr(attrs, key).map(str::to_string);
+    let with = |mut node: Node, props: &[(&str, Option<String>)]| {
+        for (key, value) in props {
+            if let Some(value) = value {
+                node = node.prop(*key, value.clone());
+            }
+        }
+        node
+    };
 
-    let result = match name {
-        // Document level. Tagged with `docbook:tag` (same convention as
-        // `generic_div`) so `rescribe-write-docbook` can re-emit the exact
-        // original element instead of losing the distinction between
-        // `<book>`/`<chapter>`/`<part>`/`<appendix>`/`<article>` — before
-        // this tag was added, the writer's only way to reconstruct a
-        // wrapper was inferring a `sectN`/`section` tag from a `HEADING`
-        // child's outline level, which can never produce `book`/`chapter`/
-        // `part`/`appendix`/`article` and silently corrupted the element
-        // identity on every round-trip.
-        "article" | "book" | "chapter" | "part" | "appendix" => Some(
-            Node::new(node::DIV)
-                .prop("docbook:tag", name.to_string())
+    let node = match name {
+        "title" => match heading_level(scope) {
+            Some(level) => Node::new(node::HEADING)
+                .prop(prop::LEVEL, level)
                 .children(children),
-        ),
-
-        // Sections. Same `docbook:tag` treatment as above — additionally
-        // fixes a second identity-loss case: a `<section>` nested inside
-        // another `<section>` (real depth 2+) previously read in at
-        // `heading_level_for_parent`'s fixed level-2 and would write back
-        // out as `<sect1>` rather than `<section>`, since the writer had no
-        // way to know the original tag was `<section>` and not `<sect1>`.
-        // Preserving the tag makes reconstruction depth-independent.
-        "section" | "sect1" | "sect2" | "sect3" | "sect4" | "sect5" | "simplesect" => Some(
-            Node::new(node::DIV)
-                .prop("docbook:tag", name.to_string())
-                .children(children),
-        ),
-
-        // A <title> is a section heading only inside a genuine sectioning
-        // container (see `heading_level_for_parent`) — everywhere else
-        // (formal <table>, <example>, <figure>, admonitions, <qandaset>,
-        // `<refentry>`, ...) it's the container's *caption*, not a heading
-        // in the document outline. Mapping every `<title>` to `HEADING`
-        // regardless of parent (the pre-fix behavior) round-trips
-        // incorrectly for non-sectioning parents: `rescribe-write-docbook`
-        // always re-emits a `HEADING` node as a wrapping `<sectN><title>`,
-        // so e.g. `<example><title>T</title><para>P</para></example>`
-        // would come back as `<example><sect1><title>T</title></sect1>
-        // <para>P</para></example>` — a spurious nested section and the
-        // title's position corrupted. The `"table"/"informaltable"` arm
-        // pulls its `CAPTION` child out into the `title` property; every
-        // other container just keeps it as an ordinary child, which
-        // `rescribe-write-docbook`'s new `CAPTION` write arm re-emits as
-        // `<title>` in its original position.
-        "title" => match heading_level_for_parent(parent) {
-            Some(level) => Some(
-                Node::new(node::HEADING)
-                    .prop(prop::LEVEL, level)
-                    .children(children),
-            ),
-            None => Some(Node::new(node::CAPTION).children(children)),
+            None => Node::new(node::CAPTION).children(children),
         },
+        // A heading outside the section hierarchy. `renderas` only says how
+        // it looks.
+        "bridgehead" => {
+            let level = get_attr(attrs, "renderas")
+                .and_then(|r| r.strip_prefix("sect"))
+                .and_then(|n| n.parse::<i64>().ok())
+                .map_or(4, |n| n.saturating_add(1));
+            Node::new(node::HEADING)
+                .prop(prop::LEVEL, level)
+                .prop("docbook:tag", "bridgehead")
+                .children(children)
+        }
 
-        // Paragraphs
-        "para" | "simpara" => Some(Node::new(node::PARAGRAPH).children(children)),
+        "para" | "simpara" => {
+            let node = Node::new(node::PARAGRAPH).children(children);
+            if name == "simpara" {
+                node.prop("docbook:tag", "simpara")
+            } else {
+                node
+            }
+        }
+        "blockquote" => Node::new(node::BLOCKQUOTE).children(children),
+        "note" | "tip" | "warning" | "caution" | "important" | "epigraph" => {
+            Node::new(node::BLOCKQUOTE)
+                .prop("docbook:type", name)
+                .children(children)
+        }
+        "attribution" => Node::new("docbook:attribution").children(children),
+        "abstract" => Node::new(node::DIV)
+            .prop("html:class", "abstract")
+            .children(children),
 
-        // Block quote
-        "blockquote" => Some(Node::new(node::BLOCKQUOTE).children(children)),
-
-        // Lists
-        "itemizedlist" => Some(attach_list_spacing(
-            Node::new(node::LIST)
-                .prop(prop::ORDERED, false)
-                .children(children),
-            attrs,
-        )),
-        "orderedlist" => {
+        "itemizedlist" | "orderedlist" => {
+            let ordered = name == "orderedlist";
             let mut node = Node::new(node::LIST)
-                .prop(prop::ORDERED, true)
+                .prop(prop::ORDERED, ordered)
                 .children(children);
-            // `numeration` selects the marker style (DocBook 5.2 reference:
-            // arabic/upperalpha/loweralpha/upperroman/lowerroman) — mapped
-            // to the standard `list_style` property using the same
-            // CSS `list-style-type` vocabulary rescribe already uses
-            // elsewhere (decimal/upper-alpha/lower-alpha/upper-roman/
-            // lower-roman) rather than DocBook's own attribute spelling.
-            if let Some(numeration) = get_attr(attrs, "numeration") {
-                let style = match numeration {
-                    "arabic" => "decimal",
-                    "upperalpha" => "upper-alpha",
-                    "loweralpha" => "lower-alpha",
-                    "upperroman" => "upper-roman",
-                    "lowerroman" => "lower-roman",
-                    other => other,
-                };
+            if let Some(spacing) = get_attr(attrs, "spacing") {
+                node = node.prop(prop::TIGHT, spacing == "compact");
+            }
+            if ordered && let Some(numeration) = get_attr(attrs, "numeration") {
+                // The IR has CSS's `list-style-type` names.
+                let style = NUMERATIONS
+                    .iter()
+                    .find(|(docbook, _)| *docbook == numeration)
+                    .map_or(numeration, |(_, css)| css);
                 node = node.prop(prop::LIST_STYLE, style.to_string());
             }
-            if let Some(start) = get_attr(attrs, "startingnumber")
-                && let Ok(n) = start.parse::<i64>()
+            if ordered
+                && let Some(start) = get_attr(attrs, "startingnumber")
+                && let Ok(start) = start.parse::<i64>()
             {
-                node = node.prop(prop::START, n);
+                node = node.prop(prop::START, start);
             }
-            Some(attach_list_spacing(node, attrs))
+            node
         }
-        // A `<listitem>` whose parent is `<varlistentry>` is a definition's
-        // *description*, not an ordinary list item — see the
-        // "variablelist"/"varlistentry"/"term" arms below, which build the
-        // flat, wrapper-free `definition_list` shape (`DEFINITION_TERM`s
-        // followed by `DEFINITION_DESC`s as direct children, matching the
-        // convention `rescribe-read-markdown`/`rescribe-read-html` already
-        // use for the same node kind) that `rescribe-write-docbook`'s
-        // `write_definition_list` groups back into `<varlistentry>` runs.
-        "listitem" if parent == Some("varlistentry") => {
-            Some(Node::new(node::DEFINITION_DESC).children(children))
+        // Definition lists are flat: terms, then their descriptions.
+        "listitem" if scope.parent == "varlistentry" => {
+            Node::new(node::DEFINITION_DESC).children(children)
         }
-        "listitem" => Some(Node::new(node::LIST_ITEM).children(children)),
+        "listitem" => Node::new(node::LIST_ITEM).children(children),
+        "variablelist" => Node::new(node::DEFINITION_LIST).children(children),
+        "term" => Node::new(node::DEFINITION_TERM).children(children),
 
-        // A <procedure> (DocBook 5.2 reference: "encapsulates a task
-        // composed of <step>s, and possibly <substeps>") is structurally a
-        // numbered list of instructions — the same cross-format shape as
-        // an ordered list, so it's modeled as one (tagged `docbook:tag` so
-        // the writer re-emits `<procedure>`/`<step>`/`<substeps>` rather
-        // than `<orderedlist>`/`<listitem>`, which would lose the
-        // "this is a procedure, not just a list" distinction).
-        "procedure" => Some(
-            Node::new(node::LIST)
-                .prop(prop::ORDERED, true)
-                .prop("docbook:tag", "procedure")
-                .children(children),
-        ),
-        "substeps" => Some(
-            Node::new(node::LIST)
-                .prop(prop::ORDERED, true)
-                .prop("docbook:tag", "substeps")
-                .children(children),
-        ),
-        "step" => Some(
-            Node::new(node::LIST_ITEM)
-                .prop("docbook:tag", "step")
-                .children(children),
-        ),
+        "procedure" | "substeps" => Node::new(node::LIST)
+            .prop(prop::ORDERED, true)
+            .prop("docbook:tag", name)
+            .children(children),
+        "step" => Node::new(node::LIST_ITEM)
+            .prop("docbook:tag", "step")
+            .children(children),
 
-        // Definition lists. `<varlistentry>` is a structural pass-through
-        // wrapper (like `<tgroup>`): its own children (one-or-more `<term>`s
-        // then one `<listitem>`, already converted to `DEFINITION_TERM`/
-        // `DEFINITION_DESC` above) splice directly into `<variablelist>`'s
-        // `DEFINITION_LIST` as a flat run — no `docbook:varlistentry`
-        // wrapper node — matching the flat, run-grouped `definition_list`
-        // convention `rescribe-read-markdown`/`rescribe-read-html` already
-        // use (a group is 1+ consecutive `DEFINITION_TERM` then 0+
-        // consecutive `DEFINITION_DESC`, direct children of
-        // `DEFINITION_LIST`). `rescribe-write-docbook`'s
-        // `write_definition_list` regroups by run to re-emit each
-        // `<varlistentry>`.
-        "variablelist" => Some(Node::new(node::DEFINITION_LIST).children(children)),
-        "varlistentry" => None,
-        "term" => Some(Node::new(node::DEFINITION_TERM).children(children)),
-
-        // Q&A lists. DocBook 5.2 reference content model:
-        // `qandaset ::= title?, info?, (block content)*,
-        // (qandadiv+ | qandaentry+)`; `qandadiv` nests the same shape
-        // (recursively, with its own optional title) one level deeper;
-        // `qandaentry ::= question, answer*` (exactly one question, zero or
-        // more answers — an unanswered question is explicitly permitted).
-        // No dedicated node kinds needed: `qandaset`/`qandadiv` map to `DIV`
-        // (which already nests arbitrarily, the same way `generic_div`/
-        // sectioning containers do) tagged `docbook:tag`, and
-        // `qandaentry`/`question`/`answer` reuse the same flat, run-grouped
-        // `definition_list` convention `<varlistentry>`/`<term>`/
-        // `<listitem>` uses above — `qandaentry` is a pass-through wrapper
-        // (like `varlistentry`) whose `question`/`answer` children become
-        // `DEFINITION_TERM`/`DEFINITION_DESC` siblings, and
-        // `wrap_qanda_entries` collects every such sibling produced by a
-        // `qandaset`/`qandadiv`'s directly-owned `qandaentry` children into
-        // one synthesized `DEFINITION_LIST` (tagged
-        // `docbook:list-kind = "qanda"` so `rescribe-write-docbook`'s
-        // `write_definition_list` re-emits `<qandaentry>`/`<question>`/
-        // `<answer>` instead of `<varlistentry>`/`<term>`/`<listitem>`),
-        // appended after any other content — per the content model,
-        // `qandaentry`s always come last and are mutually exclusive with
-        // `qandadiv`s, so appending rather than preserving interleaved
-        // position is lossless for any conforming document. `defaultlabel`
-        // (`none`/`number`/`qanda` — DocBook 5.2 reference: controls
-        // whether entries render unlabeled, numbered, or "Q:"/"A:"-prefixed)
-        // is only meaningful on `qandaset` itself, not `qandadiv`.
         "qandaset" | "qandadiv" => {
-            let mut node = Node::new(node::DIV)
-                .prop("docbook:tag", name.to_string())
-                .children(wrap_qanda_entries(children));
-            if name == "qandaset"
-                && let Some(label) = get_attr(attrs, "defaultlabel")
-            {
-                node = node.prop("docbook:qanda-defaultlabel", label.to_string());
-            }
-            Some(node)
+            let label = (name == "qandaset").then(|| string("defaultlabel"));
+            with(
+                generic_div(name, wrap_qanda_entries(children)),
+                &[("docbook:qanda-defaultlabel", label.flatten())],
+            )
         }
-        // Pass-through wrapper: its `question`/`answer` children (already
-        // converted to `DEFINITION_TERM`/`DEFINITION_DESC` by the arms
-        // below) splice directly into the enclosing `qandaset`/`qandadiv`'s
-        // children, exactly like `varlistentry` above; `wrap_qanda_entries`
-        // then collects them into one `DEFINITION_LIST`.
-        "qandaentry" => None,
-        "question" => Some(Node::new(node::DEFINITION_TERM).children(children)),
-        "answer" => Some(Node::new(node::DEFINITION_DESC).children(children)),
+        "question" => Node::new(node::DEFINITION_TERM).children(children),
+        "answer" => Node::new(node::DEFINITION_DESC).children(children),
 
-        // Code / verbatim blocks. `<synopsis>` and `<address>` (DocBook 5.2
-        // reference: both "displayed 'verbatim'; whitespace and line breaks
-        // ... are significant", the same as `<screen>`/`<literallayout>`)
-        // share the same verbatim-block semantics as `<programlisting>`,
-        // just without a programming-language association. The original
-        // tag name is kept (`docbook:tag`) so the writer re-emits the exact
-        // element instead of always defaulting to `<programlisting>`.
-        // `<co/>` callout markers (see the dedicated `"co"` arm below) may be
-        // embedded directly inside the mixed text content of any of these
-        // verbatim elements (DocBook 5.2 reference:
-        // tdg.docbook.org/tdg/5.2/co.html — `<co>` is valid wherever
-        // `%co.class;` appears, which includes `programlisting`/`screen`/
-        // `literallayout`/`synopsis`). Per ADR 0006, `<co>` itself carries no
-        // markup-bearing content (it's EMPTY) so it doesn't need to become a
-        // real child node of `code_block` — but its *position* inside the
-        // flat text is real information (the whole point of the construct is
-        // "this callout annotates this line"), so `extract_verbatim_text`
-        // records each marker's character offset into the extracted text as
-        // a `docbook:callout-markers` property (a list of `{id, offset,
-        // label}` maps) alongside the flat `content` string, rather than
-        // extending `code_block`'s content contract to non-flat text.
         "programlisting" | "screen" | "literallayout" | "synopsis" | "address" => {
             let (text, markers) = extract_verbatim_text(&children);
             let mut node = Node::new(node::CODE_BLOCK)
                 .prop(prop::CONTENT, text)
                 .prop("docbook:tag", name.to_string());
-            if let Some(lang) = language {
-                node = node.prop(prop::LANGUAGE, lang.to_string());
-            }
             if !markers.is_empty() {
                 node = node.prop("docbook:callout-markers", PropValue::List(markers));
             }
-            Some(node)
+            with(node, &[(prop::LANGUAGE, string("language"))])
         }
+        // In a verbatim element, `extract_verbatim_text` takes this out.
+        "co" => with(
+            generic_span(name, children),
+            &[("docbook:label", string("label"))],
+        ),
 
-        // A callout marker embedded inline in a verbatim element's mixed
-        // content (see the `"programlisting"|"screen"|...` arm above, which
-        // is where its position actually gets recorded — this arm only
-        // builds the sentinel span `extract_verbatim_text` looks for).
-        // `xml:id`/`id` is required by the DocBook 5.2 reference and is
-        // already captured generically as `prop::ID` by
-        // `attach_generic_attrs`, applied uniformly below; `label` has no
-        // generic handling, so it's captured explicitly here.
-        "co" => {
-            let mut node = Node::new(node::SPAN).prop("docbook:tag", "co");
-            if let Some(label) = get_attr(attrs, "label") {
-                node = node.prop("docbook:label", label.to_string());
+        // `area`, `areaset` and `areaspec` are spans that carry a map. The
+        // enclosing element collects it, up to the listing's node.
+        "area" => {
+            let mut map = attr_map(attrs, &["coords", "units", "otherunits", "label"]);
+            map.insert("kind".to_string(), PropValue::from("area"));
+            let alt = extract_text(&children);
+            if !alt.is_empty() {
+                map.insert("alt".to_string(), PropValue::String(alt));
             }
-            Some(node)
-        }
-
-        // The external-coordinates alternative to inline `<co>` markers
-        // (DocBook 5.2 reference: `<area>`/`<areaset>` inside `<areaspec>`).
-        // `coords` never carries nested markup (per ADR 0006's content-model
-        // test — it's plain positional data), so this is a clean Property
-        // case: each `<area>`/`<areaset>` becomes a sentinel `SPAN` carrying
-        // a `docbook:area` map, which the `"areaspec"`/`"areaset"` arms below
-        // collect back out (the same sentinel-then-collect pattern
-        // `convert_children`'s MathML interception and `split_mathml` use).
-        // `<area>`'s optional `<alt>` child (DocBook 5.2: "text, Graphic
-        // inlines (inlinemediaobject)") is flattened to plain text here —
-        // the common case is plain text, and the narrow "image nested inside
-        // an area's alt text" sub-case degrading to flattened text (rather
-        // than a full child-node representation) is a documented residual
-        // gap, not a silent drop: the text itself still round-trips.
-        "area" => Some(
             Node::new(node::SPAN)
                 .prop("docbook:tag", "area")
-                .prop("docbook:area", build_area_map(attrs, &children)),
-        ),
-        "areaset" => {
-            let mut map = HashMap::new();
-            map.insert("kind".to_string(), PropValue::String("areaset".to_string()));
-            if let Some(id) = get_attr(attrs, "id").or_else(|| get_attr(attrs, "xml:id")) {
-                map.insert("id".to_string(), PropValue::String(id.to_string()));
+                .prop("docbook:area", PropValue::Map(map))
+        }
+        "areaset" | "areaspec" => {
+            let mut map = attr_map(attrs, &["units", "otherunits", "label"]);
+            if name == "areaset" {
+                map.insert("kind".to_string(), PropValue::from("areaset"));
             }
-            if let Some(units) = get_attr(attrs, "units") {
-                map.insert("units".to_string(), PropValue::String(units.to_string()));
-            }
-            if let Some(otherunits) = get_attr(attrs, "otherunits") {
-                map.insert(
-                    "otherunits".to_string(),
-                    PropValue::String(otherunits.to_string()),
-                );
-            }
-            if let Some(label) = get_attr(attrs, "label") {
-                map.insert("label".to_string(), PropValue::String(label.to_string()));
-            }
-            let areas: Vec<PropValue> = children
+            let areas = children
                 .iter()
-                .filter(|c| c.props.get_str("docbook:tag") == Some("area"))
                 .filter_map(|c| c.props.get("docbook:area").cloned())
                 .collect();
             map.insert("areas".to_string(), PropValue::List(areas));
-            Some(
-                Node::new(node::SPAN)
-                    .prop("docbook:tag", "areaset")
-                    .prop("docbook:area", PropValue::Map(map)),
-            )
-        }
-        // `<areaspec>` itself (DocBook 5.2 reference: optional `units`/
-        // `otherunits`, no `label` of its own) — collects its `<area>`/
-        // `<areaset>` children's sentinel maps into one `docbook:areas` list.
-        // This sentinel is consumed by the `"programlistingco"` arm below,
-        // which folds it into the paired `<programlisting>`'s `code_block`
-        // as `docbook:areaspec` rather than leaving it as an unrelated
-        // sibling node — `<areaspec>` only has meaning paired with the
-        // listing it annotates.
-        "areaspec" => {
-            let mut map = HashMap::new();
-            if let Some(id) = get_attr(attrs, "id").or_else(|| get_attr(attrs, "xml:id")) {
-                map.insert("id".to_string(), PropValue::String(id.to_string()));
-            }
-            if let Some(units) = get_attr(attrs, "units") {
-                map.insert("units".to_string(), PropValue::String(units.to_string()));
-            }
-            if let Some(otherunits) = get_attr(attrs, "otherunits") {
-                map.insert(
-                    "otherunits".to_string(),
-                    PropValue::String(otherunits.to_string()),
-                );
-            }
-            let areas: Vec<PropValue> = children
-                .iter()
-                .filter(|c| {
-                    matches!(
-                        c.props.get_str("docbook:tag"),
-                        Some("area") | Some("areaset")
-                    )
-                })
-                .filter_map(|c| c.props.get("docbook:area").cloned())
-                .collect();
-            map.insert("areas".to_string(), PropValue::List(areas));
-            Some(
-                Node::new(node::SPAN)
-                    .prop("docbook:tag", "areaspec")
-                    .prop("docbook:areas", PropValue::Map(map)),
-            )
-        }
-        // `<programlistingco>` (DocBook 5.2 content model: `areaspec?,
-        // programlisting`) pairs an optional external coordinate list with
-        // the listing it annotates — modeled as a `DIV` tagged
-        // `docbook:tag = "programlistingco"` wrapping the (possibly
-        // areaspec-augmented) `code_block`, per ADR 0006: neither `<co>` nor
-        // `<area>` need `code_block`'s flat-string `content` contract to
-        // change, so no new node kind is needed here either.
-        "programlistingco" => {
-            let mut areaspec_map: Option<HashMap<String, PropValue>> = None;
-            let mut code_block = None;
-            for child in children {
-                if child.props.get_str("docbook:tag") == Some("areaspec") {
-                    if let Some(PropValue::Map(inner)) = child.props.get("docbook:areas") {
-                        areaspec_map = Some(inner.clone());
-                    }
-                } else if child.kind.as_str() == node::CODE_BLOCK {
-                    code_block = Some(child);
-                }
-            }
-            code_block.map(|mut cb| {
-                if let Some(map) = areaspec_map {
-                    cb = cb.prop("docbook:areaspec", PropValue::Map(map));
-                }
-                Node::new(node::DIV)
-                    .prop("docbook:tag", "programlistingco")
-                    .child(cb)
-            })
-        }
-        // `<calloutlist>`/`<callout>` (DocBook 5.2 reference: `calloutlist`
-        // is `title?, info?, (block content)*, callout+`; `callout` is
-        // ordinary block content — real prose, per ADR 0006's test, so it
-        // stays as real child nodes, not a Property). Modeled as a `LIST`/
-        // `LIST_ITEM` pair (matching the existing `procedure`/`step`
-        // convention above) tagged `docbook:tag` so the writer re-emits the
-        // original elements rather than `<itemizedlist>`/`<listitem>`.
-        // `arearefs` (IDREFS — the space-separated `<area>`/`<areaset>`/
-        // `<co>` ids this callout annotates) is plain non-markup-bearing
-        // attribute data, raw-preserved as a single space-joined string
-        // property (the same convention this reader already uses for other
-        // IDREFS-shaped attributes).
-        "calloutlist" => Some(
-            Node::new(node::LIST)
-                .prop("docbook:tag", "calloutlist")
-                .children(children),
-        ),
-        "callout" => {
-            let mut node = Node::new(node::LIST_ITEM)
-                .prop("docbook:tag", "callout")
-                .children(children);
-            if let Some(arearefs) = get_attr(attrs, "arearefs") {
-                node = node.prop("docbook:arearefs", arearefs.to_string());
-            }
-            Some(node)
-        }
-        "code" | "literal" | "command" | "filename" | "option" | "computeroutput" | "userinput" => {
-            let text = extract_text(&children);
-            Some(Node::new(node::CODE).prop(prop::CONTENT, text))
-        }
-
-        // Inline formatting
-        "emphasis" => {
-            if role == Some("strong") || role == Some("bold") {
-                Some(Node::new(node::STRONG).children(children))
+            let key = if name == "areaset" {
+                "docbook:area"
             } else {
-                Some(Node::new(node::EMPHASIS).children(children))
-            }
+                "docbook:areas"
+            };
+            Node::new(node::SPAN)
+                .prop("docbook:tag", name)
+                .prop(key, PropValue::Map(map))
         }
-        "subscript" => Some(Node::new(node::SUBSCRIPT).children(children)),
-        "superscript" => Some(Node::new(node::SUPERSCRIPT).children(children)),
+        "programlistingco" => {
+            let mut areas = None;
+            let mut rest = Vec::new();
+            for child in children {
+                match child.props.get("docbook:areas") {
+                    Some(map) => areas = Some(map.clone()),
+                    None => rest.push(child),
+                }
+            }
+            if let Some(areas) = areas
+                && let Some(listing) = rest
+                    .iter_mut()
+                    .find(|c| c.kind.as_str() == node::CODE_BLOCK)
+            {
+                listing.props.set("docbook:areaspec", areas);
+            }
+            generic_div(name, rest)
+        }
+        "calloutlist" => Node::new(node::LIST)
+            .prop("docbook:tag", "calloutlist")
+            .children(children),
+        "callout" => with(
+            Node::new(node::LIST_ITEM)
+                .prop("docbook:tag", "callout")
+                .children(children),
+            &[("docbook:arearefs", string("arearefs"))],
+        ),
 
-        // Links
+        "code" => with(
+            Node::new(node::CODE).prop(prop::CONTENT, extract_text(&children)),
+            &[(prop::LANGUAGE, string("language"))],
+        ),
+        "literal" | "command" | "filename" | "option" | "computeroutput" | "userinput" => with(
+            Node::new(node::CODE)
+                .prop(prop::CONTENT, extract_text(&children))
+                .prop("docbook:tag", name),
+            &[(prop::LANGUAGE, string("language"))],
+        ),
+
+        "emphasis" => {
+            let kind = match get_attr(attrs, "role") {
+                Some("strong" | "bold") => node::STRONG,
+                Some("strikethrough") => node::STRIKEOUT,
+                Some("underline") => node::UNDERLINE,
+                Some("smallcaps") => node::SMALL_CAPS,
+                _ => node::EMPHASIS,
+            };
+            Node::new(kind).children(children)
+        }
+        "subscript" => Node::new(node::SUBSCRIPT).children(children),
+        "superscript" => Node::new(node::SUPERSCRIPT).children(children),
+        "quote" => Node::new(node::QUOTED)
+            .prop(
+                prop::QUOTE_TYPE,
+                match get_attr(attrs, "role") {
+                    Some("single") => "single",
+                    _ => "double",
+                },
+            )
+            .children(children),
+        "sbr" => Node::new(node::LINE_BREAK),
+
         "link" | "ulink" | "xref" => {
+            let is_empty = children.is_empty();
             let mut node = Node::new(node::LINK).children(children);
+            let url = get_attr(attrs, "url").or_else(|| get_attr(attrs, "xlink:href"));
             if let Some(url) = url {
                 node = node.prop(prop::URL, url.to_string());
             } else if let Some(linkend) = get_attr(attrs, "linkend") {
-                node = node
-                    .prop(prop::URL, format!("#{linkend}"))
-                    .child(Node::new(node::TEXT).prop(prop::CONTENT, linkend.to_string()));
-            }
-            // `xlink:type`/`xlink:role` are XLink attributes DocBook's
-            // `<link>` inherits (per the DocBook 5.2 reference); they have
-            // no cross-format equivalent, so raw-preserve verbatim under a
-            // `docbook:` namespace rather than dropping them.
-            if let Some(xtype) = get_attr(attrs, "xlink:type") {
-                node = node.prop("docbook:xlink-type", xtype.to_string());
-            }
-            if let Some(xrole) = get_attr(attrs, "xlink:role") {
-                node = node.prop("docbook:xlink-role", xrole.to_string());
-            }
-            Some(node)
-        }
-
-        // Figures and media
-        "figure" | "informalfigure" => Some(Node::new(node::FIGURE).children(children)),
-        // <imageobject>/<textobject> are pure pass-through wrappers (their
-        // own children, `<imagedata>` and alt-text content respectively,
-        // are what carry meaning). <mediaobject>/<inlinemediaobject>
-        // themselves fold their already-converted `<imageobject>` (an
-        // IMAGE node, via the `imagedata` arm) and `<textobject>` (DocBook
-        // 5.2 reference: holds a `<phrase>` or `<para>` naming the image's
-        // alt text) children into one IMAGE node with the standard `alt`
-        // property, rather than passing both through as separate flat
-        // siblings — which would leave the alt text as a stray, unrelated
-        // node next to the image instead of properly associated with it.
-        // See `build_math_node`'s doc comment for the full content-model
-        // rationale (MathML raw-captured / mathphrase kept as real child
-        // markup / mediaobject kept as a plain child IMAGE node).
-        "equation" | "informalequation" => Some(build_math_node("math_display", children)),
-        "inlineequation" => Some(build_math_node("math_inline", children)),
-        // `<mathphrase>` is DocBook phrase-level markup (see
-        // `build_math_node`'s doc comment) — a transparent pass-through so
-        // its own children (already-converted `superscript`/`emphasis`/text
-        // nodes) splice directly into the enclosing equation node rather
-        // than being wrapped in another layer.
-        "mathphrase" => None,
-
-        "mediaobject" | "inlinemediaobject" => {
-            let mut image = None;
-            let mut alt = String::new();
-            for child in children {
-                if image.is_none() && child.kind.as_str() == node::IMAGE {
-                    image = Some(child);
-                } else {
-                    alt.push_str(&extract_text(std::slice::from_ref(&child)));
+                node = node.prop(prop::URL, format!("#{linkend}"));
+                // An `xref`'s text is generated from its target. The target's
+                // name stands in for that.
+                if is_empty {
+                    node = node.child(Node::new(node::TEXT).prop(prop::CONTENT, linkend));
                 }
             }
-            image.map(|img| {
-                if alt.is_empty() {
-                    img
-                } else {
-                    img.prop(prop::ALT, alt)
-                }
-            })
+            if name == "xref" {
+                node = node.prop("docbook:tag", "xref");
+            }
+            with(
+                node,
+                &[
+                    ("docbook:xlink-type", string("xlink:type")),
+                    ("docbook:xlink-role", string("xlink:role")),
+                    (prop::TITLE, string("xlink:title")),
+                ],
+            )
         }
-        "imageobject" | "textobject" => None, // Pass through
-        "imagedata" | "graphic" => get_attr(attrs, "fileref")
-            .map(|url| Node::new(node::IMAGE).prop(prop::URL, url.to_string())),
-        "caption" => Some(
-            Node::new("figcaption")
-                .prop("html:tag", "figcaption")
-                .children(children),
-        ),
+        // A link target. The id is attached below.
+        "anchor" => Node::new(node::LINK).prop("docbook:tag", "anchor"),
 
-        // Tables. CALS table-model attributes (DocBook 5.2 reference:
-        // frame — all/bottom/none/sides/top/topbot — plus colsep/rowsep,
-        // confirmed present directly on <table>/<informaltable>) have no
-        // cross-format equivalent, so raw-preserve them under `docbook:`.
-        // The same attributes can additionally appear on <tgroup> as a
-        // finer-grained override; that layer is not separately captured
-        // here (`tgroup` stays a pass-through wrapper) — a narrow,
-        // disclosed simplification, not a silent drop of the common case.
+        "figure" | "informalfigure" => Node::new(node::FIGURE)
+            .prop("docbook:tag", name)
+            .children(children),
+        "caption" => Node::new("figcaption")
+            .prop("html:tag", "figcaption")
+            .children(children),
+        // The text alternative becomes the image's `alt`.
+        "mediaobject" | "inlinemediaobject"
+            if children.iter().any(|c| c.kind.as_str() == node::IMAGE) =>
+        {
+            let (mut images, rest): (Vec<_>, Vec<_>) = children
+                .into_iter()
+                .partition(|c| c.kind.as_str() == node::IMAGE);
+            let alt = extract_text(&rest);
+            let image = images.swap_remove(0);
+            if alt.is_empty() {
+                image
+            } else {
+                image.prop(prop::ALT, alt)
+            }
+        }
+        "imagedata" | "graphic" if get_attr(attrs, "fileref").is_some() => {
+            with(Node::new(node::IMAGE), &[(prop::URL, string("fileref"))])
+        }
+
+        "equation" | "informalequation" => build_math_node("math_display", children),
+        "inlineequation" => build_math_node("math_inline", children),
+
         "table" | "informaltable" => {
-            // A <colspec> (see its own arm below) or the table's <title>
-            // (see the `"title"` arm's `heading_level_for_parent` dispatch
-            // above, which maps a table's title to CAPTION) must not appear
-            // as a table row — pull the title out into the `title` property
-            // and keep colspecs as structured leading children rather than
-            // TABLE_ROW siblings.
             let mut title = None;
             let mut rest = Vec::with_capacity(children.len());
             for child in children {
                 if title.is_none() && child.kind.as_str() == node::CAPTION {
+                    // `title` is plain text. The writer uses the caption's
+                    // own node where it says more.
                     title = Some(extract_text(&child.children));
+                    if !child.props.is_empty() || child.children.iter().any(is_markup) {
+                        rest.push(child);
+                    }
                 } else {
                     rest.push(child);
                 }
             }
-            let mut node = Node::new(node::TABLE).children(rest);
-            if let Some(title) = title {
-                node = node.prop(prop::TITLE, title);
-            }
-            if let Some(frame) = get_attr(attrs, "frame") {
-                node = node.prop("docbook:frame", frame.to_string());
-            }
-            if let Some(colsep) = get_attr(attrs, "colsep") {
-                node = node.prop("docbook:colsep", colsep.to_string());
-            }
-            if let Some(rowsep) = get_attr(attrs, "rowsep") {
-                node = node.prop("docbook:rowsep", rowsep.to_string());
-            }
-            Some(node)
+            // CALS tables have the footer before the body.
+            rest.sort_by_key(|c| c.props.get_str("docbook:row-group") == Some("tfoot"));
+            with(
+                Node::new(node::TABLE).children(rest),
+                &[
+                    (prop::TITLE, title),
+                    ("docbook:frame", string("frame")),
+                    ("docbook:colsep", string("colsep")),
+                    ("docbook:rowsep", string("rowsep")),
+                ],
+            )
         }
-        "tgroup" | "thead" | "tbody" | "tfoot" => None, // Pass through
-        // <colspec> (DocBook 5.2 reference: colname, colnum, colwidth,
-        // colsep, rowsep, align on the entry-alignment vocabulary) has no
-        // IR node kind of its own; modeled as a structured child (not a
-        // generic_span, so the "table"/"informaltable" arm can keep it out
-        // of the row list) carrying its attributes as raw `docbook:`
-        // properties since column-width units (`"3*"`, `"1.5in"`) have no
-        // cross-format representation.
-        "colspec" => {
-            let mut node = Node::new("docbook:colspec");
-            if let Some(colname) = get_attr(attrs, "colname") {
-                node = node.prop("docbook:colname", colname.to_string());
+        "colspec" => with(
+            Node::new("docbook:colspec"),
+            &[
+                ("docbook:colname", string("colname")),
+                ("docbook:colnum", string("colnum")),
+                ("docbook:colwidth", string("colwidth")),
+                (prop::ALIGN, string("align")),
+            ],
+        ),
+        "row" | "tr" => {
+            // A body row of header cells would look like a header row.
+            let is_plain = scope.row_group == Some("tbody")
+                && children
+                    .iter()
+                    .any(|c| c.kind.as_str() != node::TABLE_HEADER);
+            let node = Node::new(node::TABLE_ROW).children(children);
+            match scope.row_group {
+                Some(group) if !is_plain => node.prop("docbook:row-group", group),
+                _ => node,
             }
-            if let Some(colnum) = get_attr(attrs, "colnum") {
-                node = node.prop("docbook:colnum", colnum.to_string());
-            }
-            if let Some(colwidth) = get_attr(attrs, "colwidth") {
-                node = node.prop("docbook:colwidth", colwidth.to_string());
-            }
-            if let Some(align) = get_attr(attrs, "align") {
-                node = node.prop(prop::ALIGN, align.to_string());
-            }
-            Some(node)
         }
-        "row" | "tr" => Some(Node::new(node::TABLE_ROW).children(children)),
-        "entry" | "td" => {
-            let mut node = Node::new(node::TABLE_CELL).children(children);
-            // `morerows` counts *additional* rows an entry spans (DocBook
-            // 5.2 reference), whereas the standard cross-format `rowspan`
-            // property (mirroring HTML's `rowspan` attribute) counts the
-            // *total* rows spanned — hence +1.
+        "td" | "th" => {
+            let is_header = name == "th" || scope.row_group == Some("thead");
+            let kind = if is_header {
+                node::TABLE_HEADER
+            } else {
+                node::TABLE_CELL
+            };
+            let mut node = Node::new(kind).children(children);
+            for (key, prop) in [("colspan", prop::COLSPAN), ("rowspan", prop::ROWSPAN)] {
+                if let Some(n) = get_attr(attrs, key).and_then(html_span) {
+                    node = node.prop(prop, n);
+                }
+            }
+            node
+        }
+        "entry" => {
+            let kind = if scope.row_group == Some("thead") {
+                node::TABLE_HEADER
+            } else {
+                node::TABLE_CELL
+            };
+            let mut node = Node::new(kind).children(children);
+            // `morerows` counts the additional rows, `rowspan` all of them.
             if let Some(morerows) = get_attr(attrs, "morerows")
                 && let Ok(n) = morerows.parse::<i64>()
             {
-                node = node.prop(prop::ROWSPAN, n + 1);
+                node = node.prop(prop::ROWSPAN, n.saturating_add(1));
             }
-            // `namest`/`nameend` span an entry across columns *by name*,
-            // resolved against the sibling <colspec> list's `colname`s.
-            // Resolving that to a plain column count (the standard
-            // `colspan` property) would need column-name lookup context
-            // this per-entry conversion doesn't have — raw-preserved
-            // verbatim rather than guessed at.
-            if let Some(namest) = get_attr(attrs, "namest") {
-                node = node.prop("docbook:namest", namest.to_string());
-            }
-            if let Some(nameend) = get_attr(attrs, "nameend") {
-                node = node.prop("docbook:nameend", nameend.to_string());
-            }
-            Some(node)
-        }
-        "th" => Some(Node::new(node::TABLE_HEADER).children(children)),
-
-        // Footnotes
-        "footnote" => Some(Node::new(node::FOOTNOTE_DEF).children(children)),
-        // `<footnoteref linkend="…"/>` repeats a `<footnote>` defined
-        // elsewhere by reference (DocBook 5.2 reference) — the standard
-        // cross-format `footnote_ref` node kind exists for exactly this,
-        // with the referenced label under the standard `label` property
-        // (the same convention every other rescribe reader with footnote
-        // references uses).
-        "footnoteref" => get_attr(attrs, "linkend")
-            .map(|linkend| Node::new(node::FOOTNOTE_REF).prop(prop::LABEL, linkend.to_string())),
-
-        // Admonitions
-        "note" | "tip" | "warning" | "caution" | "important" => Some(
-            Node::new(node::BLOCKQUOTE)
-                .prop("docbook:type", name)
-                .children(children),
-        ),
-
-        // <epigraph> (DocBook 5.2 reference: a "Publishing element", block
-        // content typically followed by an <attribution> naming its
-        // source) is structurally the same shape as a blockquote — reuses
-        // the same node kind and `docbook:type` tagging convention as the
-        // admonitions above.
-        "epigraph" => Some(
-            Node::new(node::BLOCKQUOTE)
-                .prop("docbook:type", "epigraph")
-                .children(children),
-        ),
-        // <attribution> (names the source of a quotation inside
-        // <blockquote>/<epigraph>) has no dedicated IR node kind; kept as
-        // an ordinary structured child (not extracted into a property,
-        // unlike a table's <title>) since BLOCKQUOTE's writer already
-        // re-emits children in their original position.
-        "attribution" => Some(Node::new("docbook:attribution").children(children)),
-
-        // Bibliography / citation list. `<bibliography>` is a plain block
-        // container (its own `<title>` is handled by the `"title"` arm
-        // above, via `heading_level_for_parent`); its `<biblioentry>`/
-        // `<bibliomixed>` children were converted through
-        // `convert_biblio_field`'s dispatch (see `convert_children`'s
-        // `in_biblio` threading) before reaching here, so `children` is
-        // already a mix of `bibliography_entry` nodes and any ordinary
-        // block content (`<para>`, a nested `<bibliodiv>`, ...).
-        "bibliography" => Some(Node::new(node::BIBLIOGRAPHY).children(children)),
-        // `<biblioentry>`/`<bibliomixed>` at the top level, i.e. not nested
-        // inside another citation container (the normal case — a
-        // `<biblioset>` nested *inside* a `<biblioentry>` is instead built
-        // by `convert_biblio_field`'s own "biblioset"/"bibliomset" arm,
-        // which calls the same `build_bibliography_entry` helper). Also
-        // covers the defensive/malformed case of a bare `<biblioset>` with
-        // no enclosing `<biblioentry>`.
-        "biblioentry" | "bibliomixed" | "biblioset" | "bibliomset" => {
-            Some(build_bibliography_entry(name, attrs, children))
-        }
-
-        // Abstract and other metadata
-        "abstract" => Some(
-            Node::new(node::DIV)
-                .prop("html:class", "abstract")
-                .children(children),
-        ),
-        // Handled by the caller (`convert_children`) via `extract_metadata`.
-        "info" | "articleinfo" | "bookinfo" => None,
-        // `author`/`authorgroup`/`date`/`copyright`/`legalnotice`/`pubdate`/
-        // `releaseinfo`/`revhistory`/`revision` (and any other `<info>`
-        // child with no dedicated semantic mapping) deliberately fall
-        // through to the generic catch-all at the bottom of this match —
-        // which produces the `generic_span`/`generic_div` node
-        // `convert_children`'s `in_header` handling then raw-preserves (see
-        // `is_modeled_header_field`) — rather than being special-cased here.
-        "personname" | "firstname" | "surname" | "othername" => None, // Just text extraction
-
-        // Line break
-        "sbr" => Some(Node::new(node::LINE_BREAK)),
-
-        // Horizontal rule equivalent
-        // <bridgehead> (DocBook 5.2 reference: "a heading not tied to the
-        // normal sectional hierarchy" — its `renderas` attribute, values
-        // sect1-sect5, only controls visual level, not actual nesting)
-        // reuses the standard `heading` node kind for its cross-format
-        // level meaning, but is tagged `docbook:tag` so the writer
-        // re-emits a bare `<bridgehead>` rather than the `<sectN><title>`
-        // wrapper a real nested-section HEADING gets — bridgehead is
-        // explicitly *not* a section.
-        "bridgehead" => {
-            let level = get_attr(attrs, "renderas")
-                .and_then(|r| r.strip_prefix("sect"))
-                .and_then(|n| n.parse::<i64>().ok())
-                .map(|n| n + 1) // sect1 nests one level under the top (1) => heading level 2
-                .unwrap_or(4);
-            Some(
-                Node::new(node::HEADING)
-                    .prop(prop::LEVEL, level)
-                    .prop("docbook:tag", "bridgehead")
-                    .children(children),
+            // Column names; see `resolve_column_names`.
+            with(
+                node,
+                &[
+                    ("docbook:namest", string("namest")),
+                    ("docbook:nameend", string("nameend")),
+                ],
             )
         }
 
-        // Anchors: cross-format equivalent to an empty link target
-        "anchor" => {
-            let mut node = Node::new(node::LINK);
-            if let Some(id) = get_attr(attrs, "id").or_else(|| get_attr(attrs, "xml:id")) {
-                node = node.prop("id", id.to_string());
-            }
-            Some(node)
+        "footnote" => Node::new(node::FOOTNOTE_DEF).children(children),
+        "footnoteref" if get_attr(attrs, "linkend").is_some() => with(
+            Node::new(node::FOOTNOTE_REF),
+            &[(prop::LABEL, string("linkend"))],
+        ),
+
+        "bibliography" => Node::new(node::BIBLIOGRAPHY).children(children),
+        "biblioentry" | "bibliomixed" | "biblioset" | "bibliomset" => {
+            build_bibliography_entry(name, attrs, children)
         }
 
-        // Any other element name: this reader has no dedicated semantic
-        // mapping for it. Rather than silently dropping the tag and
-        // splicing its children straight into the parent (which is what
-        // returning `None` here does, via `convert_children`'s pass-through
-        // branch), raw-preserve it generically as a tagged div/span keyed
-        // by `docbook:tag` — block-shaped or inline-shaped depending on
-        // `is_block_element` — so `rescribe-write-docbook` can re-emit the
-        // original tag rather than losing it.
-        _ => {
-            if is_block_element(name) {
-                Some(generic_div(name, attrs, children))
-            } else {
-                Some(generic_span(name, attrs, children))
-            }
-        }
+        _ if is_block_element(name) => generic_div(name, children),
+        _ => generic_span(name, children),
     };
-    // Applied uniformly to whatever node the match above produced (see
-    // `attach_generic_attrs`'s doc comment) rather than each arm attaching
-    // its own subset of generic attributes.
-    result.map(|n| attach_generic_attrs(n, attrs))
+    attach_generic_attrs(node, name, attrs)
 }
 
-/// Whether `name` is a DocBook bibliographic citation container — its
-/// children are citation sub-fields (author, title, publisher, ...), not
-/// ordinary document content, so `convert_children` dispatches them through
-/// [`convert_biblio_field`] instead of [`convert_element`]. `<biblioset>`/
-/// `<bibliomset>` group sub-citations (e.g. an article within a book) and
-/// are themselves containers for the same reason.
+/// DocBook's `numeration` values and the IR's `list_style` ones.
+pub(super) const NUMERATIONS: [(&str, &str); 5] = [
+    ("arabic", "decimal"),
+    ("upperalpha", "upper-alpha"),
+    ("loweralpha", "lower-alpha"),
+    ("upperroman", "upper-roman"),
+    ("lowerroman", "lower-roman"),
+];
+
+/// The id and the named attributes, as a map.
+fn attr_map(attrs: &[Attribute], names: &[&str]) -> HashMap<String, PropValue> {
+    let mut map: HashMap<String, PropValue> = names
+        .iter()
+        .filter_map(|&name| Some((name.to_string(), PropValue::from(get_attr(attrs, name)?))))
+        .collect();
+    if let Some(id) = get_id(attrs) {
+        map.insert("id".to_string(), PropValue::from(id));
+    }
+    map
+}
+
 fn is_biblio_container(name: &str) -> bool {
     matches!(
         name,
@@ -1349,15 +1468,7 @@ fn is_biblio_container(name: &str) -> bool {
     )
 }
 
-/// Whether `name`, encountered *while already inside* biblio scope, is a
-/// structural pass-through wrapper whose own children remain citation
-/// sub-fields (as opposed to a leaf field like `<title>`/`<author>`, whose
-/// children are ordinary inline content — see `convert_children`'s
-/// `child_in_biblio` computation for why this distinction matters).
-/// `<publisher>` wraps `<publishername>`/`<address>`; `<address>` may itself
-/// wrap `<city>`; `<authorgroup>` wraps individual `<author>`/`<editor>`
-/// elements; `<biblioset>`/`<bibliomset>` wrap a nested citation's own
-/// fields.
+/// Elements in a citation that group fields.
 fn is_biblio_field_wrapper(name: &str) -> bool {
     matches!(
         name,
@@ -1365,491 +1476,234 @@ fn is_biblio_field_wrapper(name: &str) -> bool {
     )
 }
 
-/// Convert one child of a bibliographic citation container (see
-/// [`is_biblio_container`]) into zero or more IR nodes. Returns a `Vec`
-/// rather than `Option<Node>` because a single DocBook element sometimes
-/// expands to more than one IR node (a split `<pagenums>` becomes
-/// `page_first` + `page_last` fields) and sometimes to zero (a pass-through
-/// wrapper like `<authorgroup>` contributes only its already-converted
-/// children).
-///
-/// `children` are `name`'s own children, already recursively converted
-/// (inheriting the same biblio-field dispatch — see `convert_children`'s
-/// `in_biblio` threading — so e.g. a `<personname>` inside `<author>` has
-/// already been unwrapped to plain inline content by `convert_element`'s
-/// existing `personname`/`firstname`/`surname`/`othername` pass-through
-/// arm, which is untouched by this function).
-fn convert_biblio_field(name: &str, attrs: &[(String, String)], children: Vec<Node>) -> Vec<Node> {
-    match name {
-        // A `<biblioset>`/`<bibliomset>` nested inside another citation
-        // container groups sub-citations (DocBook 5.2 reference: e.g. an
-        // article `<biblioset>` inside the containing book's
-        // `<biblioentry>`) — modeled as a nested `bibliography_entry`,
-        // exactly like a top-level one (see `convert_element`'s own
-        // "biblioset"/"bibliomset" arm, which calls the same helper).
-        "biblioset" | "bibliomset" => vec![build_bibliography_entry(name, attrs, children)],
-
-        // Pass-through wrappers: their own children (individual
-        // `<author>`/`<editor>` elements) were already converted into
-        // `bibliography_field` nodes by the recursive dispatch above —
-        // splice them straight into the entry as siblings rather than
-        // nesting them one level deeper.
-        "authorgroup" => children,
-
-        "author" => vec![bib_field("author", "author", children, None)],
-        "editor" => vec![bib_field("editor", "editor", children, None)],
-        "title" => vec![bib_field("title", "title", children, None)],
-
-        // `<publisher>` normally wraps `<publishername>` (and optionally
-        // `<address>`) — both of which, via this same dispatch, already
-        // produced their own `publisher`/`publisher_location` fields by the
-        // time we get here, so `<publisher>` itself is just a pass-through.
-        // A `<publisher>` with bare text content directly (no
-        // `<publishername>` child) is the fallback case: treat its own
-        // content as the publisher-name field.
-        "publisher" => {
+/// Convert one child of a citation container. A `<pagenums>` range makes two
+/// fields, and a wrapper makes as many as it holds.
+fn convert_biblio_field(name: &str, attrs: &[Attribute], children: Vec<Node>) -> Vec<Node> {
+    let role = match name {
+        // A citation inside another, such as an article's journal.
+        "biblioset" | "bibliomset" => return vec![build_bibliography_entry(name, attrs, children)],
+        "authorgroup" => return children,
+        // These hold either fields or text of their own.
+        "publisher" | "address"
             if children
                 .iter()
-                .any(|c| c.kind.as_str() == node::BIBLIOGRAPHY_FIELD)
-            {
-                children
-            } else {
-                vec![bib_field("publisher", "publisher", children, None)]
-            }
+                .any(|c| c.kind.as_str() == node::BIBLIOGRAPHY_FIELD) =>
+        {
+            return children;
         }
-        "publishername" => vec![bib_field("publisher", "publishername", children, None)],
-
-        // Same pass-through-or-fallback pattern as `<publisher>`/
-        // `<publishername>` above, for `<address>`/`<city>`.
-        "address" => {
-            if children
-                .iter()
-                .any(|c| c.kind.as_str() == node::BIBLIOGRAPHY_FIELD)
-            {
-                children
-            } else {
-                vec![bib_field("publisher_location", "address", children, None)]
-            }
+        "pagenums" => return convert_pagenums(children),
+        // `build_bibliography_entry` replaces this marker: a date is a
+        // property of the entry.
+        "date" | "pubdate" => {
+            return vec![
+                Node::new("docbook:_date")
+                    .prop("docbook:tag", name.to_string())
+                    .children(children),
+            ];
         }
-        "city" => vec![bib_field("publisher_location", "city", children, None)],
-
-        "edition" => vec![bib_field("edition", "edition", children, None)],
-        "volumenum" => vec![bib_field("volume", "volumenum", children, None)],
-        "issuenum" => vec![bib_field("issue", "issuenum", children, None)],
-
-        // `class` (DocBook 5.2 reference: doi/isbn/issn/uri/... plus an
-        // open `other` value) names the identifier scheme.
-        "biblioid" => vec![bib_field(
-            "identifier",
-            "biblioid",
-            children,
-            get_attr(attrs, "class"),
-        )],
-
-        "bibliomisc" => vec![bib_field("misc", "bibliomisc", children, None)],
-
-        "pagenums" => convert_pagenums(children),
-
-        // A bibliographic date has no `bibliography_field` role of its own
-        // — it's captured as the structured `prop::DATE` property on the
-        // *entry*, not a child node (see `prop::DATE`'s doc comment for the
-        // rationale). Emit an internal marker node for
-        // `build_bibliography_entry` to consume and remove; if the date
-        // text isn't unambiguously parseable, that function demotes it back
-        // to an ordinary `misc` field instead of losing it.
-        "date" | "pubdate" => vec![
-            Node::new("docbook:_date")
-                .prop("docbook:tag", name.to_string())
-                .children(children),
-        ],
-
-        // Every other bibliographic element this reader has no dedicated
-        // mapping for (`subtitle`, `titleabbrev`, `collab`, `isbn`, `issn`,
-        // `abbrev`, `corpauthor`, `printhistory`, and any future addition to
-        // DocBook's `bibliocomponent.mix`/`bibliomixed.mix` content models):
-        // raw-preserve as a `misc` field tagged with the original element
-        // name (its own children stay ordinary markup-capable inline
-        // nodes), rather than silently dropping it.
-        _ => vec![bib_field("misc", name, children, None)],
-    }
+        "biblioid" => {
+            let field = bib_field("identifier", name, children);
+            return vec![match get_attr(attrs, "class") {
+                Some(class) => field.prop(prop::FIELD_SCHEME, class),
+                None => field,
+            }];
+        }
+        "author" => "author",
+        "editor" => "editor",
+        "title" => "title",
+        "publisher" | "publishername" => "publisher",
+        "address" | "city" => "publisher_location",
+        "edition" => "edition",
+        "volumenum" => "volume",
+        "issuenum" => "issue",
+        _ => "misc",
+    };
+    vec![bib_field(role, name, children)]
 }
 
-/// Build one `bibliography_field` node: `role` is the standard
-/// `prop::FIELD_ROLE` value; `tag` is the original DocBook element name
-/// (round-tripped via `docbook:tag` so `rescribe-write-docbook` can restore
-/// the exact source element, e.g. `<publishername>` vs. a bare
-/// `<publisher>`, or `<biblioid>` vs. a generic misc field); `scheme`, if
-/// given, becomes `prop::FIELD_SCHEME` (used only by `<biblioid>`'s `class`
-/// attribute).
-fn bib_field(role: &str, tag: &str, children: Vec<Node>, scheme: Option<&str>) -> Node {
-    let mut node = Node::new(node::BIBLIOGRAPHY_FIELD)
+/// A field with its role, and the element it came from.
+fn bib_field(role: &str, tag: &str, children: Vec<Node>) -> Node {
+    Node::new(node::BIBLIOGRAPHY_FIELD)
         .prop(prop::FIELD_ROLE, role.to_string())
         .prop("docbook:tag", tag.to_string())
-        .children(children);
-    if let Some(scheme) = scheme {
-        node = node.prop(prop::FIELD_SCHEME, scheme.to_string());
-    }
-    node
+        .children(children)
 }
 
-/// The result of attempting to split a `<pagenums>` string into a page
-/// range.
-enum PageSplit {
-    /// A single page number (no separator) — unambiguous, no split needed.
-    Single,
-    /// A clean `first`-`last` numeric range.
-    Range(String, String),
-    /// Anything else (a discontiguous list like `"12, 34"`, non-numeric
-    /// page labels like `"xii-xiv"` or `"42ff"`, multiple separators, ...)
-    /// — splitting would be a guess, so the string is kept whole instead.
-    Ambiguous,
+/// Split `first-last`, if both are plain numbers, into those and what is
+/// between them.
+fn split_page_range(text: &str) -> Option<(&str, &str, &str)> {
+    let is_number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let text = text.trim();
+    let separator = text.trim_matches(|c: char| c.is_ascii_digit());
+    let (first, last) = text
+        .split_once(separator)
+        .filter(|_| !separator.is_empty())?;
+    let is_dash = matches!(separator.trim(), "-" | "\u{2013}" | "\u{2014}");
+    (is_dash && is_number(first) && is_number(last)).then_some((first, separator, last))
 }
 
-/// Split a `<pagenums>` string on the typical range separator (hyphen, en
-/// dash, or em dash) if — and only if — both sides are purely numeric.
-/// Anything less clear-cut is reported as [`PageSplit::Ambiguous`] rather
-/// than guessed at, per CLAUDE.md's no-guessing rule.
-fn split_page_range(text: &str) -> PageSplit {
-    let t = text.trim();
-    if t.is_empty() {
-        return PageSplit::Ambiguous;
-    }
-    if t.chars().all(|c| c.is_ascii_digit()) {
-        return PageSplit::Single;
-    }
-    for sep in ['-', '\u{2013}', '\u{2014}'] {
-        if let Some((first, last)) = t.split_once(sep) {
-            let first = first.trim();
-            let last = last.trim();
-            if !first.is_empty()
-                && !last.is_empty()
-                && first.chars().all(|c| c.is_ascii_digit())
-                && last.chars().all(|c| c.is_ascii_digit())
-            {
-                return PageSplit::Range(first.to_string(), last.to_string());
-            }
-        }
-    }
-    PageSplit::Ambiguous
-}
-
-/// Convert a `<pagenums>` element's already-converted children into
-/// `bibliography_field` node(s): a clean split becomes `page_first` (+
-/// `page_last`, for an actual range); an ambiguous/unsplittable string keeps
-/// its original inline content whole as a `misc` field, additionally
-/// raw-preserving the flattened original string under `docbook:pagenums` —
-/// a belt-and-suspenders convenience for a consumer that only understands
-/// the `page_first`/`page_last` vocabulary and would otherwise have to
-/// re-flatten `children` itself to recover the exact source text.
 fn convert_pagenums(children: Vec<Node>) -> Vec<Node> {
     let text = extract_text(&children);
-    match split_page_range(&text) {
-        // The original children are reused verbatim: no split occurred, so
-        // nothing was at risk of being torn apart.
-        PageSplit::Single => vec![bib_field("page_first", "pagenums", children, None)],
-        PageSplit::Range(first, last) => vec![
-            bib_field(
-                "page_first",
-                "pagenums",
-                vec![Node::new(node::TEXT).prop(prop::CONTENT, first)],
-                None,
-            ),
-            bib_field(
-                "page_last",
-                "pagenums",
-                vec![Node::new(node::TEXT).prop(prop::CONTENT, last)],
-                None,
-            ),
-        ],
-        PageSplit::Ambiguous => vec![
-            Node::new(node::BIBLIOGRAPHY_FIELD)
-                .prop(prop::FIELD_ROLE, "misc")
-                .prop("docbook:tag", "pagenums")
-                .prop("docbook:pagenums", text)
-                .children(children),
-        ],
+    let is_number = !text.trim().is_empty() && text.trim().chars().all(|c| c.is_ascii_digit());
+    if is_number {
+        return vec![bib_field("page_first", "pagenums", children)];
     }
+    if let Some((first, separator, last)) = split_page_range(&text) {
+        let field = |role, page: &str| {
+            let text = Node::new(node::TEXT).prop(prop::CONTENT, page);
+            bib_field(role, "pagenums", vec![text])
+        };
+        let mut first = field("page_first", first);
+        if separator != "-" {
+            first = first.prop("docbook:page-separator", separator);
+        }
+        return vec![first, field("page_last", last)];
+    }
+    vec![bib_field("misc", "pagenums", children).prop("docbook:pagenums", text)]
 }
 
-/// Build a `bibliography_entry` node (used both for a top-level
-/// `<biblioentry>`/`<bibliomixed>` — see `convert_element` — and for a
-/// nested `<biblioset>`/`<bibliomset>` — see `convert_biblio_field`).
-/// `children` are the already-converted `bibliography_field`/nested-entry
-/// siblings (see `convert_biblio_field`); this function additionally pulls
-/// out the internal `docbook:_date` marker (see `convert_biblio_field`'s
-/// "date"/"pubdate" arm) and turns it into the structured `prop::DATE`
-/// property, or — if the date text isn't unambiguously parseable — demotes
-/// it to an ordinary `misc` field instead of losing it.
-fn build_bibliography_entry(name: &str, attrs: &[(String, String)], children: Vec<Node>) -> Node {
+/// Build the node of a citation, moving its date to a property if it has an
+/// unambiguous one.
+fn build_bibliography_entry(name: &str, attrs: &[Attribute], children: Vec<Node>) -> Node {
     let mut entry = Node::new(node::BIBLIOGRAPHY_ENTRY).prop("docbook:tag", name.to_string());
-    if matches!(name, "biblioset" | "bibliomset")
-        && let Some(relation) = get_attr(attrs, "relation")
-    {
+    if let Some(relation) = get_attr(attrs, "relation") {
         entry = entry.prop("docbook:biblioset-relation", relation.to_string());
     }
     let mut kids = Vec::with_capacity(children.len());
     for child in children {
-        if child.kind.as_str() == "docbook:_date" {
-            let text = extract_text(&child.children);
-            match parse_bibliographic_date(&text) {
-                Some(date) => entry = entry.prop(prop::DATE, PropValue::Map(date)),
-                None => {
-                    let tag = child
-                        .props
-                        .get_str("docbook:tag")
-                        .unwrap_or("date")
-                        .to_string();
-                    kids.push(
-                        Node::new(node::BIBLIOGRAPHY_FIELD)
-                            .prop(prop::FIELD_ROLE, "misc")
-                            .prop("docbook:tag", tag)
-                            .children(child.children),
-                    );
-                }
-            }
-        } else {
+        if child.kind.as_str() != "docbook:_date" {
             kids.push(child);
+            continue;
+        }
+        let is_plain = child.props.get_str("docbook:tag") == Some("date") && child.props.len() == 1;
+        match parse_bibliographic_date(&extract_text(&child.children)) {
+            Some(date) if is_plain && !entry.props.contains(prop::DATE) => {
+                entry = entry.prop(prop::DATE, PropValue::Map(date));
+            }
+            _ => {
+                let mut field = child;
+                field.kind = node::BIBLIOGRAPHY_FIELD.into();
+                kids.push(field.prop(prop::FIELD_ROLE, "misc"));
+            }
         }
     }
-    attach_generic_attrs(entry.children(kids), attrs)
+    attach_generic_attrs(entry.children(kids), name, attrs)
 }
 
-/// Parse a bibliographic `<date>`/`<pubdate>` string into `prop::DATE`'s
-/// `year`/`month`/`day` map, accepting only the unambiguous ISO 8601 forms
-/// (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`). DocBook's `<date>` content is
-/// otherwise free text (e.g. `"Spring 2021"`, `"March 2020"`) with no
-/// single well-defined parse — rather than guess, this returns `None` for
-/// anything else, and the caller ([`build_bibliography_entry`]) keeps the
-/// text as an ordinary field instead.
+/// Parse an ISO 8601 date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). DocBook dates
+/// are free text, so anything else is left alone.
 fn parse_bibliographic_date(text: &str) -> Option<HashMap<String, PropValue>> {
-    let parts: Vec<&str> = text.trim().split('-').collect();
-    let is_year = |s: &str| s.len() == 4 && s.chars().all(|c| c.is_ascii_digit());
-    let is_two_digit_in = |s: &str, range: std::ops::RangeInclusive<u32>| {
-        s.len() == 2 && s.parse::<u32>().is_ok_and(|n| range.contains(&n))
-    };
-    match parts.as_slice() {
-        [y] if is_year(y) => {
-            let mut map = HashMap::new();
-            map.insert("year".to_string(), PropValue::Int(y.parse().ok()?));
-            Some(map)
+    const PARTS: [(&str, usize, i64); 3] = [("year", 4, 9999), ("month", 2, 12), ("day", 2, 31)];
+    let mut map = HashMap::new();
+    let mut parts = PARTS.iter();
+    for part in text.trim().split('-') {
+        let &(key, len, max) = parts.next()?;
+        if part.len() != len || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
         }
-        [y, m] if is_year(y) && is_two_digit_in(m, 1..=12) => {
-            let mut map = HashMap::new();
-            map.insert("year".to_string(), PropValue::Int(y.parse().ok()?));
-            map.insert("month".to_string(), PropValue::Int(m.parse().ok()?));
-            Some(map)
+        let number: i64 = part.parse().ok()?;
+        if number > max || (key != "year" && number == 0) {
+            return None;
         }
-        [y, m, d] if is_year(y) && is_two_digit_in(m, 1..=12) && is_two_digit_in(d, 1..=31) => {
-            let mut map = HashMap::new();
-            map.insert("year".to_string(), PropValue::Int(y.parse().ok()?));
-            map.insert("month".to_string(), PropValue::Int(m.parse().ok()?));
-            map.insert("day".to_string(), PropValue::Int(d.parse().ok()?));
-            Some(map)
-        }
-        _ => None,
+        map.insert(key.to_string(), PropValue::Int(number));
     }
+    Some(map)
 }
 
-/// `<info>`/`<articleinfo>`/`<bookinfo>` fields `convert_element` gives an
-/// explicit, dedicated semantic mapping to — these are fully modeled in
-/// `Document::metadata` (via `extract_metadata`'s `HEADING` case) and so
-/// must *not* be raw-captured by `convert_children`'s front-matter handling:
-/// their content already round-trips through the semantic property it was
-/// extracted into, and wrapping them in `docbook:raw` on top would just
-/// duplicate that content.
-///
-/// Every other `<info>` child element name falls to `convert_element`'s
-/// generic catch-all (`generic_span`/`generic_div`) and gets raw-preserved
-/// instead — see `convert_children`.
-fn is_modeled_header_field(name: &str) -> bool {
-    matches!(name, "title")
-}
-
-/// Extract `<info>`/`<articleinfo>`/`<bookinfo>` metadata: title (searched
-/// for as a `HEADING`, matching how `<title>` converts anywhere else) plus
-/// every other front-matter field (author, authorgroup, date, copyright,
-/// legalnotice, pubdate, releaseinfo, revhistory, or any other unrecognized
-/// `<info>` child), each surfaced by `convert_element` as a `span`/`div`
-/// tagged with `docbook:tag` so this function can find them regardless of
-/// nesting.
-///
-/// Every field beyond `title` was raw-captured by `convert_children` — see
-/// `is_modeled_header_field` — and shows up here as a `span`/`div` carrying
-/// a `docbook:raw` prop. That subtree's original XML is stored verbatim as
-/// `{tag}_raw` metadata (plus a `{tag}` flattened-text convenience copy) so
-/// `rescribe-write-docbook` can splice it back byte-for-byte; nothing was
-/// lost, so descendants aren't recursed into separately. Only if raw
-/// capture itself failed (non-UTF8 content — the XML source was already
-/// UTF8, so this is not expected in practice) does this fall back to a
-/// flatten-to-text-plus-fidelity-warning path.
-///
-/// Multiple occurrences of a repeatable field (e.g. more than one
-/// `<author>`) are joined with `"; "` rather than the later one silently
-/// overwriting the earlier — losing all-but-the-last author would itself be
-/// a silent drop.
-fn extract_metadata(
-    nodes: &[Node],
-    metadata: &mut Properties,
-    warnings: &mut Vec<FidelityWarning>,
-) {
+/// Turn the children of the document's `<info>` into metadata: each field's
+/// text under its element name, and its XML under `{name}_raw`, which the
+/// writer puts back. A plain title only needs the text. Comments and the like
+/// go to [`INFO_EXTRA`].
+fn extract_metadata(nodes: &[Node], metadata: &mut Properties) {
     for node in nodes {
-        if node.kind.as_str() == node::HEADING {
-            let title = extract_text(&node.children);
-            if !title.is_empty() {
-                metadata.set("title", title);
-            }
-        } else if matches!(node.kind.as_str(), node::SPAN | node::DIV)
-            && let Some(tag) = node.props.get_str("docbook:tag")
-        {
-            let text = extract_text(&node.children);
-            match tag {
-                // A `<title>` nested somewhere other than directly in
-                // `<info>` (e.g. a bibliographic title reference) —
-                // `convert_element` still maps it to `HEADING`, handled
-                // above, so there is nothing to do for a `span`/`div`-shaped
-                // "title" here; this arm only exists so the generic
-                // fallback below doesn't clobber the real title metadata.
-                "title" => {}
-                other if !text.is_empty() || node.props.get_str("docbook:raw").is_some() => {
-                    if !text.is_empty() {
-                        append_metadata(metadata, other, &text);
-                    }
-                    match node.props.get_str("docbook:raw") {
-                        // A repeatable field (e.g. more than one `<author>`)
-                        // concatenates its raw XML rather than the later
-                        // occurrence silently overwriting the earlier —
-                        // valid, since concatenated sibling XML elements are
-                        // themselves valid XML content.
-                        Some(raw) => {
-                            let key = format!("{other}_raw");
-                            match metadata.get_str(&key) {
-                                Some(existing) => {
-                                    let combined = format!("{existing}{raw}");
-                                    metadata.set(key, combined);
-                                }
-                                None => metadata.set(key, raw.to_string()),
-                            }
-                            continue;
-                        }
-                        None => warnings.push(FidelityWarning::new(
-                            Severity::Minor,
-                            WarningKind::FeatureLost(format!("docbook-info-field-{other}")),
-                            format!(
-                                "<info> <{other}> internal structure is not modeled and its \
-                                     raw XML could not be captured; only its flattened text was \
-                                     kept in metadata: {text:?}"
-                            ),
-                        )),
-                    }
-                }
-                _ => {}
-            }
+        if matches!(node.kind.as_str(), node::RAW_BLOCK | node::RAW_INLINE) {
+            append_metadata(metadata, INFO_EXTRA, "", field_text(node).as_str());
+            continue;
         }
-        extract_metadata(&node.children, metadata, warnings);
+        let tag = node.props.get_str("docbook:field").unwrap_or("info");
+        let text = field_text(node);
+        if !text.is_empty() {
+            append_metadata(metadata, tag, "; ", &text);
+        }
+        if let Some(raw) = node.props.get_str("docbook:raw") {
+            append_metadata(metadata, &format!("{tag}_raw"), "", raw);
+        }
     }
 }
 
-/// Set a metadata field, joining onto any existing value with `"; "` rather
-/// than a later occurrence of a repeatable field (e.g. more than one
-/// `<author>`) silently overwriting an earlier one.
-fn append_metadata(metadata: &mut Properties, key: &str, value: &str) {
-    if value.is_empty() {
-        return;
+/// A front-matter field's text, whichever node it was converted to.
+fn field_text(node: &Node) -> String {
+    match node.props.get_str(prop::CONTENT) {
+        Some(content) => content.to_string(),
+        None => extract_text(&node.children),
     }
-    match metadata.get_str(key) {
-        Some(existing) => {
-            let combined = format!("{existing}; {value}");
-            metadata.set(key, combined);
-        }
-        None => metadata.set(key, value.to_string()),
-    }
+}
+
+/// Set a metadata field, or add to it if the element is repeated.
+fn append_metadata(metadata: &mut Properties, key: &str, separator: &str, value: &str) {
+    let value = match metadata.get_str(key) {
+        Some(existing) => format!("{existing}{separator}{value}"),
+        None => value.to_string(),
+    };
+    metadata.set(key, value);
 }
 
 fn extract_text(nodes: &[Node]) -> String {
     let mut text = String::new();
-    for node in nodes {
-        if node.kind.as_str() == node::TEXT
-            && let Some(content) = node.props.get_str(prop::CONTENT)
-        {
-            text.push_str(content);
-        }
-        text.push_str(&extract_text(&node.children));
-    }
+    push_node_text(nodes, &mut text);
     text
 }
 
-/// Like [`extract_text`], but for a verbatim element's (`<programlisting>`/
-/// `<screen>`/etc) already-converted children: pulls a `<co/>` marker
-/// sentinel (the `"co"` arm in [`convert_element`]) out of the flow instead
-/// of recursing into it (it's always empty), recording its character offset
-/// into the text built so far — the position information that's the actual
-/// point of the construct — alongside its `id`/`label`. Returns the flat
-/// text (identical to what `extract_text` would produce, since a `co`
-/// sentinel never contributes text) plus the ordered list of markers as
-/// `docbook:callout-markers`-shaped `PropValue::Map`s.
+fn push_node_text(nodes: &[Node], text: &mut String) {
+    for node in nodes {
+        if matches!(
+            node.kind.as_str(),
+            node::TEXT | node::CODE | node::CODE_BLOCK
+        ) && let Some(content) = node.props.get_str(prop::CONTENT)
+        {
+            text.push_str(content);
+        }
+        push_node_text(&node.children, text);
+    }
+}
+
+/// The text of a verbatim element, and its `<co/>` markers with their offset
+/// in it, in characters.
 fn extract_verbatim_text(nodes: &[Node]) -> (String, Vec<PropValue>) {
     let mut text = String::new();
+    let mut offset = 0;
     let mut markers = Vec::new();
-    collect_verbatim(nodes, &mut text, &mut markers);
+    collect_verbatim(nodes, &mut text, &mut offset, &mut markers);
     (text, markers)
 }
 
-fn collect_verbatim(nodes: &[Node], text: &mut String, markers: &mut Vec<PropValue>) {
+fn collect_verbatim(
+    nodes: &[Node],
+    text: &mut String,
+    offset: &mut i64,
+    markers: &mut Vec<PropValue>,
+) {
     for node in nodes {
-        if node.kind.as_str() == node::SPAN && node.props.get_str("docbook:tag") == Some("co") {
-            let mut map = HashMap::new();
-            if let Some(id) = node.props.get_str(prop::ID) {
-                map.insert("id".to_string(), PropValue::String(id.to_string()));
-            }
-            map.insert(
-                "offset".to_string(),
-                PropValue::Int(text.chars().count() as i64),
-            );
-            if let Some(label) = node.props.get_str("docbook:label") {
-                map.insert("label".to_string(), PropValue::String(label.to_string()));
+        if node.props.get_str("docbook:tag") == Some("co") {
+            let mut map = HashMap::from([("offset".to_string(), PropValue::Int(*offset))]);
+            for (key, prop) in [("id", prop::ID), ("label", "docbook:label")] {
+                if let Some(value) = node.props.get_str(prop) {
+                    map.insert(key.to_string(), PropValue::from(value));
+                }
             }
             markers.push(PropValue::Map(map));
             continue;
         }
-        if node.kind.as_str() == node::TEXT
-            && let Some(content) = node.props.get_str(prop::CONTENT)
+        if matches!(
+            node.kind.as_str(),
+            node::TEXT | node::CODE | node::CODE_BLOCK
+        ) && let Some(content) = node.props.get_str(prop::CONTENT)
         {
             text.push_str(content);
+            *offset += content.chars().count() as i64;
         }
-        collect_verbatim(&node.children, text, markers);
+        collect_verbatim(&node.children, text, offset, markers);
     }
-}
-
-/// Build a `docbook:area`-shaped map from an `<area>` element's attributes
-/// (see the `"area"` arm in [`convert_element`]) — `kind` distinguishes it
-/// from an `<areaset>` entry when both appear together in an `<areaspec>`'s
-/// collected `areas` list.
-fn build_area_map(attrs: &[(String, String)], children: &[Node]) -> PropValue {
-    let mut map = HashMap::new();
-    map.insert("kind".to_string(), PropValue::String("area".to_string()));
-    if let Some(id) = get_attr(attrs, "id").or_else(|| get_attr(attrs, "xml:id")) {
-        map.insert("id".to_string(), PropValue::String(id.to_string()));
-    }
-    if let Some(coords) = get_attr(attrs, "coords") {
-        map.insert("coords".to_string(), PropValue::String(coords.to_string()));
-    }
-    if let Some(units) = get_attr(attrs, "units") {
-        map.insert("units".to_string(), PropValue::String(units.to_string()));
-    }
-    if let Some(otherunits) = get_attr(attrs, "otherunits") {
-        map.insert(
-            "otherunits".to_string(),
-            PropValue::String(otherunits.to_string()),
-        );
-    }
-    if let Some(label) = get_attr(attrs, "label") {
-        map.insert("label".to_string(), PropValue::String(label.to_string()));
-    }
-    let alt = extract_text(children);
-    if !alt.is_empty() {
-        map.insert("alt".to_string(), PropValue::String(alt));
-    }
-    PropValue::Map(map)
 }
 
 #[cfg(test)]
@@ -1935,5 +1789,45 @@ mod tests {
                 .iter()
                 .any(|n| n.kind.as_str() == node::RAW_INLINE)
         );
+    }
+
+    #[test]
+    fn a_string_is_utf8_whatever_its_label() {
+        let xml = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><para>\u{e9}</para>";
+        let text = |doc: &Document| extract_text(&doc.content.children);
+        assert_eq!(text(&parse(xml).unwrap().value), "\u{e9}");
+        let latin1 = xml.chars().map(|c| c as u8).collect::<Vec<_>>();
+        assert_eq!(text(&parse_bytes(&latin1).unwrap().value), "\u{e9}");
+    }
+
+    #[test]
+    fn unresolved_entities_have_warnings() {
+        let xml = "<article xml:base=\"&b;\"><para>&custom;</para></article>";
+        assert_eq!(parse(xml).unwrap().warnings.len(), 2);
+    }
+
+    #[test]
+    fn xlink_with_another_prefix() {
+        let xml = format!("<para xmlns:x=\"{XLINK_NS}\"><link x:href=\"u\">t</link></para>");
+        let doc = parse(&xml).unwrap().value;
+        let link = &doc.content.children[0].children[0];
+        assert_eq!(link.props.get_str(prop::URL), Some("u"));
+    }
+
+    #[test]
+    fn titles_of_all_divisions_are_headings() {
+        for name in [
+            "preface",
+            "glossary",
+            "index",
+            "colophon",
+            "dedication",
+            "refsection",
+        ] {
+            let xml = format!("<{name}><title>T</title></{name}>");
+            let doc = parse(&xml).unwrap().value;
+            let title = &doc.content.children[0].children[0];
+            assert_eq!(title.kind.as_str(), node::HEADING, "{name}");
+        }
     }
 }

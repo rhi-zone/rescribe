@@ -1,0 +1,11 @@
+{
+  "description": "A heading runs to the next blank line, its marks being optional after the first",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1 }, "children_count": 5 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "A heading that" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "takes up" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "three lines" } }
+  ]
+}

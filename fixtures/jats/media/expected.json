@@ -1,0 +1,10 @@
+{
+  "description": "media with alternative descriptions, on their own and in text",
+  "assertions": [
+    { "path": "/0/0", "kind": "div", "props": {"jats:attr:mimetype": "video","jats:attr:xlink:href": "clip.mp4","jats:tag": "media"}, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "span", "props": {"jats:tag": "alt-text"} },
+    { "path": "/0/0/1", "kind": "span", "props": {"jats:tag": "long-desc"} },
+    { "path": "/0/0/1/0", "kind": "text", "props": {"content": "A cell dividing."} },
+    { "path": "/0/1/1", "kind": "span", "props": {"jats:attr:xlink:href": "a.wav","jats:tag": "inline-media"} }
+  ]
+}

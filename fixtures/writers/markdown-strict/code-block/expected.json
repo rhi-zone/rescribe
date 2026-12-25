@@ -1,0 +1,4 @@
+{
+  "description": "Code blocks are indented",
+  "output_contains": ["    a\n    b\n"]
+}

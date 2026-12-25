@@ -1,0 +1,8 @@
+{
+  "description": "Colons in the separator row align columns",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"table","props":{"column_alignments":"left,center,right"}},
+    {"path":"/0/1/2","kind":"table_cell"}
+  ]
+}

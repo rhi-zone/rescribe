@@ -29,9 +29,9 @@ registry-derive = ["registry", "reader-ast", "dep:sha2", "dep:serde_json"]
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]
 # AST<->rescribe::Document translation. Off by default so consumers who only
-# want the standalone JATS library never pull in rescribe-core. Pulls in
-# translation code gated per-mode via cfg(all(feature = "<mode>", feature = "rescribe")).
-rescribe = ["dep:rescribe-core", "dep:rescribe-std"]
+# want the standalone JATS library never pull in rescribe-core. It needs the
+# tree reader and the builder writer.
+rescribe = ["reader-ast", "writer-builder", "dep:rescribe-core", "dep:rescribe-std"]
 
 [dependencies]
 quick-xml = { workspace = true }

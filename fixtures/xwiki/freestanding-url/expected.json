@@ -1,0 +1,9 @@
+{
+  "description": "URL in text is a link",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a?b=c", "xwiki:freestanding": true } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " now" } }
+  ]
+}

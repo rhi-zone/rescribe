@@ -1,0 +1,10 @@
+{
+  "description": "Secondary footnotes use braces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "{1}" } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "{1}" } },
+    { "path": "/1/0", "kind": "paragraph" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Note" } }
+  ]
+}

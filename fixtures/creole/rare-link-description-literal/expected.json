@@ -1,0 +1,8 @@
+{
+  "description": "Bold and italics are not parsed in link descriptions",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "Weird Stuff" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "**Weird** //Stuff//" } }
+  ]
+}

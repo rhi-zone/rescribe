@@ -1,0 +1,13 @@
+{
+  "description": "Italics cross line endings but end with the paragraph",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0/1", "kind": "emphasis", "children_count": 3 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "be" } },
+    { "path": "/0/1/1", "kind": "soft_break" },
+    { "path": "/0/1/2", "kind": "text", "props": { "content": "able" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " to cross lines." } },
+    { "path": "/1/1", "kind": "emphasis" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "End." } }
+  ]
+}

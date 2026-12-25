@@ -1,5 +1,11 @@
 {
-  "description": "a stray closing tag with no corresponding open tag at all (</para> after the document's own root has already closed) does not panic the parser; it reports a diagnostic rather than being silently accepted",
+  "description": "an end tag that matches no open element is text; after the root element, it is kept with whatever else is outside the root",
   "category": "adversarial",
-  "assertions": []
+  "metadata": { "docbook:epilog": "&lt;/para&gt;\n" },
+  "assertions": [
+    { "path": "",       "kind": "document", "children_count": 1 },
+    { "path": "/0",     "kind": "div", "props": { "docbook:tag": "article" }, "children_count": 1 },
+    { "path": "/0/0",   "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Hello" } }
+  ]
 }

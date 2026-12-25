@@ -1,0 +1,8 @@
+{
+  "description": "A rule with surrounding whitespace ends the paragraph above it",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/1", "kind": "horizontal_rule" }
+  ]
+}

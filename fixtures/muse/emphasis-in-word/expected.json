@@ -1,0 +1,8 @@
+{
+  "description": "Punctuation inside words is not markup",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a*b*c 2 * 3 * 4 snake_case_name a=b=c" } }
+  ]
+}

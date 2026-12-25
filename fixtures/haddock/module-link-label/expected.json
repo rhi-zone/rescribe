@@ -1,0 +1,8 @@
+{
+  "description": "[label](\"Module\") is a labeled reference to a module",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "haddock:module": "Data.Map" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "maps" } }
+  ]
+}

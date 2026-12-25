@@ -5,5 +5,7 @@ edition = "2024"
 
 [dependencies]
 rescribe-core = { path = "../../rescribe-core" }
+rescribe-read-gfm.workspace = true
+
+[dev-dependencies]
 rescribe-std = { path = "../../nodes/rescribe-std" }
-pulldown-cmark = "0.12"

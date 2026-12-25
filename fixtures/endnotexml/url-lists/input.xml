@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <urls>
+        <web-urls>
+          <url>https://a.example/?x=1&amp;y=2</url>
+          <url>https://b.example/</url>
+        </web-urls>
+        <text-urls>
+          <url>internal-text://c.txt</url>
+        </text-urls>
+        <image-urls>
+          <url>internal-image://d.png</url>
+        </image-urls>
+      </urls>
+    </record>
+  </records>
+</xml>

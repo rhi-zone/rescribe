@@ -1,51 +1,98 @@
-//! Streaming event iterator over a parsed `XwikiDoc`.
+//! Event vocabulary and the pull iterator over XWiki source.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
-use crate::ast::*;
+use crate::ast::{Diagnostic, Params, Span, XwikiDoc};
+use crate::lexer::Src;
+use crate::machine::{End, Image, Machine, MacroCall, Mode, Sink, Step, Style};
+use crate::parse::TreeBuilder;
 
-/// A streaming event from an XWiki document.
-#[derive(Debug, PartialEq)]
+/// One structural or textual event.
+///
+/// Reference parser counterpart: `org.xwiki.rendering.listener.Listener`.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
-    StartParagraph,
+    // ── Blocks ──────────────────────────────────────────────────────────────
+    StartParagraph {
+        params: Cow<'a, [(String, String)]>,
+    },
     EndParagraph,
     StartHeading {
         level: u8,
+        params: Cow<'a, [(String, String)]>,
     },
     EndHeading,
-    StartBlockquote,
+    /// `>` quotation; each line is a paragraph.
+    StartBlockquote {
+        params: Cow<'a, [(String, String)]>,
+    },
     EndBlockquote,
     StartList {
         ordered: bool,
+        params: Cow<'a, [(String, String)]>,
     },
     EndList,
-    StartListItem,
-    EndListItem,
-    CodeBlock {
-        language: Option<String>,
-        content: Cow<'a, str>,
+    StartListItem {
+        params: Cow<'a, [(String, String)]>,
     },
-    HorizontalRule,
-    StartTable,
+    EndListItem,
+    StartDefinitionList {
+        params: Cow<'a, [(String, String)]>,
+    },
+    EndDefinitionList,
+    StartDefinitionItem {
+        is_term: bool,
+        params: Cow<'a, [(String, String)]>,
+    },
+    EndDefinitionItem,
+    StartTable {
+        params: Cow<'a, [(String, String)]>,
+    },
     EndTable,
-    StartTableRow,
+    StartTableRow {
+        params: Cow<'a, [(String, String)]>,
+    },
     EndTableRow,
     StartTableCell {
         is_header: bool,
+        /// Written `!!` / `!=` rather than `|` / `|=`.
+        bang: bool,
+        params: Cow<'a, [(String, String)]>,
     },
     EndTableCell,
-    MacroBlock {
-        name: String,
-        params: String,
-        content: String,
+    /// `(((`. Occurs among blocks, and in the content of list items, table
+    /// cells and headings.
+    StartGroup {
+        params: Cow<'a, [(String, String)]>,
     },
-    MacroInline {
-        name: String,
-        params: String,
+    EndGroup,
+    CodeBlock {
+        language: Option<Cow<'a, str>>,
+        params: Cow<'a, [(String, String)]>,
+        content: Cow<'a, str>,
+        closed: bool,
+    },
+    VerbatimBlock {
+        params: Cow<'a, [(String, String)]>,
+        content: Cow<'a, str>,
+        closed: bool,
+    },
+    HorizontalRule {
+        params: Cow<'a, [(String, String)]>,
+    },
+    MacroBlock {
+        name: Cow<'a, str>,
+        params: Cow<'a, str>,
+        /// `None` for `{{name/}}`.
+        content: Option<Cow<'a, str>>,
+        closed: bool,
+    },
+    EmptyLines {
+        count: usize,
     },
 
-    // ── Inline events ─────────────────────────────────────────────────────────
+    // ── Inlines ─────────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
     SoftBreak,
     LineBreak,
@@ -61,107 +108,368 @@ pub enum Event<'a> {
     EndSuperscript,
     StartSubscript,
     EndSubscript,
-    InlineCode(Cow<'a, str>),
+    StartMonospace,
+    EndMonospace,
+    StartFormat {
+        params: Cow<'a, [(String, String)]>,
+    },
+    EndFormat,
+    Verbatim {
+        content: Cow<'a, str>,
+        closed: bool,
+    },
+    MacroInline {
+        name: Cow<'a, str>,
+        params: Cow<'a, str>,
+        content: Option<Cow<'a, str>>,
+        closed: bool,
+    },
+    /// The label follows as inline events; none for `[[url]]`.
     StartLink {
-        url: String,
+        url: Cow<'a, str>,
+        params: Cow<'a, [(String, String)]>,
+        freestanding: bool,
     },
     EndLink,
     InlineImage {
-        url: String,
-        alt: Option<String>,
-        params: Vec<(String, String)>,
+        url: Cow<'a, str>,
+        alt: Option<Cow<'a, str>>,
+        params: Cow<'a, [(String, String)]>,
+        freestanding: bool,
     },
+    /// `[[caption>>image:url]]`; the caption follows as block events.
+    StartCaptionedImage {
+        url: Cow<'a, str>,
+        alt: Option<Cow<'a, str>>,
+        params: Cow<'a, [(String, String)]>,
+    },
+    EndCaptionedImage,
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// Event that borrows nothing.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event.
+fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+    Cow::Owned(s.into_owned())
+}
+
+fn own_params(p: Cow<'_, [(String, String)]>) -> Cow<'static, [(String, String)]> {
+    Cow::Owned(p.into_owned())
+}
+
+impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
+        use Event as E;
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
-            Event::CodeBlock { language, content } => Event::CodeBlock {
-                language,
-                content: Cow::Owned(content.into_owned()),
+            E::StartParagraph { params } => E::StartParagraph {
+                params: own_params(params),
             },
-            // Safety: all other variants contain only String/'static fields.
-            other => unsafe { std::mem::transmute::<Event<'_>, OwnedEvent>(other) },
+            E::EndParagraph => E::EndParagraph,
+            E::StartHeading { level, params } => E::StartHeading {
+                level,
+                params: own_params(params),
+            },
+            E::EndHeading => E::EndHeading,
+            E::StartBlockquote { params } => E::StartBlockquote {
+                params: own_params(params),
+            },
+            E::EndBlockquote => E::EndBlockquote,
+            E::StartList { ordered, params } => E::StartList {
+                ordered,
+                params: own_params(params),
+            },
+            E::EndList => E::EndList,
+            E::StartListItem { params } => E::StartListItem {
+                params: own_params(params),
+            },
+            E::EndListItem => E::EndListItem,
+            E::StartDefinitionList { params } => E::StartDefinitionList {
+                params: own_params(params),
+            },
+            E::EndDefinitionList => E::EndDefinitionList,
+            E::StartDefinitionItem { is_term, params } => E::StartDefinitionItem {
+                is_term,
+                params: own_params(params),
+            },
+            E::EndDefinitionItem => E::EndDefinitionItem,
+            E::StartTable { params } => E::StartTable {
+                params: own_params(params),
+            },
+            E::EndTable => E::EndTable,
+            E::StartTableRow { params } => E::StartTableRow {
+                params: own_params(params),
+            },
+            E::EndTableRow => E::EndTableRow,
+            E::StartTableCell {
+                is_header,
+                bang,
+                params,
+            } => E::StartTableCell {
+                is_header,
+                bang,
+                params: own_params(params),
+            },
+            E::EndTableCell => E::EndTableCell,
+            E::StartGroup { params } => E::StartGroup {
+                params: own_params(params),
+            },
+            E::EndGroup => E::EndGroup,
+            E::CodeBlock {
+                language,
+                params,
+                content,
+                closed,
+            } => E::CodeBlock {
+                language: language.map(own),
+                params: own_params(params),
+                content: own(content),
+                closed,
+            },
+            E::VerbatimBlock {
+                params,
+                content,
+                closed,
+            } => E::VerbatimBlock {
+                params: own_params(params),
+                content: own(content),
+                closed,
+            },
+            E::HorizontalRule { params } => E::HorizontalRule {
+                params: own_params(params),
+            },
+            E::MacroBlock {
+                name,
+                params,
+                content,
+                closed,
+            } => E::MacroBlock {
+                name: own(name),
+                params: own(params),
+                content: content.map(own),
+                closed,
+            },
+            E::EmptyLines { count } => E::EmptyLines { count },
+            E::Text(s) => E::Text(own(s)),
+            E::SoftBreak => E::SoftBreak,
+            E::LineBreak => E::LineBreak,
+            E::StartBold => E::StartBold,
+            E::EndBold => E::EndBold,
+            E::StartItalic => E::StartItalic,
+            E::EndItalic => E::EndItalic,
+            E::StartUnderline => E::StartUnderline,
+            E::EndUnderline => E::EndUnderline,
+            E::StartStrikeout => E::StartStrikeout,
+            E::EndStrikeout => E::EndStrikeout,
+            E::StartSuperscript => E::StartSuperscript,
+            E::EndSuperscript => E::EndSuperscript,
+            E::StartSubscript => E::StartSubscript,
+            E::EndSubscript => E::EndSubscript,
+            E::StartMonospace => E::StartMonospace,
+            E::EndMonospace => E::EndMonospace,
+            E::StartFormat { params } => E::StartFormat {
+                params: own_params(params),
+            },
+            E::EndFormat => E::EndFormat,
+            E::Verbatim { content, closed } => E::Verbatim {
+                content: own(content),
+                closed,
+            },
+            E::MacroInline {
+                name,
+                params,
+                content,
+                closed,
+            } => E::MacroInline {
+                name: own(name),
+                params: own(params),
+                content: content.map(own),
+                closed,
+            },
+            E::StartLink {
+                url,
+                params,
+                freestanding,
+            } => E::StartLink {
+                url: own(url),
+                params: own_params(params),
+                freestanding,
+            },
+            E::EndLink => E::EndLink,
+            E::InlineImage {
+                url,
+                alt,
+                params,
+                freestanding,
+            } => E::InlineImage {
+                url: own(url),
+                alt: alt.map(own),
+                params: own_params(params),
+                freestanding,
+            },
+            E::StartCaptionedImage { url, alt, params } => E::StartCaptionedImage {
+                url: own(url),
+                alt: alt.map(own),
+                params: own_params(params),
+            },
+            E::EndCaptionedImage => E::EndCaptionedImage,
         }
     }
 }
 
-// ── True pull iterator ────────────────────────────────────────────────────────
+/// Turns constructs into events and hands them to a function.
+pub(crate) struct ToEvents<F>(pub F);
 
-/// A streaming event iterator over an XWiki document.
+#[rustfmt::skip]
+impl<'a, F: FnMut(Event<'a>)> Sink<'a> for ToEvents<F> {
+    fn start_paragraph(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartParagraph { params: params.into() });
+    }
+    fn start_heading(&mut self, level: u8, params: Params, _: Span) {
+        (self.0)(Event::StartHeading { level, params: params.into() });
+    }
+    fn start_blockquote(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartBlockquote { params: params.into() });
+    }
+    fn start_list(&mut self, ordered: bool, params: Params, _: Span) {
+        (self.0)(Event::StartList { ordered, params: params.into() });
+    }
+    fn start_list_item(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartListItem { params: params.into() });
+    }
+    fn start_definition_list(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartDefinitionList { params: params.into() });
+    }
+    fn start_definition_item(&mut self, is_term: bool, params: Params, _: Span) {
+        (self.0)(Event::StartDefinitionItem { is_term, params: params.into() });
+    }
+    fn start_table(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartTable { params: params.into() });
+    }
+    fn start_table_row(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartTableRow { params: params.into() });
+    }
+    fn start_table_cell(&mut self, is_header: bool, bang: bool, params: Params, _: Span) {
+        (self.0)(Event::StartTableCell { is_header, bang, params: params.into() });
+    }
+    fn start_group(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartGroup { params: params.into() });
+    }
+    fn start_style(&mut self, style: Style, _: Span) {
+        (self.0)(match style {
+            Style::Bold => Event::StartBold,
+            Style::Italic => Event::StartItalic,
+            Style::Underline => Event::StartUnderline,
+            Style::Strikeout => Event::StartStrikeout,
+            Style::Superscript => Event::StartSuperscript,
+            Style::Subscript => Event::StartSubscript,
+            Style::Monospace => Event::StartMonospace,
+        });
+    }
+    fn start_format(&mut self, params: Params, _: Span) {
+        (self.0)(Event::StartFormat { params: params.into() });
+    }
+    fn start_link(&mut self, url: Cow<'a, str>, params: Params, freestanding: bool, _: Span) {
+        (self.0)(Event::StartLink { url, params: params.into(), freestanding });
+    }
+    fn start_captioned_image(&mut self, image: Image<'a>, _: Span) {
+        (self.0)(Event::StartCaptionedImage {
+            url: image.url,
+            alt: image.alt.map(Cow::Owned),
+            params: image.params.into(),
+        });
+    }
+    fn end(&mut self, what: End, _: usize) {
+        (self.0)(match what {
+            End::Paragraph => Event::EndParagraph,
+            End::Heading => Event::EndHeading,
+            End::Blockquote => Event::EndBlockquote,
+            End::List => Event::EndList,
+            End::ListItem => Event::EndListItem,
+            End::DefinitionList => Event::EndDefinitionList,
+            End::DefinitionItem => Event::EndDefinitionItem,
+            End::Table => Event::EndTable,
+            End::TableRow => Event::EndTableRow,
+            End::TableCell => Event::EndTableCell,
+            End::Group => Event::EndGroup,
+            End::Style(Style::Bold) => Event::EndBold,
+            End::Style(Style::Italic) => Event::EndItalic,
+            End::Style(Style::Underline) => Event::EndUnderline,
+            End::Style(Style::Strikeout) => Event::EndStrikeout,
+            End::Style(Style::Superscript) => Event::EndSuperscript,
+            End::Style(Style::Subscript) => Event::EndSubscript,
+            End::Style(Style::Monospace) => Event::EndMonospace,
+            End::Format => Event::EndFormat,
+            End::Link => Event::EndLink,
+            End::CaptionedImage => Event::EndCaptionedImage,
+        });
+    }
+    fn code_block(&mut self, language: Option<String>, params: Params, content: Cow<'a, str>, closed: bool, _: Span) {
+        let language = language.map(Cow::Owned);
+        (self.0)(Event::CodeBlock { language, params: params.into(), content, closed });
+    }
+    fn verbatim_block(&mut self, params: Params, content: Cow<'a, str>, closed: bool, _: Span) {
+        (self.0)(Event::VerbatimBlock { params: params.into(), content, closed });
+    }
+    fn horizontal_rule(&mut self, params: Params, _: Span) {
+        (self.0)(Event::HorizontalRule { params: params.into() });
+    }
+    fn macro_block(&mut self, call: MacroCall<'a>, _: Span) {
+        let MacroCall { name, params, content, closed } = call;
+        (self.0)(Event::MacroBlock { name, params, content, closed });
+    }
+    fn empty_lines(&mut self, count: usize, _: Span) {
+        (self.0)(Event::EmptyLines { count });
+    }
+    fn text(&mut self, text: Cow<'a, str>, _: Span) {
+        (self.0)(Event::Text(text));
+    }
+    fn soft_break(&mut self, _: Span) {
+        (self.0)(Event::SoftBreak);
+    }
+    fn line_break(&mut self, _: Span) {
+        (self.0)(Event::LineBreak);
+    }
+    fn verbatim(&mut self, content: Cow<'a, str>, closed: bool, _: Span) {
+        (self.0)(Event::Verbatim { content, closed });
+    }
+    fn macro_inline(&mut self, call: MacroCall<'a>, _: Span) {
+        let MacroCall { name, params, content, closed } = call;
+        (self.0)(Event::MacroInline { name, params, content, closed });
+    }
+    fn image(&mut self, image: Image<'a>, freestanding: bool, _: Span) {
+        (self.0)(Event::InlineImage {
+            url: image.url,
+            alt: image.alt.map(Cow::Owned),
+            params: image.params.into(),
+            freestanding,
+        });
+    }
+}
+
+/// Pull iterator over the events of an in-memory document.
 ///
-/// Lazily walks the AST, emitting start/end events for each node.
+/// Holds the parser state and advances it one token at a time; the queue only
+/// holds the events a single token gave rise to.
 pub struct EventIter<'a> {
-    stack: Vec<Frame<'a>>,
-    pending: Option<Event<'a>>,
-}
-
-enum Frame<'a> {
-    Blocks { blocks: &'a [Block], idx: usize },
-    Inlines { inlines: &'a [Inline], idx: usize },
-    EndBlock(EndTag),
-    EndInline(EndTag),
-    TableRows { rows: &'a [TableRow], idx: usize },
-    TableCells { cells: &'a [TableCell], idx: usize },
-    ListItems { items: &'a [Vec<Block>], idx: usize },
-}
-
-#[derive(Clone, Copy)]
-enum EndTag {
-    Paragraph,
-    Heading,
-    Blockquote,
-    List,
-    ListItem,
-    Table,
-    TableRow,
-    TableCell,
-    Bold,
-    Italic,
-    Underline,
-    Strikeout,
-    Superscript,
-    Subscript,
-    Link,
-}
-
-impl EndTag {
-    fn to_event(self) -> OwnedEvent {
-        match self {
-            EndTag::Paragraph => Event::EndParagraph,
-            EndTag::Heading => Event::EndHeading,
-            EndTag::Blockquote => Event::EndBlockquote,
-            EndTag::List => Event::EndList,
-            EndTag::ListItem => Event::EndListItem,
-            EndTag::Table => Event::EndTable,
-            EndTag::TableRow => Event::EndTableRow,
-            EndTag::TableCell => Event::EndTableCell,
-            EndTag::Bold => Event::EndBold,
-            EndTag::Italic => Event::EndItalic,
-            EndTag::Underline => Event::EndUnderline,
-            EndTag::Strikeout => Event::EndStrikeout,
-            EndTag::Superscript => Event::EndSuperscript,
-            EndTag::Subscript => Event::EndSubscript,
-            EndTag::Link => Event::EndLink,
-        }
-    }
+    src: Src<'a>,
+    machine: Machine,
+    queue: VecDeque<Event<'a>>,
+    done: bool,
 }
 
 impl<'a> EventIter<'a> {
-    pub fn new(doc: &'a XwikiDoc) -> Self {
+    pub fn new(input: &'a [u8]) -> Self {
         EventIter {
-            stack: vec![Frame::Blocks {
-                blocks: &doc.blocks,
-                idx: 0,
-            }],
-            pending: None,
+            src: Src::complete(input),
+            machine: Machine::new(Mode::Document),
+            queue: VecDeque::new(),
+            done: false,
         }
+    }
+
+    /// Take the diagnostics of the input read so far.
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.machine.diagnostics)
     }
 }
 
@@ -169,708 +477,119 @@ impl<'a> Iterator for EventIter<'a> {
     type Item = Event<'a>;
 
     fn next(&mut self) -> Option<Event<'a>> {
-        if let Some(ev) = self.pending.take() {
-            return Some(ev);
-        }
         loop {
-            let frame = self.stack.last_mut()?;
-            match frame {
-                Frame::EndBlock(tag) => {
-                    let ev = tag.to_event();
-                    self.stack.pop();
-                    return Some(ev);
-                }
-                Frame::EndInline(tag) => {
-                    let ev = tag.to_event();
-                    self.stack.pop();
-                    return Some(ev);
-                }
-                Frame::Blocks { blocks, idx } => {
-                    if *idx >= blocks.len() {
-                        self.stack.pop();
-                        continue;
-                    }
-                    let block = &blocks[*idx];
-                    *idx += 1;
-                    match block {
-                        Block::Paragraph { inlines, .. } => {
-                            self.stack.push(Frame::EndBlock(EndTag::Paragraph));
-                            self.stack.push(Frame::Inlines { inlines, idx: 0 });
-                            return Some(Event::StartParagraph);
-                        }
-                        Block::Heading { level, inlines, .. } => {
-                            self.stack.push(Frame::EndBlock(EndTag::Heading));
-                            self.stack.push(Frame::Inlines { inlines, idx: 0 });
-                            return Some(Event::StartHeading { level: *level });
-                        }
-                        Block::CodeBlock {
-                            language, content, ..
-                        } => {
-                            return Some(Event::CodeBlock {
-                                language: language.clone(),
-                                content: Cow::Borrowed(content),
-                            });
-                        }
-                        Block::HorizontalRule { .. } => {
-                            return Some(Event::HorizontalRule);
-                        }
-                        Block::Table { rows, .. } => {
-                            self.stack.push(Frame::EndBlock(EndTag::Table));
-                            self.stack.push(Frame::TableRows { rows, idx: 0 });
-                            return Some(Event::StartTable);
-                        }
-                        Block::List { ordered, items, .. } => {
-                            self.stack.push(Frame::EndBlock(EndTag::List));
-                            self.stack.push(Frame::ListItems { items, idx: 0 });
-                            return Some(Event::StartList { ordered: *ordered });
-                        }
-                        Block::Blockquote { children, .. } => {
-                            self.stack.push(Frame::EndBlock(EndTag::Blockquote));
-                            self.stack.push(Frame::Blocks {
-                                blocks: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartBlockquote);
-                        }
-                        Block::MacroBlock {
-                            name,
-                            params,
-                            content,
-                            ..
-                        } => {
-                            return Some(Event::MacroBlock {
-                                name: name.clone(),
-                                params: params.clone(),
-                                content: content.clone(),
-                            });
-                        }
-                        Block::MacroInline { name, params, .. } => {
-                            return Some(Event::MacroInline {
-                                name: name.clone(),
-                                params: params.clone(),
-                            });
-                        }
-                    }
-                }
-                Frame::TableRows { rows, idx } => {
-                    if *idx >= rows.len() {
-                        self.stack.pop();
-                        continue;
-                    }
-                    let row = &rows[*idx];
-                    *idx += 1;
-                    self.stack.push(Frame::EndBlock(EndTag::TableRow));
-                    self.stack.push(Frame::TableCells {
-                        cells: &row.cells,
-                        idx: 0,
-                    });
-                    return Some(Event::StartTableRow);
-                }
-                Frame::TableCells { cells, idx } => {
-                    if *idx >= cells.len() {
-                        self.stack.pop();
-                        continue;
-                    }
-                    let cell = &cells[*idx];
-                    *idx += 1;
-                    self.stack.push(Frame::EndBlock(EndTag::TableCell));
-                    self.stack.push(Frame::Inlines {
-                        inlines: &cell.inlines,
-                        idx: 0,
-                    });
-                    return Some(Event::StartTableCell {
-                        is_header: cell.is_header,
-                    });
-                }
-                Frame::ListItems { items, idx } => {
-                    if *idx >= items.len() {
-                        self.stack.pop();
-                        continue;
-                    }
-                    let item_blocks = &items[*idx];
-                    *idx += 1;
-                    self.stack.push(Frame::EndBlock(EndTag::ListItem));
-                    self.stack.push(Frame::Blocks {
-                        blocks: item_blocks,
-                        idx: 0,
-                    });
-                    return Some(Event::StartListItem);
-                }
-                Frame::Inlines { inlines, idx } => {
-                    if *idx >= inlines.len() {
-                        self.stack.pop();
-                        continue;
-                    }
-                    let inline = &inlines[*idx];
-                    *idx += 1;
-                    match inline {
-                        Inline::Text(s, _) => {
-                            return Some(Event::Text(Cow::Borrowed(s)));
-                        }
-                        Inline::Bold(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Bold));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartBold);
-                        }
-                        Inline::Italic(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Italic));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartItalic);
-                        }
-                        Inline::Underline(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Underline));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartUnderline);
-                        }
-                        Inline::Strikeout(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Strikeout));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartStrikeout);
-                        }
-                        Inline::Superscript(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Superscript));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartSuperscript);
-                        }
-                        Inline::Subscript(children, _) => {
-                            self.stack.push(Frame::EndInline(EndTag::Subscript));
-                            self.stack.push(Frame::Inlines {
-                                inlines: children,
-                                idx: 0,
-                            });
-                            return Some(Event::StartSubscript);
-                        }
-                        Inline::Code(s, _) => {
-                            return Some(Event::InlineCode(Cow::Borrowed(s)));
-                        }
-                        Inline::Link { url, label, .. } => {
-                            // Emit StartLink now; queue Text(label) + EndLink.
-                            // We can only queue one pending event, so push EndLink
-                            // on the stack and set pending to Text(label).
-                            self.stack.push(Frame::EndInline(EndTag::Link));
-                            self.pending = Some(Event::Text(Cow::Owned(label.clone())));
-                            return Some(Event::StartLink { url: url.clone() });
-                        }
-                        Inline::Image {
-                            url, alt, params, ..
-                        } => {
-                            return Some(Event::InlineImage {
-                                url: url.clone(),
-                                alt: alt.clone(),
-                                params: params.clone(),
-                            });
-                        }
-                        Inline::LineBreak { .. } => return Some(Event::LineBreak),
-                        Inline::SoftBreak { .. } => return Some(Event::SoftBreak),
-                    }
-                }
+            if let Some(event) = self.queue.pop_front() {
+                return Some(event);
+            }
+            if self.done {
+                return None;
+            }
+            let queue = &mut self.queue;
+            let mut sink = ToEvents(|event| queue.push_back(event));
+            match self.machine.step(self.src, &mut sink) {
+                Step::Continue => {}
+                Step::NeedMore | Step::Done => self.done = true,
             }
         }
     }
 }
 
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/// Walk `doc` and return a streaming iterator of events.
-pub fn events(doc: &XwikiDoc) -> EventIter<'_> {
-    EventIter::new(doc)
+/// Iterate over the events of `input` without building a tree.
+pub fn events<T: AsRef<[u8]> + ?Sized>(input: &T) -> EventIter<'_> {
+    EventIter::new(input.as_ref())
 }
 
-// ── Tree builder ──────────────────────────────────────────────────────────────
-
-/// Collect a complete `XwikiDoc` from events.
-pub fn collect_doc_from_events(events: impl IntoIterator<Item = OwnedEvent>) -> XwikiDoc {
-    let mut block_stack: Vec<BlockFrame> = vec![BlockFrame::Document { blocks: Vec::new() }];
-    let mut inline_ctx: Vec<InlineFrame> = Vec::new();
+/// Build a document from events. Spans are [`Span::NONE`]; unbalanced ends are
+/// ignored and unclosed starts are closed.
+pub fn collect_doc_from_events<'a>(events: impl IntoIterator<Item = Event<'a>>) -> XwikiDoc {
+    let mut builder = TreeBuilder::default();
     for event in events {
-        handle_event(event, &mut block_stack, &mut inline_ctx);
+        build(&mut builder, event);
     }
-
-    let blocks = match block_stack.pop() {
-        Some(BlockFrame::Document { blocks }) => blocks,
-        _ => Vec::new(),
-    };
-
-    XwikiDoc {
-        blocks,
-        span: Span::NONE,
-    }
+    builder.finish(0)
 }
 
-enum BlockFrame {
-    Document {
-        blocks: Vec<Block>,
-    },
-    Paragraph {
-        inlines: Vec<Inline>,
-    },
-    Heading {
-        level: u8,
-        inlines: Vec<Inline>,
-    },
-    Blockquote {
-        children: Vec<Block>,
-    },
-    List {
-        ordered: bool,
-        items: Vec<Vec<Block>>,
-    },
-    ListItem {
-        blocks: Vec<Block>,
-    },
-    Table {
-        rows: Vec<TableRow>,
-    },
-    TableRow {
-        cells: Vec<TableCell>,
-    },
-    TableCell {
-        is_header: bool,
-        inlines: Vec<Inline>,
-    },
-}
-
-enum InlineFrame {
-    Bold { inlines: Vec<Inline> },
-    Italic { inlines: Vec<Inline> },
-    Underline { inlines: Vec<Inline> },
-    Strikeout { inlines: Vec<Inline> },
-    Superscript { inlines: Vec<Inline> },
-    Subscript { inlines: Vec<Inline> },
-    Link { url: String, inlines: Vec<Inline> },
-}
-
-fn inlines_from_frame(frame: &mut InlineFrame) -> &mut Vec<Inline> {
-    match frame {
-        InlineFrame::Bold { inlines }
-        | InlineFrame::Italic { inlines }
-        | InlineFrame::Underline { inlines }
-        | InlineFrame::Strikeout { inlines }
-        | InlineFrame::Superscript { inlines }
-        | InlineFrame::Subscript { inlines }
-        | InlineFrame::Link { inlines, .. } => inlines,
-    }
-}
-
-fn push_inline(block_stack: &mut [BlockFrame], inline_ctx: &mut [InlineFrame], inline: Inline) {
-    if let Some(frame) = inline_ctx.last_mut() {
-        inlines_from_frame(frame).push(inline);
-        return;
-    }
-    match block_stack.last_mut() {
-        Some(BlockFrame::Paragraph { inlines })
-        | Some(BlockFrame::Heading { inlines, .. })
-        | Some(BlockFrame::TableCell { inlines, .. }) => inlines.push(inline),
-        _ => {}
-    }
-}
-
-fn push_block(block_stack: &mut [BlockFrame], block: Block) {
-    match block_stack.last_mut() {
-        Some(BlockFrame::Document { blocks }) => blocks.push(block),
-        Some(BlockFrame::Blockquote { children }) => children.push(block),
-        Some(BlockFrame::ListItem { blocks }) => blocks.push(block),
-        _ => {}
-    }
-}
-
-fn handle_event(
-    event: OwnedEvent,
-    block_stack: &mut Vec<BlockFrame>,
-    inline_ctx: &mut Vec<InlineFrame>,
-) {
+#[rustfmt::skip]
+fn build(tree: &mut TreeBuilder, event: Event<'_>) {
+    let none = Span::NONE;
+    let own = |params: Cow<'_, [(String, String)]>| params.into_owned();
     match event {
-        Event::StartParagraph => {
-            block_stack.push(BlockFrame::Paragraph {
-                inlines: Vec::new(),
-            });
+        Event::StartParagraph { params } => tree.start_paragraph(own(params), none),
+        Event::StartHeading { level, params } => tree.start_heading(level, own(params), none),
+        Event::StartBlockquote { params } => tree.start_blockquote(own(params), none),
+        Event::StartList { ordered, params } => tree.start_list(ordered, own(params), none),
+        Event::StartListItem { params } => tree.start_list_item(own(params), none),
+        Event::StartDefinitionList { params } => tree.start_definition_list(own(params), none),
+        Event::StartDefinitionItem { is_term, params } => {
+            tree.start_definition_item(is_term, own(params), none);
         }
-        Event::EndParagraph => {
-            if let Some(BlockFrame::Paragraph { inlines }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::Paragraph {
-                        inlines,
-                        span: Span::NONE,
-                    },
-                );
-            }
+        Event::StartTable { params } => tree.start_table(own(params), none),
+        Event::StartTableRow { params } => tree.start_table_row(own(params), none),
+        Event::StartTableCell { is_header, bang, params } => {
+            tree.start_table_cell(is_header, bang, own(params), none);
         }
-        Event::StartHeading { level } => {
-            block_stack.push(BlockFrame::Heading {
-                level,
-                inlines: Vec::new(),
-            });
+        Event::StartGroup { params } => tree.start_group(own(params), none),
+        Event::StartBold => tree.start_style(Style::Bold, none),
+        Event::StartItalic => tree.start_style(Style::Italic, none),
+        Event::StartUnderline => tree.start_style(Style::Underline, none),
+        Event::StartStrikeout => tree.start_style(Style::Strikeout, none),
+        Event::StartSuperscript => tree.start_style(Style::Superscript, none),
+        Event::StartSubscript => tree.start_style(Style::Subscript, none),
+        Event::StartMonospace => tree.start_style(Style::Monospace, none),
+        Event::StartFormat { params } => tree.start_format(own(params), none),
+        Event::StartLink { url, params, freestanding } => {
+            tree.start_link(url, own(params), freestanding, none);
         }
-        Event::EndHeading => {
-            if let Some(BlockFrame::Heading { level, inlines }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::Heading {
-                        level,
-                        inlines,
-                        span: Span::NONE,
-                    },
-                );
-            }
+        Event::StartCaptionedImage { url, alt, params } => {
+            let image = Image { url, alt: alt.map(Into::into), params: own(params) };
+            tree.start_captioned_image(image, none);
         }
-        Event::StartBlockquote => {
-            block_stack.push(BlockFrame::Blockquote {
-                children: Vec::new(),
-            });
+        Event::CodeBlock { language, params, content, closed } => {
+            tree.code_block(language.map(Into::into), own(params), content, closed, none);
         }
-        Event::EndBlockquote => {
-            if let Some(BlockFrame::Blockquote { children }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::Blockquote {
-                        children,
-                        span: Span::NONE,
-                    },
-                );
-            }
+        Event::VerbatimBlock { params, content, closed } => {
+            tree.verbatim_block(own(params), content, closed, none);
         }
-        Event::StartList { ordered } => {
-            block_stack.push(BlockFrame::List {
-                ordered,
-                items: Vec::new(),
-            });
+        Event::HorizontalRule { params } => tree.horizontal_rule(own(params), none),
+        Event::MacroBlock { name, params, content, closed } => {
+            tree.macro_block(MacroCall { name, params, content, closed }, none);
         }
-        Event::EndList => {
-            if let Some(BlockFrame::List { ordered, items }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::List {
-                        ordered,
-                        items,
-                        span: Span::NONE,
-                    },
-                );
-            }
+        Event::EmptyLines { count } => tree.empty_lines(count, none),
+        Event::Text(text) => tree.text(text, none),
+        Event::SoftBreak => tree.soft_break(none),
+        Event::LineBreak => tree.line_break(none),
+        Event::Verbatim { content, closed } => tree.verbatim(content, closed, none),
+        Event::MacroInline { name, params, content, closed } => {
+            tree.macro_inline(MacroCall { name, params, content, closed }, none);
         }
-        Event::StartListItem => {
-            block_stack.push(BlockFrame::ListItem { blocks: Vec::new() });
+        Event::InlineImage { url, alt, params, freestanding } => {
+            let image = Image { url, alt: alt.map(Into::into), params: own(params) };
+            tree.image(image, freestanding, none);
         }
-        Event::EndListItem => {
-            if let Some(BlockFrame::ListItem { blocks }) = block_stack.pop()
-                && let Some(BlockFrame::List { items, .. }) = block_stack.last_mut()
-            {
-                items.push(blocks);
-            }
-        }
-        Event::CodeBlock { language, content } => {
-            push_block(
-                block_stack,
-                Block::CodeBlock {
-                    content: content.into_owned(),
-                    language,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::HorizontalRule => {
-            push_block(block_stack, Block::HorizontalRule { span: Span::NONE });
-        }
-        Event::StartTable => {
-            block_stack.push(BlockFrame::Table { rows: Vec::new() });
-        }
-        Event::EndTable => {
-            if let Some(BlockFrame::Table { rows }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::Table {
-                        rows,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::StartTableRow => {
-            block_stack.push(BlockFrame::TableRow { cells: Vec::new() });
-        }
-        Event::EndTableRow => {
-            if let Some(BlockFrame::TableRow { cells }) = block_stack.pop()
-                && let Some(BlockFrame::Table { rows }) = block_stack.last_mut()
-            {
-                rows.push(TableRow {
-                    cells,
-                    span: Span::NONE,
-                });
-            }
-        }
-        Event::StartTableCell { is_header } => {
-            block_stack.push(BlockFrame::TableCell {
-                is_header,
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndTableCell => {
-            if let Some(BlockFrame::TableCell { is_header, inlines }) = block_stack.pop()
-                && let Some(BlockFrame::TableRow { cells }) = block_stack.last_mut()
-            {
-                cells.push(TableCell {
-                    is_header,
-                    inlines,
-                    span: Span::NONE,
-                });
-            }
-        }
-        Event::MacroBlock {
-            name,
-            params,
-            content,
-        } => {
-            push_block(
-                block_stack,
-                Block::MacroBlock {
-                    name,
-                    params,
-                    content,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::MacroInline { name, params } => {
-            push_block(
-                block_stack,
-                Block::MacroInline {
-                    name,
-                    params,
-                    span: Span::NONE,
-                },
-            );
-        }
-
-        // ── Inline events ──────────────────────────────────────────────────
-        Event::Text(cow) => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Text(cow.into_owned(), Span::NONE),
-            );
-        }
-        Event::SoftBreak => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::SoftBreak { span: Span::NONE },
-            );
-        }
-        Event::LineBreak => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::LineBreak { span: Span::NONE },
-            );
-        }
-        Event::InlineCode(cow) => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Code(cow.into_owned(), Span::NONE),
-            );
-        }
-        Event::StartBold => {
-            inline_ctx.push(InlineFrame::Bold {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndBold => {
-            if let Some(InlineFrame::Bold { inlines }) = inline_ctx.pop() {
-                push_inline(block_stack, inline_ctx, Inline::Bold(inlines, Span::NONE));
-            }
-        }
-        Event::StartItalic => {
-            inline_ctx.push(InlineFrame::Italic {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndItalic => {
-            if let Some(InlineFrame::Italic { inlines }) = inline_ctx.pop() {
-                push_inline(block_stack, inline_ctx, Inline::Italic(inlines, Span::NONE));
-            }
-        }
-        Event::StartUnderline => {
-            inline_ctx.push(InlineFrame::Underline {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndUnderline => {
-            if let Some(InlineFrame::Underline { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Underline(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::StartStrikeout => {
-            inline_ctx.push(InlineFrame::Strikeout {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndStrikeout => {
-            if let Some(InlineFrame::Strikeout { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Strikeout(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::StartSuperscript => {
-            inline_ctx.push(InlineFrame::Superscript {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndSuperscript => {
-            if let Some(InlineFrame::Superscript { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Superscript(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::StartSubscript => {
-            inline_ctx.push(InlineFrame::Subscript {
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndSubscript => {
-            if let Some(InlineFrame::Subscript { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Subscript(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::StartLink { url } => {
-            inline_ctx.push(InlineFrame::Link {
-                url,
-                inlines: Vec::new(),
-            });
-        }
-        Event::EndLink => {
-            if let Some(InlineFrame::Link { url, inlines }) = inline_ctx.pop() {
-                let label = crate::emit::collect_inline_text(&inlines);
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Link {
-                        url,
-                        label,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::InlineImage { url, alt, params } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Image {
-                    url,
-                    alt,
-                    params,
-                    span: Span::NONE,
-                },
-            );
-        }
+        Event::EndParagraph
+        | Event::EndHeading
+        | Event::EndBlockquote
+        | Event::EndList
+        | Event::EndListItem
+        | Event::EndDefinitionList
+        | Event::EndDefinitionItem
+        | Event::EndTable
+        | Event::EndTableRow
+        | Event::EndTableCell
+        | Event::EndGroup
+        | Event::EndBold
+        | Event::EndItalic
+        | Event::EndUnderline
+        | Event::EndStrikeout
+        | Event::EndSuperscript
+        | Event::EndSubscript
+        | Event::EndMonospace
+        | Event::EndFormat
+        | Event::EndLink
+        | Event::EndCaptionedImage => tree.close(0),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_events_heading() {
-        let (doc, _) = crate::parse::parse("= Hello =");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartHeading { level: 1 }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndHeading)));
-    }
-
-    #[test]
-    fn test_events_paragraph() {
-        let (doc, _) = crate::parse::parse("Hello world");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartParagraph)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndParagraph)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::Text(t) if t == "Hello world"))
-        );
-    }
-
-    #[test]
-    fn test_events_bold() {
-        let (doc, _) = crate::parse::parse("**bold**");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndBold)));
-    }
-
-    #[test]
-    fn test_events_code_block() {
-        let (doc, _) = crate::parse::parse("{{code language=\"rust\"}}\nfn main() {}\n{{/code}}");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::CodeBlock { .. })));
-    }
-
-    #[test]
-    fn test_events_table() {
-        let (doc, _) = crate::parse::parse("|=Name|=Age|\n|Alice|30|");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartTable)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartTableCell { is_header: true }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndTable)));
-    }
-
-    #[test]
-    fn test_events_list() {
-        let (doc, _) = crate::parse::parse("* Item 1\n* Item 2");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartList { ordered: false }))
-        );
-        assert_eq!(
-            evs.iter()
-                .filter(|e| matches!(e, Event::StartListItem))
-                .count(),
-            2
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndList)));
-    }
-
-    #[test]
-    fn test_events_horizontal_rule() {
-        let (doc, _) = crate::parse::parse("----");
-        let evs: Vec<_> = events(&doc).collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::HorizontalRule)));
-    }
+pub(crate) fn borrowed(params: &Params) -> Cow<'_, [(String, String)]> {
+    Cow::Borrowed(params.as_slice())
 }

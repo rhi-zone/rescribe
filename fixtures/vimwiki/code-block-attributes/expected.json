@@ -1,0 +1,7 @@
+{
+  "description": "Preformatted block with HTML attributes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "x = 1", "language": null, "vimwiki:attributes": "class=\"brush: python\"" } }
+  ]
+}

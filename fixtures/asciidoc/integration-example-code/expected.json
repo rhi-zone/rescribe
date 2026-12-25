@@ -1,8 +1,8 @@
 {
-  "description": "Example block containing a code block via [EXAMPLE] attribute prefix",
+  "description": "A listing inside an example block. The style EXAMPLE is unknown, since style names are case-sensitive, and has no effect",
   "category": "integration",
   "assertions": [
     { "path": "/0", "kind": "div", "props": { "class": "example" } },
-    { "path": "/0/0", "kind": "paragraph" }
+    { "path": "/0/0", "kind": "code_block", "props": { "content": "fn hello() {}" } }
   ]
 }

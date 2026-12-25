@@ -1,0 +1,4 @@
+{
+  "description": "Inline code is written in backticks",
+  "output_contains": ["`printf`"]
+}

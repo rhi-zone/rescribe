@@ -1,0 +1,11 @@
+{
+  "description": "Of six apostrophes the first is text and five are markup",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":2},
+    {"path":"/0/0","kind":"text","props":{"content":"'"}},
+    {"path":"/0/1","kind":"emphasis","children_count":1},
+    {"path":"/0/1/0","kind":"strong"},
+    {"path":"/0/1/0/0","kind":"text","props":{"content":"x'"}}
+  ]
+}

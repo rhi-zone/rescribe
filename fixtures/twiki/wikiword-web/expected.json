@@ -1,0 +1,10 @@
+{
+  "description": "A web prefix is part of the link target; the topic name is shown, or the web name for WebHome",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "Sandbox.WebNotify" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "WebNotify" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "Sandbox.WebHome" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "Sandbox" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "a namespace prefix declared on the root element is kept, since XML that is preserved verbatim uses it",
+  "category": "rare",
+  "metadata": { "tei:TEI/@xmlns:m": "http://www.w3.org/1998/Math/MathML" },
+  "assertions": [
+    { "path": "/0", "kind": "math_display", "props": { "tei:raw": "<m:math><m:mi>x</m:mi></m:math>" } }
+  ]
+}

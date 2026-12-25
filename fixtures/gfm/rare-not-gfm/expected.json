@@ -1,0 +1,15 @@
+{
+  "description": "Front matter, math and definition lists are not GFM: the first is a thematic break and a setext heading, the others are text",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 4 },
+    { "path": "/0", "kind": "horizontal_rule" },
+    { "path": "/1", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "title: a" } },
+    { "path": "/2", "kind": "paragraph", "children_count": 1 },
+    { "path": "/2/0", "kind": "text", "props": { "content": "$x$" } },
+    { "path": "/3", "kind": "paragraph", "children_count": 3 },
+    { "path": "/3/1", "kind": "soft_break" },
+    { "path": "/3/2", "kind": "text", "props": { "content": ": c" } }
+  ]
+}

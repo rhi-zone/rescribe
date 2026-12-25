@@ -67,7 +67,7 @@ class Example:
 == Formatting ==
 
 This paragraph has **bold text** and //italic text// and __underlined text__
-and --strikethrough text-- and ^^superscript^^ and ~~subscript~~ formatting.
+and --strikethrough text-- and ^^superscript^^ and ,,subscript,, formatting.
 
 == Links and Images ==
 
@@ -124,10 +124,9 @@ fn bench_build_medium(c: &mut Criterion) {
 }
 
 fn bench_events_medium(c: &mut Criterion) {
-    let (doc, _) = parse(MEDIUM);
     c.bench_function("xwiki_events_medium", |b| {
         b.iter(|| {
-            let _: Vec<_> = xwiki::events::events(black_box(&doc)).collect();
+            let _: Vec<_> = xwiki::events(black_box(MEDIUM)).collect();
         });
     });
 }

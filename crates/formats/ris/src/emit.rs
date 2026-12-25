@@ -1,32 +1,41 @@
-//! RIS format emitter.
+//! RIS AST emitter.
 
-use crate::ast::{RisDoc, RisEntry};
+use crate::ast::{RisDoc, StrayLine};
+use crate::events::Event;
+use crate::writer::Writer;
+use std::borrow::Cow;
 
-/// Emit a [`RisDoc`] as an RIS-formatted string.
+/// Emit a [`RisDoc`] as RIS text.
 pub fn emit(doc: &RisDoc) -> String {
-    let mut output = String::new();
-    for entry in &doc.entries {
-        write_entry(&mut output, entry);
-    }
-    output
+    // The writer only ever passes on whole `str`s.
+    String::from_utf8(emit_bytes(doc)).expect("RIS output is UTF-8")
 }
 
-fn write_entry(output: &mut String, entry: &RisEntry) {
-    write_tag(output, "TY", &entry.entry_type);
-
-    for (tag, values) in &entry.fields {
-        for value in values {
-            write_tag(output, tag, value);
+pub(crate) fn emit_bytes(doc: &RisDoc) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    writer.write_event(Event::StartDocument {
+        bom: doc.bom,
+        line_ending: doc.line_ending,
+    });
+    let stray = |writer: &mut Writer<Vec<u8>>, lines: &[StrayLine]| {
+        for line in lines {
+            writer.write_event(Event::Stray(Cow::Borrowed(&line.text)));
         }
+    };
+    for entry in &doc.entries {
+        stray(&mut writer, &entry.leading);
+        writer.write_event(Event::StartEntry {
+            entry_type: Cow::Borrowed(&entry.entry_type),
+        });
+        for field in &entry.fields {
+            writer.write_event(Event::Field {
+                tag: Cow::Borrowed(&field.tag),
+                value: Cow::Borrowed(&field.value),
+            });
+        }
+        writer.write_event(Event::EndEntry);
     }
-
-    write_tag(output, "ER", "");
-    output.push('\n');
-}
-
-fn write_tag(output: &mut String, tag: &str, value: &str) {
-    output.push_str(tag);
-    output.push_str("  - ");
-    output.push_str(value);
-    output.push('\n');
+    stray(&mut writer, &doc.trailing);
+    writer.write_event(Event::EndDocument);
+    writer.finish()
 }

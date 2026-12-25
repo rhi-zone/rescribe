@@ -1,0 +1,7 @@
+{
+  "description": "Display formula block with a LaTeX environment",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "math_display", "props": { "math:source": "x &= 1", "vimwiki:environment": "align" } }
+  ]
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <rec-number>1</rec-number>
+      <ref-type name="Book">6</ref-type>
+    </record>
+    <!-- between -->
+    <record>
+      <rec-number>2</rec-number>
+    </record>
+  </records>
+</xml>

@@ -1,0 +1,8 @@
+{
+  "description": "A tilde before a URL keeps it as text, and tildes inside a URL are literal",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Not a link: http://www.foo.com/~bar/ here" } }
+  ]
+}

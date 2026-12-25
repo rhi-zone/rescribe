@@ -1,343 +1,354 @@
-//! Muse emitter.
+//! Writes an AST by walking it and feeding the streaming writer.
 
-use crate::ast::{Block, Inline, MuseDoc};
+use std::borrow::Cow;
 
-// ── Public API ────────────────────────────────────────────────────────────────
+use crate::ast::*;
+use crate::events::MuseEvent;
+use crate::writer::Writer;
 
-/// Build a Muse string from a [`MuseDoc`].
-pub(crate) fn build(doc: &MuseDoc) -> String {
-    let mut ctx = BuildContext::new();
-
-    // Emit document header directives
-    if let Some(ref title) = doc.title {
-        ctx.write("#title ");
-        ctx.write(title);
-        ctx.write("\n");
+/// Write a document as Muse markup.
+pub fn build(doc: &MuseDoc) -> String {
+    let mut w = Writer::new(Vec::new());
+    w.write_event(MuseEvent::StartDocument);
+    for d in &doc.directives {
+        w.write_event(MuseEvent::Directive {
+            name: Cow::Borrowed(&d.name),
+            value: Cow::Borrowed(&d.value),
+        });
     }
-    if let Some(ref author) = doc.author {
-        ctx.write("#author ");
-        ctx.write(author);
-        ctx.write("\n");
-    }
-    if let Some(ref date) = doc.date {
-        ctx.write("#date ");
-        ctx.write(date);
-        ctx.write("\n");
-    }
-    if let Some(ref desc) = doc.description {
-        ctx.write("#desc ");
-        ctx.write(desc);
-        ctx.write("\n");
-    }
-    if let Some(ref kw) = doc.keywords {
-        ctx.write("#keywords ");
-        ctx.write(kw);
-        ctx.write("\n");
-    }
-
-    // Add blank line after directives if any were emitted
-    let has_directives = doc.title.is_some()
-        || doc.author.is_some()
-        || doc.date.is_some()
-        || doc.description.is_some()
-        || doc.keywords.is_some();
-    if has_directives && !doc.blocks.is_empty() {
-        ctx.write("\n");
-    }
-
-    for block in &doc.blocks {
-        build_block(block, &mut ctx);
-    }
-    ctx.output
+    blocks(&mut w, &doc.blocks);
+    w.write_event(MuseEvent::EndDocument);
+    String::from_utf8(w.finish()).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into())
 }
 
-// ── Builder internals ─────────────────────────────────────────────────────────
+type Out = Writer<Vec<u8>>;
 
-struct BuildContext {
-    output: String,
+fn borrowed(s: &Option<String>) -> Option<Cow<'_, str>> {
+    s.as_deref().map(Cow::Borrowed)
 }
 
-impl BuildContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-        }
-    }
-
-    fn write(&mut self, s: &str) {
-        self.output.push_str(s);
+/// Indentation can only mark a single paragraph.
+fn usable(syntax: BlockSyntax, children: &[Block]) -> BlockSyntax {
+    match children {
+        [Block::Paragraph { .. }] => syntax,
+        _ => BlockSyntax::Tag,
     }
 }
 
-fn build_block(block: &Block, ctx: &mut BuildContext) {
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
-        }
+fn blocks(w: &mut Out, list: &[Block]) {
+    for b in list {
+        block(w, b);
+    }
+}
 
-        Block::Heading { level, inlines, .. } => {
-            let level_capped = (*level as usize).min(5);
-            for _ in 0..level_capped {
-                ctx.write("*");
+fn wrap(w: &mut Out, start: MuseEvent<'_>, children: &[Block], end: MuseEvent<'_>) {
+    w.write_event(start);
+    blocks(w, children);
+    w.write_event(end);
+}
+
+fn span(w: &mut Out, start: MuseEvent<'_>, children: &[Inline], end: MuseEvent<'_>) {
+    w.write_event(start);
+    inlines(w, children);
+    w.write_event(end);
+}
+
+fn block(w: &mut Out, b: &Block) {
+    match b {
+        Block::Paragraph { inlines, .. } => span(
+            w,
+            MuseEvent::StartParagraph,
+            inlines,
+            MuseEvent::EndParagraph,
+        ),
+        Block::Heading {
+            level,
+            anchor,
+            inlines,
+            ..
+        } => span(
+            w,
+            MuseEvent::StartHeading {
+                level: *level,
+                anchor: anchor.clone(),
+            },
+            inlines,
+            MuseEvent::EndHeading,
+        ),
+        Block::CodeBlock {
+            content, syntax, ..
+        } => w.write_event(MuseEvent::CodeBlock {
+            content: Cow::Borrowed(content),
+            syntax: *syntax,
+        }),
+        Block::Blockquote {
+            children, syntax, ..
+        } => wrap(
+            w,
+            MuseEvent::StartBlockquote {
+                syntax: usable(*syntax, children),
+            },
+            children,
+            MuseEvent::EndBlockquote,
+        ),
+        Block::CenteredBlock {
+            children, syntax, ..
+        } => wrap(
+            w,
+            MuseEvent::StartCenteredBlock {
+                syntax: usable(*syntax, children),
+            },
+            children,
+            MuseEvent::EndCenteredBlock,
+        ),
+        Block::RightBlock {
+            children, syntax, ..
+        } => wrap(
+            w,
+            MuseEvent::StartRightBlock {
+                syntax: usable(*syntax, children),
+            },
+            children,
+            MuseEvent::EndRightBlock,
+        ),
+        Block::Region { kind, children, .. } => wrap(
+            w,
+            MuseEvent::StartRegion { kind: kind.clone() },
+            children,
+            MuseEvent::EndRegion,
+        ),
+        Block::List {
+            kind,
+            indent,
+            items,
+            ..
+        } => {
+            w.write_event(MuseEvent::StartList {
+                kind: *kind,
+                indent: *indent,
+            });
+            for item in items {
+                wrap(
+                    w,
+                    MuseEvent::StartListItem,
+                    &item.children,
+                    MuseEvent::EndListItem,
+                );
             }
-            ctx.write(" ");
-            build_inlines(inlines, ctx);
-            ctx.write("\n\n");
+            w.write_event(MuseEvent::EndList);
         }
-
-        Block::CodeBlock { content, .. } => {
-            ctx.write("<example>\n");
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("</example>\n\n");
-        }
-
-        Block::Blockquote { children, .. } => {
-            ctx.write("<quote>\n");
-            for child in children {
-                match child {
-                    Block::Paragraph { inlines, .. } => {
-                        build_inlines(inlines, ctx);
-                        ctx.write("\n");
-                    }
-                    other => build_block(other, ctx),
+        Block::DefinitionList { indent, items, .. } => {
+            w.write_event(MuseEvent::StartDefinitionList { indent: *indent });
+            for item in items {
+                span(
+                    w,
+                    MuseEvent::StartDefinitionTerm,
+                    &item.term,
+                    MuseEvent::EndDefinitionTerm,
+                );
+                for description in &item.descriptions {
+                    wrap(
+                        w,
+                        MuseEvent::StartDefinitionDesc,
+                        description,
+                        MuseEvent::EndDefinitionDesc,
+                    );
                 }
             }
-            ctx.write("</quote>\n\n");
+            w.write_event(MuseEvent::EndDefinitionList);
         }
-
-        Block::List { ordered, items, .. } => {
-            let mut num = 1;
-            for item_blocks in items {
-                if *ordered {
-                    ctx.write(&format!(" {}. ", num));
-                    num += 1;
-                } else {
-                    ctx.write(" - ");
-                }
-                for block in item_blocks {
-                    match block {
-                        Block::Paragraph { inlines, .. } => build_inlines(inlines, ctx),
-                        other => build_block(other, ctx),
-                    }
-                }
-                ctx.write("\n");
+        Block::HorizontalRule { .. } => w.write_event(MuseEvent::HorizontalRule),
+        Block::PageBreak { .. } => w.write_event(MuseEvent::PageBreak),
+        Block::Verse { lines, syntax, .. } => {
+            w.write_event(MuseEvent::StartVerse {
+                syntax: match lines[..] {
+                    [] => VerseSyntax::Tag,
+                    _ => *syntax,
+                },
+            });
+            for line in lines {
+                span(
+                    w,
+                    MuseEvent::StartVerseLine {
+                        indent: line.indent,
+                    },
+                    &line.inlines,
+                    MuseEvent::EndVerseLine,
+                );
             }
-            ctx.write("\n");
+            w.write_event(MuseEvent::EndVerse);
         }
-
-        Block::DefinitionList { items, .. } => {
-            for (term_inlines, desc_blocks) in items {
-                build_inlines(term_inlines, ctx);
-                ctx.write(" :: ");
-                for block in desc_blocks {
-                    match block {
-                        Block::Paragraph { inlines, .. } => build_inlines(inlines, ctx),
-                        other => build_block(other, ctx),
-                    }
-                }
-                ctx.write("\n");
-            }
-            ctx.write("\n");
-        }
-
-        Block::HorizontalRule { .. } => {
-            ctx.write("----\n\n");
-        }
-
-        Block::Verse { children, .. } => {
-            ctx.write("<verse>\n");
-            for child in children {
-                match child {
-                    Block::Paragraph { inlines, .. } => {
-                        build_inlines(inlines, ctx);
-                        ctx.write("\n");
-                    }
-                    other => build_block(other, ctx),
-                }
-            }
-            ctx.write("</verse>\n\n");
-        }
-
-        Block::CenteredBlock { children, .. } => {
-            ctx.write("<center>\n");
-            for child in children {
-                match child {
-                    Block::Paragraph { inlines, .. } => {
-                        build_inlines(inlines, ctx);
-                        ctx.write("\n");
-                    }
-                    other => build_block(other, ctx),
-                }
-            }
-            ctx.write("</center>\n\n");
-        }
-
-        Block::RightBlock { children, .. } => {
-            ctx.write("<right>\n");
-            for child in children {
-                match child {
-                    Block::Paragraph { inlines, .. } => {
-                        build_inlines(inlines, ctx);
-                        ctx.write("\n");
-                    }
-                    other => build_block(other, ctx),
-                }
-            }
-            ctx.write("</right>\n\n");
-        }
-
-        Block::LiteralBlock { content, .. } => {
-            ctx.write("<literal>\n");
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("</literal>\n\n");
-        }
-
-        Block::SrcBlock { lang, content, .. } => {
-            if let Some(lang) = lang {
-                ctx.write(&format!("<src lang=\"{}\">\n", lang));
-            } else {
-                ctx.write("<src>\n");
-            }
-            ctx.write(content);
-            if !content.ends_with('\n') {
-                ctx.write("\n");
-            }
-            ctx.write("</src>\n\n");
-        }
-
-        Block::Comment { content, .. } => {
-            ctx.write(";; ");
-            ctx.write(content);
-            ctx.write("\n\n");
-        }
-
+        Block::LiteralBlock {
+            style,
+            exact,
+            content,
+            ..
+        } => w.write_event(MuseEvent::LiteralBlock {
+            style: borrowed(style),
+            exact: *exact,
+            content: Cow::Borrowed(content),
+        }),
+        Block::SrcBlock { lang, content, .. } => w.write_event(MuseEvent::SrcBlock {
+            lang: borrowed(lang),
+            content: Cow::Borrowed(content),
+        }),
+        Block::Comment {
+            content, syntax, ..
+        } => w.write_event(MuseEvent::Comment {
+            content: Cow::Borrowed(content),
+            syntax: *syntax,
+        }),
+        Block::Evaluated { source, .. } => w.write_event(MuseEvent::EvaluatedBlock {
+            source: Cow::Borrowed(source),
+        }),
+        Block::GridTable { content, .. } => w.write_event(MuseEvent::GridTable {
+            content: Cow::Borrowed(content),
+        }),
         Block::Table { rows, .. } => {
+            w.write_event(MuseEvent::StartTable);
             for row in rows {
-                if row.header {
-                    ctx.write("|| ");
-                    for (i, cell) in row.cells.iter().enumerate() {
-                        if i > 0 {
-                            ctx.write(" || ");
-                        }
-                        build_inlines(cell, ctx);
-                    }
-                    ctx.write(" ||");
-                } else {
-                    ctx.write("| ");
-                    for (i, cell) in row.cells.iter().enumerate() {
-                        if i > 0 {
-                            ctx.write(" | ");
-                        }
-                        build_inlines(cell, ctx);
-                    }
-                    ctx.write(" |");
+                w.write_event(MuseEvent::StartTableRow {
+                    kind: row.kind.clone(),
+                });
+                for cell in &row.cells {
+                    span(
+                        w,
+                        MuseEvent::StartTableCell,
+                        &cell.inlines,
+                        MuseEvent::EndTableCell,
+                    );
                 }
-                ctx.write("\n");
+                w.write_event(MuseEvent::EndTableRow);
             }
-            ctx.write("\n");
+            w.write_event(MuseEvent::EndTable);
         }
-
-        Block::FootnoteDef { label, content, .. } => {
-            ctx.write("[");
-            ctx.write(label);
-            ctx.write("] ");
-            build_inlines(content, ctx);
-            ctx.write("\n\n");
-        }
+        Block::FootnoteDef {
+            label,
+            secondary,
+            children,
+            ..
+        } => wrap(
+            w,
+            MuseEvent::StartFootnoteDef {
+                label: Cow::Borrowed(label),
+                secondary: *secondary,
+            },
+            children,
+            MuseEvent::EndFootnoteDef,
+        ),
     }
 }
 
-fn build_inlines(inlines: &[Inline], ctx: &mut BuildContext) {
-    for inline in inlines {
-        build_inline(inline, ctx);
+fn inlines(w: &mut Out, list: &[Inline]) {
+    for i in list {
+        inline(w, i);
     }
 }
 
-fn build_inline(inline: &Inline, ctx: &mut BuildContext) {
-    match inline {
-        Inline::Text(s, _) => ctx.write(s),
-
-        Inline::Bold(children, _) => {
-            ctx.write("**");
-            build_inlines(children, ctx);
-            ctx.write("**");
-        }
-
-        Inline::Italic(children, _) => {
-            ctx.write("*");
-            build_inlines(children, ctx);
-            ctx.write("*");
-        }
-
-        Inline::Code(s, _) => {
-            ctx.write("=");
-            ctx.write(s);
-            ctx.write("=");
-        }
-
-        Inline::Link { url, children, .. } => {
-            ctx.write("[[");
-            ctx.write(url);
-            ctx.write("][");
-            build_inlines(children, ctx);
-            ctx.write("]]");
-        }
-
-        Inline::Underline(children, _) => {
-            ctx.write("_");
-            build_inlines(children, ctx);
-            ctx.write("_");
-        }
-
-        Inline::Strikethrough(children, _) => {
-            ctx.write("~~");
-            build_inlines(children, ctx);
-            ctx.write("~~");
-        }
-
-        Inline::Superscript(children, _) => {
-            ctx.write("^");
-            build_inlines(children, ctx);
-            ctx.write("^");
-        }
-
-        Inline::Subscript(children, _) => {
-            ctx.write("<sub>");
-            build_inlines(children, ctx);
-            ctx.write("</sub>");
-        }
-
-        Inline::FootnoteRef { label, .. } => {
-            ctx.write("[");
-            ctx.write(label);
-            ctx.write("]");
-        }
-
-        Inline::LineBreak(_) => {
-            ctx.write("<br>");
-        }
-
-        Inline::Anchor { name, .. } => {
-            ctx.write("<anchor ");
-            ctx.write(name);
-            ctx.write(">");
-        }
-
-        Inline::Image { src, alt, .. } => {
-            ctx.write("[[");
-            ctx.write(src);
-            if let Some(alt_text) = alt {
-                ctx.write("][");
-                ctx.write(alt_text);
-            }
-            ctx.write("]]");
-        }
+fn inline(w: &mut Out, i: &Inline) {
+    match i {
+        Inline::Text(s, _) => w.write_event(MuseEvent::Text(Cow::Borrowed(s))),
+        Inline::SoftBreak(_) => w.write_event(MuseEvent::SoftBreak),
+        Inline::NonBreakingSpace(_) => w.write_event(MuseEvent::NonBreakingSpace),
+        Inline::LineBreak(_) => w.write_event(MuseEvent::LineBreak),
+        Inline::Bold(children, syntax, _) => span(
+            w,
+            MuseEvent::StartBold { syntax: *syntax },
+            children,
+            MuseEvent::EndBold,
+        ),
+        Inline::Italic(children, syntax, _) => span(
+            w,
+            MuseEvent::StartItalic { syntax: *syntax },
+            children,
+            MuseEvent::EndItalic,
+        ),
+        Inline::Underline(children, _) => span(
+            w,
+            MuseEvent::StartUnderline,
+            children,
+            MuseEvent::EndUnderline,
+        ),
+        Inline::Strikethrough(children, _) => span(
+            w,
+            MuseEvent::StartStrikethrough,
+            children,
+            MuseEvent::EndStrikethrough,
+        ),
+        Inline::Superscript(children, _) => span(
+            w,
+            MuseEvent::StartSuperscript,
+            children,
+            MuseEvent::EndSuperscript,
+        ),
+        Inline::Subscript(children, _) => span(
+            w,
+            MuseEvent::StartSubscript,
+            children,
+            MuseEvent::EndSubscript,
+        ),
+        Inline::Span { kind, children, .. } => span(
+            w,
+            MuseEvent::StartSpan { kind: kind.clone() },
+            children,
+            MuseEvent::EndSpan,
+        ),
+        Inline::Link { url, children, .. } => span(
+            w,
+            MuseEvent::StartLink {
+                url: Cow::Borrowed(url),
+            },
+            children,
+            MuseEvent::EndLink,
+        ),
+        Inline::Image {
+            src,
+            options,
+            children,
+            ..
+        } => span(
+            w,
+            MuseEvent::StartImage {
+                src: Cow::Borrowed(src),
+                options: borrowed(options),
+            },
+            children,
+            MuseEvent::EndImage,
+        ),
+        Inline::Code(s, syntax, _) => w.write_event(MuseEvent::Code {
+            content: Cow::Borrowed(s),
+            syntax: *syntax,
+        }),
+        Inline::FootnoteRef {
+            label, secondary, ..
+        } => w.write_event(MuseEvent::FootnoteRef {
+            label: Cow::Borrowed(label),
+            secondary: *secondary,
+        }),
+        Inline::Anchor { name, .. } => w.write_event(MuseEvent::Anchor {
+            name: Cow::Borrowed(name),
+        }),
+        Inline::Ruby { base, text, .. } => w.write_event(MuseEvent::Ruby {
+            base: Cow::Borrowed(base),
+            text: Cow::Borrowed(text),
+        }),
+        Inline::Math(s, _) => w.write_event(MuseEvent::Math(Cow::Borrowed(s))),
+        Inline::Literal {
+            style,
+            exact,
+            content,
+            ..
+        } => w.write_event(MuseEvent::Literal {
+            style: borrowed(style),
+            exact: *exact,
+            content: Cow::Borrowed(content),
+        }),
+        Inline::Evaluated { source, .. } => w.write_event(MuseEvent::Evaluated {
+            source: Cow::Borrowed(source),
+        }),
+        Inline::Cite { kind, content, .. } => w.write_event(MuseEvent::Cite {
+            kind: borrowed(kind),
+            content: Cow::Borrowed(content),
+        }),
     }
 }

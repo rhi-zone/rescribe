@@ -1,0 +1,8 @@
+{
+  "description": "Braces and backslashes in \\bin data are data",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "rtf:raw": "{\\pict\\pngblip 7d7b5c78}" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "b" } }
+  ]
+}

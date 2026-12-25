@@ -1,0 +1,7 @@
+{
+  "description": "<example> block keeps relative indentation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "  two\n\nzero" } }
+  ]
+}

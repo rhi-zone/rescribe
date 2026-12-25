@@ -1,0 +1,8 @@
+{
+  "description": "The !! that leaves a heading out of the TOC may come after a space",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "twiki:no-toc": true }, "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Title" } }
+  ]
+}

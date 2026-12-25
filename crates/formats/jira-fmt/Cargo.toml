@@ -7,12 +7,12 @@ repository.workspace = true
 description = "Jira wiki markup parser, AST, and builder — no rescribe dependency"
 
 [features]
-default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
+default = ["read", "write"]
 reader-ast = []
-reader-streaming = ["reader-ast"]
+reader-streaming = []
 reader-batch = []
 writer-streaming = []
-writer-builder = ["reader-ast", "writer-streaming"]
+writer-builder = ["writer-streaming"]
 # Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]
@@ -32,3 +32,8 @@ criterion.workspace = true
 [[bench]]
 name = "jira_bench"
 harness = false
+required-features = ["read", "write"]
+
+[[test]]
+name = "pandoc_harness"
+required-features = ["read", "write"]

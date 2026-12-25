@@ -1,0 +1,12 @@
+{
+  "description": "{aside}, {blurb} and {blockquote} blocks run to their closing line and can have attributes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "aside" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "list" },
+    { "path": "/1", "kind": "div", "props": { "class": "blurb", "classes": "tip" } },
+    { "path": "/2", "kind": "blockquote" },
+    { "path": "/2/0/0", "kind": "text", "props": { "content": "Three" } }
+  ]
+}

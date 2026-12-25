@@ -4,106 +4,278 @@
 //! to and from rescribe's `Document` IR. Supports common TEI P5 elements
 //! used in digital humanities. This module only ever calls into
 //! `crate::parse`/`crate::emit`/`crate::emit_fragment` — it never tokenizes,
-//! parses, or emits TEI/XML bytes itself (per CLAUDE.md's "The `rescribe`
-//! feature module must never contain parsing or writing logic" rule).
+//! parses, or emits TEI/XML bytes itself.
 
 #[cfg(all(feature = "reader-ast", feature = "rescribe"))]
 pub mod read {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
-    use crate::{Node as TNode, TeiDoc};
+    use crate::{AttrPart, AttrValue, Node as TNode};
 
     use rescribe_core::{
         ConversionResult, Document, FidelityWarning, Node, ParseError, PropValue, Properties,
         Severity, WarningKind,
     };
-    use rescribe_format_api::Parse as _;
     use rescribe_std::{node, prop};
 
     /// Parse TEI XML into a document.
     pub fn parse(input: &str) -> Result<ConversionResult<Document>, ParseError> {
-        let (doc, diagnostics) = TeiDoc::parse(input.as_bytes());
+        Ok(translate(crate::parse_str(input)))
+    }
 
-        let mut warnings: Vec<FidelityWarning> = diagnostics
+    /// Parse TEI XML that isn't decoded yet, in the encoding that it declares.
+    pub fn parse_bytes(input: &[u8]) -> Result<ConversionResult<Document>, ParseError> {
+        Ok(translate(crate::parse::parse(input)))
+    }
+
+    fn translate(
+        (doc, diagnostics): (crate::TeiDoc, Vec<crate::Diagnostic>),
+    ) -> ConversionResult<Document> {
+        let warnings = diagnostics
             .into_iter()
             .map(|d| {
+                let severity = match d.code {
+                    "tei::undeclared-entity" | "tei::attribute-declarations" => Severity::Minor,
+                    _ => Severity::Major,
+                };
                 FidelityWarning::new(
-                    Severity::Major,
+                    severity,
                     WarningKind::FeatureLost("xml-parse-error".to_string()),
                     format!("TEI XML parse error: {}", d.message),
                 )
             })
             .collect();
+        let mut cx = Context {
+            metadata: Properties::new(),
+            warnings,
+            entity_text: 0,
+        };
 
-        let mut metadata = Properties::new();
         let mut children = Vec::new();
+        let (mut prolog, mut epilog) = (String::new(), String::new());
+        let mut root_seen = false;
         for top in &doc.nodes {
-            if let TNode::Element {
-                name,
-                attrs,
-                children: kids,
-                ..
-            } = top
-            {
-                let converted =
-                    convert_children(kids, name, false, false, &mut metadata, &mut warnings);
-                match convert_element(name, attrs, converted.clone(), None) {
-                    Some(node) => children.push(node),
-                    None => {
-                        // The root `<TEI>` element itself carries no rescribe-
-                        // level semantics; pass its children through rather than
-                        // dropping them.
-                        children.extend(converted);
+            match top {
+                TNode::Element { .. } => {
+                    root_seen = true;
+                    children.extend(convert_children(
+                        std::slice::from_ref(top),
+                        Scope::ROOT,
+                        &mut cx,
+                    ));
+                }
+                // Another one is ignored, which the parser has diagnosed.
+                TNode::Doctype { content, .. } => {
+                    if !root_seen && !cx.metadata.contains("tei:doctype") {
+                        cx.metadata.set("tei:doctype", content.clone());
                     }
                 }
+                // Misplaced content, which the parser has diagnosed.
+                TNode::Text { .. } | TNode::Cdata { .. } | TNode::EntityRef { .. } => {
+                    let text = match top {
+                        TNode::EntityRef {
+                            name,
+                            replacement: None,
+                            ..
+                        } => format!("&{name};"),
+                        _ => top.text_content(),
+                    };
+                    if !is_blank(&text) {
+                        children.push(
+                            Node::new(node::PARAGRAPH)
+                                .child(Node::new(node::TEXT).prop(prop::CONTENT, text)),
+                        );
+                    }
+                }
+                TNode::Comment { .. } | TNode::ProcessingInstruction { .. } | TNode::Raw { .. } => {
+                    let out = if root_seen { &mut epilog } else { &mut prolog };
+                    out.push_str(&raw_xml(std::slice::from_ref(top)));
+                }
             }
-            // Leading/trailing Comment/PI/Doctype/whitespace-Text at the very
-            // top level (outside the root element) carry no IR meaning and have
-            // no cross-format equivalent to model; TEI documents otherwise
-            // consist of exactly one root `<TEI>` element.
+        }
+        for (key, xml) in [("tei:prolog", prolog), ("tei:epilog", epilog)] {
+            if !xml.is_empty() {
+                cx.metadata.set(key, xml);
+            }
         }
 
         let document = Document {
             content: Node::new(node::DOCUMENT).children(children),
             resources: Default::default(),
-            metadata,
+            metadata: cx.metadata,
             source: None,
         };
-
-        Ok(ConversionResult::with_warnings(document, warnings))
+        ConversionResult::with_warnings(document, cx.warnings)
     }
 
-    /// Convert a slice of TEI child nodes into rescribe IR nodes, discarding
-    /// nodes that only exist to be unwrapped (e.g. `<teiHeader>`/`<fileDesc>`,
-    /// which are consumed for metadata) and passing through "structural"
-    /// wrapper elements (like `<text>`/`<body>`) as their own children.
-    ///
-    /// `in_header` is true when `parent_name` is `<teiHeader>` itself or a
-    /// descendant of it (threaded down through the recursion below) — i.e.
-    /// whether the *children* of `parent_name` are teiHeader content that will
-    /// end up consumed by [`extract_metadata`] rather than surviving as document
-    /// content nodes.
-    ///
-    /// `in_biblio` is true when `parent_name` is a bibliographic reference
-    /// container (`<biblStruct>`/`<bibl>` — see [`is_biblio_container`] — or a
-    /// descendant of one that is itself a structural pass-through wrapper, see
-    /// [`is_biblio_field_wrapper`]) — i.e. whether the *children* of
-    /// `parent_name` are citation sub-fields that should be dispatched through
-    /// [`convert_biblio_field`] (producing `bibliography_field` nodes, or a
-    /// nested `bibliography_entry` for `<monogr>`/`<series>`) rather than the
-    /// generic [`convert_element`]. Mirrors the `in_header` threading above and
-    /// the identical pattern used for `rescribe-read-jats`'s `in_biblio`
-    /// (`060c0858d5`).
-    fn convert_children(
-        children: &[TNode],
-        parent_name: &str,
+    /// The metadata that [`parse`] finds in a `<teiHeader>`, given the document's doctype.
+    pub(super) fn header_metadata(header: &str, doctype: Option<&str>) -> Properties {
+        let doctype = doctype.map_or(String::new(), |content| format!("<!DOCTYPE {content}>"));
+        translate(crate::parse_str(&(doctype + header)))
+            .value
+            .metadata
+    }
+
+    type Attrs = [(String, AttrValue<'static>)];
+
+    /// What is collected while the tree is walked.
+    struct Context {
+        metadata: Properties,
+        warnings: Vec<FidelityWarning>,
+        /// Length of the entity replacements copied so far.
+        entity_text: usize,
+    }
+
+    /// Limits [`Context::entity_text`]: many references to one long entity could stand for more
+    /// text than fits in memory.
+    const MAX_ENTITY_TEXT: usize = 1 << 24;
+
+    /// Elements nested deeper than this are kept as raw XML, since both this translation and
+    /// `Document` itself recurse.
+    const MAX_DEPTH: usize = 128;
+
+    /// What the nodes being converted are inside of.
+    #[derive(Clone, Copy)]
+    struct Scope<'a> {
+        /// The parent element's name; empty at the top.
+        parent: &'a str,
+        depth: usize,
+        /// In `<teiHeader>`, whose content goes to the metadata, and not already in an element of
+        /// it that is captured as raw XML.
         in_header: bool,
+        /// In a bibliographic reference, whose children are the fields of the citation rather
+        /// than document content.
         in_biblio: bool,
-        metadata: &mut Properties,
-        warnings: &mut Vec<FidelityWarning>,
-    ) -> Vec<Node> {
+    }
+
+    impl Scope<'_> {
+        const ROOT: Scope<'static> = Scope {
+            parent: "",
+            depth: 0,
+            in_header: false,
+            in_biblio: false,
+        };
+
+        fn inside<'a>(&self, name: &'a str) -> Scope<'a> {
+            Scope {
+                parent: name,
+                depth: self.depth + 1,
+                in_header: name == "teiHeader" || self.in_header && is_header_wrapper(name),
+                in_biblio: if self.in_biblio {
+                    is_biblio_field_wrapper(name)
+                } else {
+                    is_biblio_container(name, self.parent)
+                },
+            }
+        }
+    }
+
+    fn is_blank(text: &str) -> bool {
+        text.bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    }
+
+    /// Elements that can't contain text, so that white space in them only lays out the source.
+    fn has_element_content(name: &str) -> bool {
+        is_header_wrapper(name)
+            || is_biblio_field_wrapper(name)
+            || matches!(
+                name,
+                "TEI"
+                    | "teiHeader"
+                    | "text"
+                    | "body"
+                    | "front"
+                    | "back"
+                    | "group"
+                    | "floatingText"
+                    | "div"
+                    | "div1"
+                    | "div2"
+                    | "div3"
+                    | "div4"
+                    | "div5"
+                    | "div6"
+                    | "div7"
+                    | "list"
+                    | "table"
+                    | "row"
+                    | "lg"
+                    | "figure"
+                    | "castList"
+                    | "castGroup"
+                    | "sp"
+                    | "cit"
+                    | "choice"
+                    | "subst"
+                    | "app"
+                    | "epigraph"
+                    | "argument"
+                    | "postscript"
+                    | "listBibl"
+                    | "biblStruct"
+                    | "keywords"
+                    | "respStmt"
+                    | "titlePage"
+                    | "docTitle"
+                    | "msDesc"
+                    | "msIdentifier"
+                    | "physDesc"
+            )
+    }
+
+    /// Whether the blank text at `index` is content rather than laying out the source.
+    fn is_significant_space(siblings: &[TNode], index: usize, parent: &str) -> bool {
+        if matches!(parent, "eg" | "code") {
+            return true;
+        }
+        let is_inline = |node: &TNode| node.name().is_none_or(|name| !is_block_element(name));
+        let before = index.checked_sub(1).and_then(|i| siblings.get(i));
+        let after = siblings.get(index + 1);
+        !has_element_content(parent)
+            && match (before, after) {
+                // As in `<c> </c>`.
+                (None, None) => true,
+                (Some(before), Some(after)) => is_inline(before) && is_inline(after),
+                // White space around all that a paragraph contains separates nothing, but around
+                // what an inline element contains it can separate that from what is outside.
+                (Some(node), None) | (None, Some(node)) => {
+                    !is_block_element(parent) && is_inline(node)
+                }
+            }
+    }
+
+    fn flush_text(text: &mut String, out: &mut Vec<Node>) {
+        if !text.is_empty() {
+            out.push(Node::new(node::TEXT).prop(prop::CONTENT, std::mem::take(text)));
+        }
+    }
+
+    fn raw_xml(nodes: &[TNode]) -> String {
+        String::from_utf8_lossy(&crate::emit_fragment(nodes)).into_owned()
+    }
+
+    fn convert_children(children: &[TNode], scope: Scope<'_>, cx: &mut Context) -> Vec<Node> {
         let mut out = Vec::new();
-        for child in children {
+        let mut text = String::new();
+        for (i, child) in children.iter().enumerate() {
+            match child {
+                TNode::Text { content, .. } => {
+                    if !is_blank(content) || is_significant_space(children, i, scope.parent) {
+                        text.push_str(content);
+                    }
+                    continue;
+                }
+                TNode::EntityRef {
+                    replacement: Some(replacement),
+                    ..
+                } if cx.entity_text + replacement.len() <= MAX_ENTITY_TEXT => {
+                    cx.entity_text += replacement.len();
+                    text.push_str(replacement);
+                    continue;
+                }
+                _ => flush_text(&mut text, &mut out),
+            }
             match child {
                 TNode::Element {
                     name,
@@ -111,173 +283,238 @@ pub mod read {
                     children: kids,
                     ..
                 } => {
-                    let child_in_header = in_header || name == "teiHeader";
-                    // Whether `name`'s own children should also be dispatched
-                    // through `convert_biblio_field`: if we're not in biblio
-                    // scope yet, entering it requires `name` itself to be a
-                    // reference container (`is_biblio_container` — `<bibl>`
-                    // only counts when directly inside `<listBibl>`, since a
-                    // bare `<bibl>` elsewhere in running prose — e.g. attributing
-                    // a `<cit>`'s quote — is a lightweight inline citation, not a
-                    // full bibliography entry; see the `int-cit-bibl` fixture);
-                    // if we're already inside one, scope only continues through
-                    // a structural pass-through wrapper (`is_biblio_field_wrapper`
-                    // — `<analytic>`/`<imprint>` splice their fields straight
-                    // into the entry, `<monogr>`/`<series>` become their own
-                    // nested entry) — everything else is a *leaf* field
-                    // (`<author>`, `<title>`, `<date>`, ...), whose own children
-                    // are ordinary markup-capable inline content, not further
-                    // sub-fields. Without this distinction, `<hi>` inside e.g.
-                    // a `<title>` would itself be mis-dispatched as a
-                    // raw-preserved "misc" field instead of a proper `emphasis`
-                    // node, silently flattening the markup it exists to
-                    // preserve.
-                    let child_in_biblio = if in_biblio {
-                        is_biblio_field_wrapper(name)
-                    } else {
-                        is_biblio_container(name, parent_name)
-                    };
-                    let converted_kids = convert_children(
-                        kids,
-                        name,
-                        child_in_header,
-                        child_in_biblio,
-                        metadata,
-                        warnings,
-                    );
-                    if in_biblio {
-                        // Inside a reference container, every child is a
-                        // bibliographic sub-field — dispatch through the
-                        // dedicated converter instead of the generic element
-                        // table, and splice its result(s) straight in (no
-                        // header-raw-capture logic applies here; see
-                        // `convert_biblio_field`).
+                    if scope.depth >= MAX_DEPTH {
+                        cx.warnings.push(FidelityWarning::new(
+                            Severity::Minor,
+                            WarningKind::Simplified("deep-nesting".to_string()),
+                            format!("<{name}> is nested too deeply; kept as raw XML"),
+                        ));
+                        out.push(
+                            Node::new(node::RAW_BLOCK)
+                                .prop(prop::FORMAT, "tei")
+                                .prop(prop::CONTENT, raw_xml(std::slice::from_ref(child))),
+                        );
+                        continue;
+                    }
+                    if name == "teiHeader" {
+                        keep_header(child, cx);
+                    }
+                    let converted_kids = convert_children(kids, scope.inside(name), cx);
+                    if scope.in_biblio {
+                        if matches!(name.as_str(), "analytic" | "imprint") {
+                            warn_dropped_attrs(name, attrs, &mut cx.warnings);
+                        }
                         out.extend(convert_biblio_field(name, attrs, converted_kids));
                         continue;
                     }
-                    let mut converted =
-                        convert_element(name, attrs, converted_kids.clone(), Some(parent_name));
-                    // Any teiHeader descendant this reader has no explicit
-                    // semantic mapping for (i.e. `convert_element` produced it
-                    // via its generic catch-all rather than a dedicated
-                    // author/editor/publisher/... arm — see
-                    // `is_modeled_header_field`) is about to be discarded as a
-                    // tree node and flattened into metadata by
-                    // `extract_metadata`. Rather than lose its internal
-                    // structure (`<msDesc>`'s msIdentifier/physDesc/etc.,
-                    // `<particDesc>`, `<projectDesc>`, or any other unmodeled
-                    // TEI header element), capture the whole subtree's original
-                    // XML verbatim (mirroring how `rescribe-read-html`
-                    // raw-preserves `<math>` via `html_fmt::emit_fragment`) so
-                    // the writer can splice it back byte-for-byte instead of
-                    // reconstructing a lossy approximation from flattened text.
-                    if in_header
-                        && !is_modeled_header_field(name)
-                        && let Some(node) = converted.take()
-                    {
-                        let raw =
-                            String::from_utf8(crate::emit_fragment(std::slice::from_ref(child)))
-                                .ok();
-                        converted = Some(match raw {
-                            Some(raw) => node.prop("tei:raw", raw),
-                            None => node,
-                        });
-                    }
-                    match converted {
-                        Some(node) => out.push(node),
-                        None => {
-                            if name == "teiHeader" {
-                                extract_metadata(&converted_kids, metadata, warnings);
-                            } else {
-                                // Pass-through wrapper element (e.g. `text`,
-                                // `body`, `front`, `back`, `fileDesc`,
-                                // `titleStmt`): splice its already converted
-                                // children directly into the parent.
-                                out.extend(converted_kids);
+                    match convert_element(name, attrs, converted_kids, scope.parent) {
+                        Ok(mut node) => {
+                            // Elements without a mapping of their own in the header, and markup
+                            // (such as MathML) in elements modeled as a plain string.
+                            if scope.in_header && !is_modeled_header_field(name) {
+                                node = node.prop("tei:raw", raw_xml(std::slice::from_ref(child)));
+                            } else if matches!(name.as_str(), "formula" | "eg" | "code")
+                                && kids.iter().any(|kid| !matches!(kid, TNode::Text { .. }))
+                            {
+                                node = node.prop("tei:raw", raw_xml(kids));
                             }
+                            out.push(node);
                         }
-                    }
-                }
-                TNode::Text { content, .. } => {
-                    if !content.trim().is_empty() {
-                        out.push(Node::new(node::TEXT).prop(prop::CONTENT, content.clone()));
+                        Err(kids) if name == "teiHeader" => {
+                            extract_metadata(&kids, &mut cx.metadata);
+                        }
+                        Err(mut kids) => {
+                            let is_part = matches!(name.as_str(), "front" | "back");
+                            // `<TEI>` is at depth 0, its `<text>` at 1.
+                            let is_outer = matches!(
+                                (scope.depth, name.as_str()),
+                                (0, "TEI") | (1, "text") | (2, "body")
+                            ) || scope.depth == 2 && is_part && !kids.is_empty();
+                            if is_outer {
+                                keep_attrs(name, attrs, cx);
+                            } else if !scope.in_header {
+                                warn_dropped_attrs(name, attrs, &mut cx.warnings);
+                            }
+                            if is_outer && is_part {
+                                for kid in &mut kids {
+                                    kid.props.set("tei:part", name.clone());
+                                }
+                            } else if is_part {
+                                cx.warnings.push(FidelityWarning::new(
+                                    Severity::Minor,
+                                    WarningKind::Simplified(format!("tei:{name}")),
+                                    format!("<{name}> was merged into the body"),
+                                ));
+                            }
+                            out.extend(kids);
+                        }
                     }
                 }
                 TNode::Cdata { content, .. } => {
                     out.push(Node::new(node::TEXT).prop(prop::CONTENT, content.clone()));
                 }
-                TNode::EntityRef { name, .. } => {
-                    // Named entity the DTD defines but we cannot resolve
-                    // without it — raw-preserve verbatim rather than drop.
+                TNode::EntityRef {
+                    name, replacement, ..
+                } => {
+                    if replacement.is_some() {
+                        cx.warnings.push(FidelityWarning::new(
+                            Severity::Major,
+                            WarningKind::Simplified("entity".to_string()),
+                            format!("`&{name};` was kept as a reference: too much entity text"),
+                        ));
+                    }
                     out.push(
                         Node::new(node::RAW_INLINE)
+                            .prop(prop::FORMAT, "tei")
                             .prop(prop::CONTENT, format!("&{name};"))
                             .prop("tei:entity", name.clone()),
                     );
                 }
-                TNode::Comment { .. }
-                | TNode::ProcessingInstruction { .. }
-                | TNode::Doctype { .. } => {
-                    // No cross-format meaning and no natural IR raw-block slot
-                    // inside inline/block flow content; TEI's own semantic
-                    // model has no equivalent for a bare PI/comment here.
-                    warnings.push(FidelityWarning::new(
-                        Severity::Minor,
-                        WarningKind::FeatureLost("comment-or-pi".to_string()),
-                        format!("dropped non-content TEI node inside <{parent_name}>"),
-                    ));
+                // What is in the header is kept with it.
+                TNode::Comment { .. } | TNode::ProcessingInstruction { .. } if scope.in_header => {}
+                TNode::Comment { .. } | TNode::ProcessingInstruction { .. } => {
+                    // The writer puts inline nodes in paragraphs.
+                    let kind = if scope.parent.is_empty() || has_element_content(scope.parent) {
+                        node::RAW_BLOCK
+                    } else {
+                        node::RAW_INLINE
+                    };
+                    out.push(
+                        Node::new(kind)
+                            .prop(prop::FORMAT, "tei")
+                            .prop(prop::CONTENT, raw_xml(std::slice::from_ref(child))),
+                    );
                 }
-                TNode::Raw { content, .. } => {
-                    // `TNode::Raw` is never produced by `tei_fmt::parse` itself
-                    // (see its doc comment) — it only exists for downstream
-                    // consumers to construct directly. This arm exists purely
-                    // so the match stays exhaustive; raw-preserve the content
-                    // verbatim rather than drop it if a `TeiDoc` containing one
-                    // is ever fed through this reader.
-                    out.push(Node::new(node::RAW_BLOCK).prop(prop::CONTENT, content.clone()));
-                }
+                TNode::Doctype { .. } => cx.warnings.push(FidelityWarning::new(
+                    Severity::Minor,
+                    WarningKind::FeatureLost("doctype".to_string()),
+                    format!("dropped a misplaced doctype inside <{}>", scope.parent),
+                )),
+                TNode::Raw { content, .. } => out.push(
+                    Node::new(node::RAW_BLOCK)
+                        .prop(prop::FORMAT, "tei")
+                        .prop(prop::CONTENT, content.clone()),
+                ),
+                TNode::Text { .. } => {}
             }
         }
+        flush_text(&mut text, &mut out);
         out
     }
 
-    fn get_attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    /// Keep a document's `<teiHeader>` as it is, for the writer.
+    fn keep_header(header: &TNode, cx: &mut Context) {
+        if cx.metadata.contains("tei:header") {
+            cx.warnings.push(FidelityWarning::new(
+                Severity::Major,
+                WarningKind::Simplified("tei:teiHeader".to_string()),
+                "another <teiHeader> was merged into the document's metadata",
+            ));
+        } else {
+            let xml = raw_xml(std::slice::from_ref(header));
+            cx.metadata.set("tei:header", xml);
+        }
+    }
+
+    /// Keep the attributes of an element that the writer always writes, such as `<TEI>`.
+    fn keep_attrs(name: &str, attrs: &Attrs, cx: &mut Context) {
+        for attr in attrs {
+            let (attr_name, value) = attr;
+            let key = format!("tei:{name}/@{attr_name}");
+            if cx.metadata.contains(&key) {
+                warn_dropped_attrs(name, std::slice::from_ref(attr), &mut cx.warnings);
+            } else if key != "tei:TEI/@xmlns" || value.as_str() != "http://www.tei-c.org/ns/1.0" {
+                cx.metadata.set(key, attr_prop(value));
+            }
+        }
+    }
+
+    /// An attribute's value as a string, or as a list of its parts if it has entity references: a
+    /// string for text, and for a reference a map with the `entity`'s name and, if known, its
+    /// `text`.
+    fn attr_prop(value: &AttrValue<'_>) -> PropValue {
+        if !value.has_entity_refs() {
+            return PropValue::String(value.as_str().to_string());
+        }
+        let part = |part| match part {
+            AttrPart::Text(text) => PropValue::String(text.to_string()),
+            AttrPart::EntityRef { name, replacement } => {
+                let mut map = HashMap::new();
+                map.insert("entity".to_string(), PropValue::String(name.to_string()));
+                if let Some(text) = replacement {
+                    map.insert("text".to_string(), PropValue::String(text.to_string()));
+                }
+                PropValue::Map(map)
+            }
+        };
+        PropValue::List(value.parts().map(part).collect())
+    }
+
+    fn warn_dropped_attrs(name: &str, attrs: &Attrs, warnings: &mut Vec<FidelityWarning>) {
+        for (attr, _) in attrs {
+            warnings.push(FidelityWarning::new(
+                Severity::Minor,
+                WarningKind::UnsupportedProperty(format!("tei:{name}/@{attr}")),
+                format!("attribute `{attr}` of <{name}> has no place in the document model"),
+            ));
+        }
+    }
+
+    fn get_attr<'a>(attrs: &'a Attrs, key: &str) -> Option<&'a str> {
         attrs
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
 
-    /// Attach the generic TEI attributes that apply to (almost) any element —
-    /// `xml:id`, `n`, `xml:lang`, `corresp`, and `sameAs` — as properties, if
-    /// present.
-    ///
-    /// The pre-split reader captured `xml:id`/`n` into a `FrameAttrs` struct but
-    /// never actually read them back out when building IR nodes, so they were
-    /// parsed and then silently discarded on every element that carried them.
-    /// This closes that gap: `xml:id` becomes the standard `id` property (it is
-    /// rescribe's own identity-attribute prop, and TEI's `xml:id` is exactly
-    /// that construct), `xml:lang` becomes the standard `language` property,
-    /// and `n`/`corresp`/`sameAs` become `tei:n`/`tei:corresp`/`tei:same-as`
-    /// (TEI-specific linking/numbering attributes with no standard
-    /// cross-format equivalent).
-    fn attach_generic_attrs(mut node: Node, attrs: &[(String, String)]) -> Node {
-        if let Some(id) = get_attr(attrs, "xml:id") {
-            node = node.prop(prop::ID, id.to_string());
-        }
-        if let Some(n) = get_attr(attrs, "n") {
-            node = node.prop("tei:n", n.to_string());
-        }
-        if let Some(lang) = get_attr(attrs, "xml:lang") {
-            node = node.prop(prop::LANGUAGE, lang.to_string());
-        }
-        if let Some(corresp) = get_attr(attrs, "corresp") {
-            node = node.prop("tei:corresp", corresp.to_string());
-        }
-        if let Some(same_as) = get_attr(attrs, "sameAs") {
-            node = node.prop("tei:same-as", same_as.to_string());
+    /// Attach an element's attributes: `xml:id` and `xml:lang` as the standard properties, and
+    /// those `convert_element` gives no property of their own as `tei:attr:{name}`. A value with
+    /// entity references is in `tei:attr-parts:{name}` besides.
+    fn attach_attrs(element: &str, mut node: Node, attrs: &Attrs) -> Node {
+        for (name, value) in attrs {
+            if value.has_entity_refs() {
+                node = node.prop(format!("tei:attr-parts:{name}"), attr_prop(value));
+            }
+            let value = value.as_str();
+            let key = match name.as_str() {
+                "xml:id" => prop::ID.to_string(),
+                "xml:lang" => prop::LANGUAGE.to_string(),
+                "n" => "tei:n".to_string(),
+                "corresp" => "tei:corresp".to_string(),
+                "sameAs" => "tei:same-as".to_string(),
+                _ if is_modeled_attr(element, name, value) => continue,
+                _ => format!("tei:attr:{name}"),
+            };
+            node = node.prop(key, value);
         }
         node
+    }
+
+    /// Whether `convert_element` or `convert_biblio_field` keeps this attribute.
+    fn is_modeled_attr(element: &str, attr: &str, value: &str) -> bool {
+        match (element, attr) {
+            ("p" | "div" | "div1" | "div2" | "div3" | "div4" | "div5" | "div6", "rend") => {
+                align_from_rend(value).is_some()
+            }
+            ("list", "rend") => value == "numbered",
+            ("cell", "rend") => value == "header",
+            ("formula", "type") => value == "inline",
+            ("hi", "rend")
+            | ("list", "type")
+            | ("language", "ident")
+            | ("change" | "date", "when")
+            | ("gap", "reason" | "extent")
+            | ("space", "extent")
+            | ("num", "value")
+            | ("measure", "unit" | "quantity")
+            | ("milestone", "unit")
+            | ("title", "level")
+            | ("ref" | "ptr", "target")
+            | ("graphic", "url" | "width" | "height")
+            | ("cell", "cols" | "rows")
+            | ("note", "place" | "type") => true,
+            _ => false,
+        }
     }
 
     /// Map a `rend` value that denotes paragraph/heading alignment (as opposed
@@ -298,12 +535,10 @@ pub mod read {
     /// node kind but must still round-trip losslessly. Represented as a `span`
     /// tagged with the original element name (`tei:tag`) per the raw-
     /// preservation pattern — this is exactly what `span` exists for.
-    fn generic_span(name: &str, attrs: &[(String, String)], children: Vec<Node>) -> Node {
-        let mut n = Node::new(node::SPAN)
+    fn generic_span(name: &str, children: Vec<Node>) -> Node {
+        Node::new(node::SPAN)
             .prop("tei:tag", name.to_string())
-            .children(children);
-        n = attach_generic_attrs(n, attrs);
-        n
+            .children(children)
     }
 
     /// A generic block-level "wrapper" element: the block-level counterpart to
@@ -313,16 +548,14 @@ pub mod read {
     /// original element name (`tei:tag`) so the writer can re-emit the exact
     /// tag rather than `<p>`-wrapping a bare span, which would misrepresent an
     /// unrecognized block element as an inline one.
-    fn generic_div(name: &str, attrs: &[(String, String)], children: Vec<Node>) -> Node {
-        let mut n = Node::new(node::DIV)
+    fn generic_div(name: &str, children: Vec<Node>) -> Node {
+        Node::new(node::DIV)
             .prop("tei:tag", name.to_string())
-            .children(children);
-        n = attach_generic_attrs(n, attrs);
-        n
+            .children(children)
     }
 
     /// Known TEI block-level elements — the block-level counterpart to
-    /// `rescribe-read-html`'s `is_block_element` allow-list. Used only by the
+    /// html-fmt's `is_block_element` allow-list. Used only by the
     /// catch-all fallback in [`convert_element`] to decide whether an element
     /// name this reader doesn't specifically recognize should become a
     /// [`generic_div`] (block position) or a [`generic_span`] (inline
@@ -333,21 +566,6 @@ pub mod read {
     /// additional TEI P5 elements that are unambiguously block-shaped but have
     /// no dedicated IR mapping yet (front-matter and manuscript-description
     /// apparatus in particular).
-    ///
-    /// Verified 2026-07-27 against the TEI P5 Guidelines reference
-    /// (tei-c.org/release/doc/tei-p5-doc/en/html/ref-*.html and the
-    /// `model.*` content-model-class pages), mirroring the docbook-fmt pass
-    /// (see `abd6dd447d`). Every element already listed checked out against
-    /// its TEI model class (`model.pLike`, `model.inter`, `model.titlepagePart`,
-    /// `model.physDescPart`, `macro.specialPara`, etc. — all block-level);
-    /// `l` in particular was double-checked since it's also a legal `<p>`
-    /// child, but that just puts it in the same `model.inter`/`model.paraPart`
-    /// family as `list`/`table`/`quote`, not phrase-level. Three block-level
-    /// elements were missing and are added here: `objectDesc`/`supportDesc`
-    /// (`model.physDescPart`, siblings of the already-listed `additions`/
-    /// `accMat`) and `titlePart` (`model.titlepagePart`, sibling of the
-    /// already-listed `docTitle`/`docAuthor`/etc.). No fixtures exercised the
-    /// old (missing) shape for these three, so none needed updating.
     pub(crate) fn is_block_element(tag: &str) -> bool {
         matches!(
             tag,
@@ -445,16 +663,23 @@ pub mod read {
         )
     }
 
-    /// TEI header fields `convert_element` gives an explicit, dedicated
-    /// semantic mapping to — these are fully modeled in `Document::metadata`
-    /// (via `extract_metadata`'s per-tag match arms) and so must *not* be
-    /// raw-captured by `convert_children`'s teiHeader handling: their content
-    /// already round-trips through the semantic property it was extracted into,
-    /// and wrapping them in `tei:raw` on top would just duplicate that content.
-    ///
-    /// Every other teiHeader child element name falls to `convert_element`'s
-    /// generic catch-all (`generic_span`/`generic_div`) and gets raw-preserved
-    /// instead — see `convert_children`.
+    /// Parts of the header that only group others; their children are read one by one.
+    fn is_header_wrapper(name: &str) -> bool {
+        matches!(
+            name,
+            "fileDesc"
+                | "titleStmt"
+                | "publicationStmt"
+                | "sourceDesc"
+                | "profileDesc"
+                | "revisionDesc"
+                | "textClass"
+                | "langUsage"
+        )
+    }
+
+    /// Header elements that `extract_metadata` turns into metadata fields. The others are kept as
+    /// raw XML.
     fn is_modeled_header_field(name: &str) -> bool {
         matches!(
             name,
@@ -470,17 +695,14 @@ pub mod read {
         )
     }
 
-    /// Convert one TEI element (with its already-converted children) into a
-    /// rescribe node. Returns `None` for elements that either have no IR
-    /// representation of their own (pass-through wrappers) or are consumed for
-    /// side effects (metadata extraction) — see [`convert_children`] for how
-    /// those two cases are told apart.
+    /// Convert one TEI element, given its converted children. Gives the children back for an
+    /// element without a node of its own: a wrapper around other content.
     fn convert_element(
         name: &str,
-        attrs: &[(String, String)],
+        attrs: &Attrs,
         children: Vec<Node>,
-        parent: Option<&str>,
-    ) -> Option<Node> {
+        parent: &str,
+    ) -> Result<Node, Vec<Node>> {
         let rend = get_attr(attrs, "rend");
         let target = get_attr(attrs, "target");
         let url = get_attr(attrs, "url");
@@ -488,68 +710,59 @@ pub mod read {
 
         let node = match name {
             // Document structure
-            "TEI" | "text" | "body" | "front" | "back" => None, // Pass through
+            "TEI" | "text" | "body" | "front" | "back" => return Err(children),
             // Handled by the caller (`convert_children`) via `extract_metadata`.
-            "teiHeader" => None,
-            "fileDesc" | "titleStmt" | "publicationStmt" | "sourceDesc" | "profileDesc"
-            | "revisionDesc" | "textClass" | "langUsage" => None, // Pass through into teiHeader extraction
+            "teiHeader" => return Err(children),
+            _ if is_header_wrapper(name) => return Err(children),
 
             // teiHeader metadata leaves: tagged so `extract_metadata` can find
             // them regardless of which wrapper they were nested under.
-            "author" => Some(generic_span("author", attrs, children)),
-            "editor" => Some(generic_span("editor", attrs, children)),
-            "publisher" => Some(generic_span("publisher", attrs, children)),
-            "idno" => Some(generic_span("idno", attrs, children)),
+            "author" => Ok(generic_span("author", children)),
+            "editor" => Ok(generic_span("editor", children)),
+            "publisher" => Ok(generic_span("publisher", children)),
+            "idno" => Ok(generic_span("idno", children)),
             "language" => {
-                let mut n = generic_span("language", attrs, children);
+                let mut n = generic_span("language", children);
                 if let Some(ident) = get_attr(attrs, "ident") {
                     n = n.prop("tei:ident", ident.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
-            "abstract" => Some(generic_span("abstract", attrs, children)),
-            "keywords" => Some(generic_span("keywords", attrs, children)),
+            "abstract" => Ok(generic_span("abstract", children)),
+            "keywords" => Ok(generic_span("keywords", children)),
             "change" => {
-                let mut n = generic_span("change", attrs, children);
+                let mut n = generic_span("change", children);
                 if let Some(when) = get_attr(attrs, "when") {
                     n = n.prop("tei:when", when.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
-            // `encodingDesc`/`msDesc` (deeply nested TEI-specific
-            // sub-structures: classification declarations, manuscript
-            // description apparatus) have no dedicated semantic modeling here.
-            // They deliberately fall through to the generic catch-all at the
-            // bottom of this match — same as any other unrecognized teiHeader
-            // element — which produces the identical `generic_span`/
-            // `generic_div` node `convert_children` then raw-preserves (see
-            // `is_modeled_header_field`).
-
             // Divisions
             "div" | "div1" | "div2" | "div3" | "div4" | "div5" | "div6" => {
                 let mut n = Node::new(node::DIV).children(children);
+                if name != "div" {
+                    n = n.prop("tei:tag", name.to_string());
+                }
                 if let Some(align) = rend.and_then(align_from_rend) {
                     n = n.prop(prop::STYLE_ALIGN, align);
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Headings
             "head" => {
                 let level = match parent {
-                    Some("div1") | Some("div") => 1,
-                    Some("div2") => 2,
-                    Some("div3") => 3,
-                    Some("div4") => 4,
-                    Some("div5") => 5,
-                    Some("div6") => 6,
+                    "div1" | "div" => 1,
+                    "div2" => 2,
+                    "div3" => 3,
+                    "div4" => 4,
+                    "div5" => 5,
+                    "div6" => 6,
                     _ => 2,
                 };
-                Some(
-                    Node::new(node::HEADING)
-                        .prop(prop::LEVEL, level as i64)
-                        .children(children),
-                )
+                Ok(Node::new(node::HEADING)
+                    .prop(prop::LEVEL, level as i64)
+                    .children(children))
             }
 
             // Paragraphs
@@ -558,79 +771,53 @@ pub mod read {
                 if let Some(align) = rend.and_then(align_from_rend) {
                     n = n.prop(prop::STYLE_ALIGN, align);
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Anonymous block
-            "ab" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:tag", "ab")
-                    .children(children),
-            ),
+            "ab" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:tag", "ab")
+                .children(children)),
 
             // Drama / speech
-            "sp" => Some(
-                Node::new(node::DIV)
-                    .prop("tei:type", "sp")
-                    .children(children),
-            ),
-            "speaker" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "speaker")
-                    .children(children),
-            ),
-            "stage" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "stage")
-                    .children(children),
-            ),
-            "castList" => Some(
-                Node::new(node::LIST)
-                    .prop("tei:type", "castList")
-                    .children(children),
-            ),
-            "castItem" => Some(
-                Node::new(node::LIST_ITEM)
-                    .prop("tei:tag", "castItem")
-                    .children(children),
-            ),
+            "sp" => Ok(Node::new(node::DIV)
+                .prop("tei:type", "sp")
+                .children(children)),
+            "speaker" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "speaker")
+                .children(children)),
+            "stage" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "stage")
+                .children(children)),
+            "castList" => Ok(Node::new(node::LIST)
+                .prop("tei:type", "castList")
+                .children(children)),
+            "castItem" => Ok(Node::new(node::LIST_ITEM)
+                .prop("tei:tag", "castItem")
+                .children(children)),
 
             // Prefatory / documentary structure blocks
-            "epigraph" => Some(
-                Node::new(node::DIV)
-                    .prop("tei:type", "epigraph")
-                    .children(children),
-            ),
-            "argument" => Some(
-                Node::new(node::DIV)
-                    .prop("tei:type", "argument")
-                    .children(children),
-            ),
-            "byline" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "byline")
-                    .children(children),
-            ),
-            "dateline" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "dateline")
-                    .children(children),
-            ),
-            "salute" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "salute")
-                    .children(children),
-            ),
-            "signed" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "signed")
-                    .children(children),
-            ),
-            "trailer" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "trailer")
-                    .children(children),
-            ),
+            "epigraph" => Ok(Node::new(node::DIV)
+                .prop("tei:type", "epigraph")
+                .children(children)),
+            "argument" => Ok(Node::new(node::DIV)
+                .prop("tei:type", "argument")
+                .children(children)),
+            "byline" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "byline")
+                .children(children)),
+            "dateline" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "dateline")
+                .children(children)),
+            "salute" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "salute")
+                .children(children)),
+            "signed" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "signed")
+                .children(children)),
+            "trailer" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "trailer")
+                .children(children)),
             // Bibliography. `<listBibl>` is a bibliography container; its own
             // `<head>` (e.g. "References") is handled by the `"head"` arm above
             // like any other block's title, so by the time we get here
@@ -639,47 +826,47 @@ pub mod read {
             // was converted through `build_bibliography_entry` before reaching
             // here, via `convert_children`'s `in_biblio` threading — see
             // `is_biblio_container`).
-            "listBibl" => Some(Node::new(node::BIBLIOGRAPHY).children(children)),
+            "listBibl" => Ok(Node::new(node::BIBLIOGRAPHY).children(children)),
             // A `<biblStruct>` reached here always has `convert_children` having
             // already run over its own children with `in_biblio = true` (per
             // `is_biblio_container`, which admits `<biblStruct>` unconditionally
             // — unlike `<bibl>`, it has no other common use), so `children` is
             // already the fully-built field/nested-entry/date-marker list
             // `build_bibliography_entry` assembles.
-            "biblStruct" => Some(build_bibliography_entry("biblStruct", attrs, children)),
+            "biblStruct" => Ok(build_bibliography_entry("biblStruct", attrs, children)),
             // `<bibl>` is TEI's loose, mixed-content citation form — but it is
             // also legitimately used as a lightweight inline citation/
             // attribution *outside* a bibliography list (e.g. `<cit><quote>…
             // </quote><bibl>…</bibl></cit>` — see the `int-cit-bibl` fixture).
             // Only elevate it to a full `bibliography_entry` when it is a direct
             // child of `<listBibl>` (see `is_biblio_container`, which this arm
-            // must agree with exactly); anywhere else, keep the pre-existing
-            // raw-preserving `span` mapping.
+            // must agree with exactly); anywhere else, keep it a
+            // `span`.
             "bibl" => {
-                if parent == Some("listBibl") {
-                    Some(build_bibliography_entry("bibl", attrs, children))
+                if parent == "listBibl" {
+                    Ok(build_bibliography_entry("bibl", attrs, children))
                 } else {
-                    Some(generic_span("bibl", attrs, children))
+                    Ok(generic_span("bibl", children))
                 }
             }
 
             // Editorial intervention: empty (or near-empty) constructs.
             "gap" => {
-                let mut n = generic_span("gap", attrs, vec![]);
+                let mut n = generic_span("gap", children);
                 if let Some(reason) = get_attr(attrs, "reason") {
                     n = n.prop("tei:reason", reason.to_string());
                 }
                 if let Some(extent) = get_attr(attrs, "extent") {
                     n = n.prop("tei:extent", extent.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
             "space" => {
-                let mut n = generic_span("space", attrs, vec![]);
+                let mut n = generic_span("space", children);
                 if let Some(extent) = get_attr(attrs, "extent") {
                     n = n.prop("tei:extent", extent.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Lists
@@ -691,85 +878,83 @@ pub mod read {
                 if let Some(t) = type_attr {
                     n = n.prop("tei:type", t.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
-            "item" => Some(Node::new(node::LIST_ITEM).children(children)),
-            "label" if parent == Some("list") => Some(
-                Node::new(node::LIST_ITEM)
-                    .prop("tei:tag", "label")
-                    .children(children),
-            ),
+            "item" => Ok(Node::new(node::LIST_ITEM).children(children)),
+            "label" if parent == "list" => Ok(Node::new(node::LIST_ITEM)
+                .prop("tei:tag", "label")
+                .children(children)),
 
             // Glossary/definition lists (block form) vs. inline gloss span.
             "gloss" => {
                 if matches!(
                     parent,
-                    Some("body")
-                        | Some("div")
-                        | Some("div1")
-                        | Some("div2")
-                        | Some("div3")
-                        | Some("div4")
-                        | Some("div5")
-                        | Some("div6")
-                        | Some("front")
-                        | Some("back")
-                        | None
+                    "body"
+                        | "div"
+                        | "div1"
+                        | "div2"
+                        | "div3"
+                        | "div4"
+                        | "div5"
+                        | "div6"
+                        | "front"
+                        | "back"
+                        | ""
                 ) {
-                    Some(Node::new(node::DEFINITION_LIST).children(children))
+                    Ok(Node::new(node::DEFINITION_LIST).children(children))
                 } else {
-                    Some(generic_span("gloss", attrs, children))
+                    Ok(generic_span("gloss", children))
                 }
             }
-            "term" => Some(Node::new(node::DEFINITION_TERM).children(children)),
-            "def" | "desc" => Some(Node::new(node::DEFINITION_DESC).children(children)),
+            "term" => Ok(Node::new(node::DEFINITION_TERM).children(children)),
+            "def" => Ok(Node::new(node::DEFINITION_DESC).children(children)),
+            "desc" => Ok(Node::new(node::DEFINITION_DESC)
+                .prop("tei:tag", "desc")
+                .children(children)),
 
             // Block quote / cited quotation
-            "quote" | "cit" => Some(Node::new(node::BLOCKQUOTE).children(children)),
+            "quote" => Ok(Node::new(node::BLOCKQUOTE).children(children)),
+            "cit" => Ok(Node::new(node::BLOCKQUOTE)
+                .prop("tei:tag", "cit")
+                .children(children)),
 
             // Poetry/verse
-            "lg" => Some(
-                Node::new(node::DIV)
-                    .prop("tei:type", "verse")
-                    .children(children),
-            ),
-            "l" => Some(
-                Node::new(node::PARAGRAPH)
-                    .prop("tei:type", "line")
-                    .children(children),
-            ),
+            "lg" => Ok(Node::new(node::DIV)
+                .prop("tei:type", "verse")
+                .children(children)),
+            "l" => Ok(Node::new(node::PARAGRAPH)
+                .prop("tei:type", "line")
+                .children(children)),
 
             // Code: `<eg>` is a block-level example listing; `<code>` is an
             // inline (or short block) fragment of computer code.
             "eg" => {
                 let text = extract_text(&children);
-                Some(Node::new(node::CODE_BLOCK).prop(prop::CONTENT, text))
+                Ok(Node::new(node::CODE_BLOCK).prop(prop::CONTENT, text))
             }
             "code" => {
                 let text = extract_text(&children);
-                Some(Node::new(node::CODE).prop(prop::CONTENT, text))
+                Ok(Node::new(node::CODE).prop(prop::CONTENT, text))
             }
 
             // Highlighting (inline formatting)
             "hi" => match rend {
-                Some("bold") | Some("b") => Some(Node::new(node::STRONG).children(children)),
+                Some("bold") | Some("b") => Ok(Node::new(node::STRONG).children(children)),
                 Some("italic") | Some("i") | Some("it") => {
-                    Some(Node::new(node::EMPHASIS).children(children))
+                    Ok(Node::new(node::EMPHASIS).children(children))
                 }
-                Some("underline") | Some("u") => {
-                    Some(Node::new(node::UNDERLINE).children(children))
-                }
+                Some("underline") | Some("u") => Ok(Node::new(node::UNDERLINE).children(children)),
                 Some("strike") | Some("strikethrough") => {
-                    Some(Node::new(node::STRIKEOUT).children(children))
+                    Ok(Node::new(node::STRIKEOUT).children(children))
                 }
                 Some("sup") | Some("superscript") => {
-                    Some(Node::new(node::SUPERSCRIPT).children(children))
+                    Ok(Node::new(node::SUPERSCRIPT).children(children))
                 }
                 Some("sub") | Some("subscript") => {
-                    Some(Node::new(node::SUBSCRIPT).children(children))
+                    Ok(Node::new(node::SUBSCRIPT).children(children))
                 }
                 Some("sc") | Some("smallcaps") => {
-                    Some(Node::new(node::SMALL_CAPS).children(children))
+                    Ok(Node::new(node::SMALL_CAPS).children(children))
                 }
                 other => {
                     let mut n = Node::new(node::EMPHASIS).children(children);
@@ -778,37 +963,37 @@ pub mod read {
                     if let Some(r) = other {
                         n = n.prop("tei:rend", r.to_string());
                     }
-                    Some(n)
+                    Ok(n)
                 }
             },
 
             // Semantic highlighting
-            "emph" => Some(Node::new(node::EMPHASIS).children(children)),
-            "foreign" => Some(generic_span("foreign", attrs, children)),
+            "emph" => Ok(Node::new(node::EMPHASIS)
+                .prop("tei:tag", "emph")
+                .children(children)),
+            "foreign" => Ok(generic_span("foreign", children)),
             "title" => {
                 // Could be in metadata or inline, depending on ancestry.
-                if matches!(parent, Some("titleStmt") | Some("teiHeader")) {
+                if matches!(parent, "titleStmt" | "teiHeader") {
                     let title = extract_text(&children);
                     if title.is_empty() {
-                        None
+                        return Err(children);
                     } else {
                         // Extraction happens via `extract_metadata` walking the
                         // converted `teiHeader` subtree, so just surface the
                         // heading-shaped node here; `extract_metadata` looks
                         // for `HEADING` nodes.
-                        Some(
-                            Node::new(node::HEADING)
-                                .prop(prop::LEVEL, 1i64)
-                                .children(children),
-                        )
+                        Ok(Node::new(node::HEADING)
+                            .prop(prop::LEVEL, 1i64)
+                            .children(children))
                     }
                 } else {
                     // Inline bibliographic title reference — not emphasis.
-                    let mut n = generic_span("title", attrs, children);
+                    let mut n = generic_span("title", children);
                     if let Some(lvl) = get_attr(attrs, "level") {
                         n = n.prop("tei:level", lvl.to_string());
                     }
-                    Some(n)
+                    Ok(n)
                 }
             }
 
@@ -817,73 +1002,78 @@ pub mod read {
             // attributes worth preserving explicitly.
             "persName" | "placeName" | "orgName" | "name" | "seg" | "w" | "pc" | "choice"
             | "orig" | "reg" | "sic" | "corr" | "add" | "del" | "supplied" | "unclear" | "abbr"
-            | "expan" => Some(generic_span(name, attrs, children)),
+            | "expan" => Ok(generic_span(name, children)),
             "date" => {
-                let mut n = generic_span("date", attrs, children);
+                let mut n = generic_span("date", children);
                 if let Some(when) = get_attr(attrs, "when") {
                     n = n.prop("tei:when", when.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
             "num" => {
-                let mut n = generic_span("num", attrs, children);
+                let mut n = generic_span("num", children);
                 if let Some(value) = get_attr(attrs, "value") {
                     n = n.prop("tei:value", value.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
             "measure" => {
-                let mut n = generic_span("measure", attrs, children);
+                let mut n = generic_span("measure", children);
                 if let Some(unit) = get_attr(attrs, "unit") {
                     n = n.prop("tei:unit", unit.to_string());
                 }
                 if let Some(quantity) = get_attr(attrs, "quantity") {
                     n = n.prop("tei:quantity", quantity.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
-            "anchor" => Some(generic_span("anchor", attrs, vec![])),
+            "anchor" => Ok(generic_span("anchor", children)),
             "milestone" => {
-                let mut n = generic_span("milestone", attrs, vec![]);
+                let mut n = generic_span("milestone", children);
                 if let Some(unit) = get_attr(attrs, "unit") {
                     n = n.prop("tei:unit", unit.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Links
             "ref" | "ptr" => {
                 let mut n = Node::new(node::LINK).children(children);
+                if name == "ptr" {
+                    n = n.prop("tei:tag", "ptr");
+                }
                 if let Some(t) = target {
                     n = n.prop(prop::URL, t.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Figures
-            "figure" => Some(Node::new(node::FIGURE).children(children)),
-            "figDesc" => Some(
-                Node::new("figcaption")
-                    .prop("html:tag", "figcaption")
-                    .children(children),
-            ),
-            "graphic" => url.map(|u| {
-                let mut n = Node::new(node::IMAGE).prop(prop::URL, u.to_string());
+            "figure" => Ok(Node::new(node::FIGURE).children(children)),
+            "figDesc" => Ok(Node::new("figcaption")
+                .prop("html:tag", "figcaption")
+                .children(children)),
+            "graphic" => {
+                let mut n = Node::new(node::IMAGE).children(children);
+                if let Some(url) = url {
+                    n = n.prop(prop::URL, url.to_string());
+                }
                 if let Some(width) = get_attr(attrs, "width") {
                     n = n.prop("tei:width", width.to_string());
                 }
                 if let Some(height) = get_attr(attrs, "height") {
                     n = n.prop("tei:height", height.to_string());
                 }
-                n
-            }),
+                Ok(n)
+            }
 
             // Tables
-            "table" => Some(Node::new(node::TABLE).children(children)),
-            "row" => Some(Node::new(node::TABLE_ROW).children(children)),
+            "table" => Ok(Node::new(node::TABLE).children(children)),
+            "row" => Ok(Node::new(node::TABLE_ROW).children(children)),
             "cell" => {
-                let role = rend;
-                let mut n = if role == Some("header") || role == Some("label") {
+                let is_header = matches!(rend, Some("header" | "label"))
+                    || get_attr(attrs, "role") == Some("label");
+                let mut n = if is_header {
                     Node::new(node::TABLE_HEADER).children(children)
                 } else {
                     Node::new(node::TABLE_CELL).children(children)
@@ -894,7 +1084,7 @@ pub mod read {
                 if let Some(rows) = get_attr(attrs, "rows") {
                     n = n.prop("tei:rows", rows.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Notes/footnotes
@@ -906,7 +1096,7 @@ pub mod read {
                 if let Some(t) = type_attr {
                     n = n.prop("tei:type", t.to_string());
                 }
-                Some(n)
+                Ok(n)
             }
 
             // Formula: display by default; `type="inline"` marks an inline
@@ -914,40 +1104,28 @@ pub mod read {
             "formula" => {
                 let text = extract_text(&children);
                 if type_attr == Some("inline") {
-                    Some(Node::new("math_inline").prop("math:source", text))
+                    Ok(Node::new("math_inline").prop("math:source", text))
                 } else {
-                    Some(Node::new("math_display").prop("math:source", text))
+                    Ok(Node::new("math_display").prop("math:source", text))
                 }
             }
 
             // Line/page breaks
-            "lb" => Some(Node::new(node::LINE_BREAK)),
-            "pb" => Some(Node::new(node::HORIZONTAL_RULE)),
+            "lb" => Ok(Node::new(node::LINE_BREAK)),
+            "pb" => Ok(Node::new(node::HORIZONTAL_RULE)),
 
-            // Default: an element name this reader doesn't specifically
-            // recognize. Raw-preserve it as a generic tagged span/div rather
-            // than silently unwrapping it into its parent — losing the fact
-            // that `<foo>` ever existed (as opposed to its text just being
-            // loose in the parent) is exactly the silent-drop CLAUDE.md
-            // forbids. Known structural wrapper elements (`TEI`, `text`,
-            // `body`, `teiHeader`, etc.) are matched explicitly above and
-            // return `None` on purpose — this arm only catches names genuinely
-            // outside the vocabulary this reader models. Branching on
-            // `is_block_element` (mirroring `rescribe-read-html`'s
-            // `is_block_element` + bare-span/div split) keeps an unrecognized
-            // *block*-level element block-shaped instead of producing a bare
-            // `span` that the writer would then `<p>`-wrap, which would
-            // misrepresent it as inline content.
+            // Whether an element without a mapping becomes a `div` or a `span` decides whether the
+            // writer puts it in a paragraph.
             _ => {
                 if is_block_element(name) {
-                    Some(generic_div(name, attrs, children))
+                    Ok(generic_div(name, children))
                 } else {
-                    Some(generic_span(name, attrs, children))
+                    Ok(generic_span(name, children))
                 }
             }
         };
 
-        node.map(|n| attach_generic_attrs(n, attrs))
+        node.map(|n| attach_attrs(name, n, attrs))
     }
 
     /// Whether `name` is a TEI bibliographic reference container — its children
@@ -979,9 +1157,7 @@ pub mod read {
     /// publication (the journal/book an article appeared in, or the series a
     /// book belongs to) as its own citable unit — modeled as a nested
     /// `bibliography_entry` (see `convert_biblio_field`'s `"monogr" | "series"`
-    /// arm), mirroring DocBook's `<biblioset>` nesting. This is an explicit
-    /// human-approved fork resolution from the original design session for the
-    /// TEI vertical, not a fresh design choice made here: the analytic level's
+    /// arm), mirroring DocBook's `<biblioset>` nesting. The analytic level's
     /// fields flatten into the entry's direct children, while monogr/series
     /// become nested `bibliography_entry` children.
     fn is_biblio_field_wrapper(name: &str) -> bool {
@@ -995,16 +1171,12 @@ pub mod read {
     /// `children` are `name`'s own children, already recursively converted
     /// (inheriting the same biblio-field dispatch — see `convert_children`'s
     /// `in_biblio` threading).
-    fn convert_biblio_field(
-        name: &str,
-        attrs: &[(String, String)],
-        children: Vec<Node>,
-    ) -> Vec<Node> {
-        match name {
+    fn convert_biblio_field(name: &str, attrs: &Attrs, children: Vec<Node>) -> Vec<Node> {
+        let fields = match name {
             // Transparent structural wrappers: splice their own
             // (already-converted) children straight into the entry as siblings
             // rather than nesting one level deeper — see `is_biblio_field_wrapper`.
-            "analytic" | "imprint" => children,
+            "analytic" | "imprint" => return children,
 
             // The containing publication (journal/book/series), modeled as its
             // own nested `bibliography_entry` — see `is_biblio_field_wrapper`.
@@ -1015,7 +1187,7 @@ pub mod read {
 
             // `<title>`'s `@level` (`a`/`m`/`s`/`u`) names which bibliographic
             // level it describes, but the analytic/monogr/series structural
-            // nesting already tells `rescribe-write-tei` which level a title
+            // nesting already tells the writer which level a title
             // belongs to positionally — `@level` is preserved verbatim as
             // `tei:attr:level` purely so an unusual original value (or a
             // `<title>` with no clear structural home) round-trips exactly,
@@ -1065,13 +1237,23 @@ pub mod read {
             // the original element name (its own children stay ordinary
             // markup-capable inline nodes), rather than silently dropping it.
             _ => vec![bib_field("misc", name, children, None)],
-        }
+        };
+        fields
+            .into_iter()
+            .map(|field| {
+                if field.kind.as_str() == node::BIBLIOGRAPHY_FIELD {
+                    attach_attrs(name, field, attrs)
+                } else {
+                    field
+                }
+            })
+            .collect()
     }
 
     /// Convert a `<biblScope>` element into one or more `bibliography_field`
     /// nodes — see `convert_biblio_field`'s `"biblScope"` arm for the role
     /// mapping this implements.
-    fn convert_bibl_scope(attrs: &[(String, String)], children: Vec<Node>) -> Vec<Node> {
+    fn convert_bibl_scope(attrs: &Attrs, children: Vec<Node>) -> Vec<Node> {
         let unit = get_attr(attrs, "unit");
         if let Some(unit_str @ ("page" | "pp")) = unit
             && let (Some(from), Some(to)) = (get_attr(attrs, "from"), get_attr(attrs, "to"))
@@ -1099,7 +1281,7 @@ pub mod read {
 
     /// Build one `bibliography_field` node: `role` is the standard
     /// `prop::FIELD_ROLE` value; `tag` is the original TEI element name
-    /// (round-tripped via `tei:tag` so `rescribe-write-tei` can restore the
+    /// (round-tripped via `tei:tag` so the writer can restore the
     /// exact source element); `scheme`, if given, becomes `prop::FIELD_SCHEME`
     /// (used only by `<idno>`'s `@type`).
     fn bib_field(role: &str, tag: &str, children: Vec<Node>, scheme: Option<&str>) -> Node {
@@ -1116,15 +1298,14 @@ pub mod read {
     /// The five TEI `att.datable` dating-value attribute names this reader
     /// understands. `when` marks a single point in time; `notBefore`/
     /// `notAfter`/`from`/`to` each mark a one-sided *bound*, not a point. See
-    /// [`resolve_tei_date`] for how each is resolved, and its doc comment for
-    /// the documented fork around `notBefore`+`notAfter`/`from`+`to` pairs.
+    /// [`resolve_tei_date`] for how each is resolved.
     const DATE_ATTRS: [&str; 5] = ["when", "notBefore", "notAfter", "from", "to"];
 
     /// Look up a TEI dating attribute's effective value: the `-iso`-suffixed
     /// sibling (e.g. `when-iso`) is preferred when present, per the TEI
     /// Guidelines' `att.datable.iso` class — it supplies an ISO-normalized value
     /// alongside a base attribute that may use a non-ISO dating scheme.
-    fn tei_date_value<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    fn tei_date_value<'a>(attrs: &'a Attrs, name: &str) -> Option<&'a str> {
         get_attr(attrs, &format!("{name}-iso")).or_else(|| get_attr(attrs, name))
     }
 
@@ -1137,22 +1318,15 @@ pub mod read {
     /// apart from a one-sided bound (the other four) without that distinction
     /// being lost by flattening both into the same bare Map.
     ///
-    /// **Documented design fork**: returns `None` — rather than invent a range
-    /// representation — when *both* `notBefore`+`notAfter` or *both* `from`+`to`
+    /// Returns `None` when *both* `notBefore`+`notAfter` or *both* `from`+`to`
     /// are present together. Those pairs jointly express a genuine two-point
     /// RANGE (a lower bound and an upper bound), which does not fit
     /// `prop::DATE`'s single year/month/day Map at all — there is no single
     /// "the" point to store, unlike a lone `notBefore` or `notAfter` (which is
-    /// adequately captured as one bound, tagged via `tei:date-attr`). This is
-    /// exactly the fork the original task brief flagged as a possible
-    /// structural mismatch; per CLAUDE.md's no-guessing rule this is not
-    /// resolved here — see TODO.md. The caller falls back to raw-preserving the
+    /// adequately captured as one bound, tagged via `tei:date-attr`). The caller falls back to raw-preserving the
     /// original attributes on a `misc` field instead of populating `prop::DATE`
-    /// for this case, so nothing is silently dropped; only the *modeling* of a
-    /// two-point range remains an open question for a human to decide.
-    fn resolve_tei_date(
-        attrs: &[(String, String)],
-    ) -> Option<(HashMap<String, PropValue>, &'static str)> {
+    /// for this case.
+    fn resolve_tei_date(attrs: &Attrs) -> Option<(HashMap<String, PropValue>, &'static str)> {
         let has = |n: &str| {
             get_attr(attrs, n).is_some() || get_attr(attrs, &format!("{n}-iso")).is_some()
         };
@@ -1237,19 +1411,16 @@ pub mod read {
     /// <num value="2020">2020</num></date>`) is kept on the marker so its
     /// display text can be recovered as `tei:date-text` even when the date
     /// resolves via an attribute.
-    fn date_marker(attrs: &[(String, String)], children: Vec<Node>) -> Node {
+    fn date_marker(attrs: &Attrs, children: Vec<Node>) -> Node {
         let mut marker = Node::new("tei:_date").children(children);
         if let Some((map, attr_name)) = resolve_tei_date(attrs) {
             marker = marker.prop(prop::DATE, PropValue::Map(map));
             marker = marker.prop("tei:date-attr", attr_name.to_string());
         }
-        for name in DATE_ATTRS {
-            if let Some(v) = get_attr(attrs, name) {
-                marker = marker.prop(format!("tei:attr:{name}"), v.to_string());
-            }
-            let iso_name = format!("{name}-iso");
-            if let Some(v) = get_attr(attrs, &iso_name) {
-                marker = marker.prop(format!("tei:attr:{iso_name}"), v.to_string());
+        for (name, value) in attrs {
+            marker = marker.prop(format!("tei:attr:{name}"), value.as_str());
+            if value.has_entity_refs() {
+                marker = marker.prop(format!("tei:attr-parts:{name}"), attr_prop(value));
             }
         }
         marker
@@ -1257,7 +1428,7 @@ pub mod read {
 
     /// Build a `bibliography_entry` node for a `<biblStruct>`/`<bibl>`/
     /// `<monogr>`/`<series>` element. `tag` is the original element name
-    /// (round-tripped via `tei:tag` so `rescribe-write-tei` knows which wrapper
+    /// (round-tripped via `tei:tag` so the writer knows which wrapper
     /// to re-emit, and whether `<analytic>`/`<imprint>` wrapping applies).
     /// `children` are the already-converted `bibliography_field`/nested-entry/
     /// date-marker siblings (see `convert_biblio_field`); this function pulls
@@ -1269,11 +1440,7 @@ pub mod read {
     /// publication date and a copyright date) is demoted to an ordinary `misc`
     /// field instead of being lost, preserving whichever raw `tei:attr:*`
     /// attributes it carried.
-    fn build_bibliography_entry(
-        tag: &str,
-        attrs: &[(String, String)],
-        children: Vec<Node>,
-    ) -> Node {
+    fn build_bibliography_entry(tag: &str, attrs: &Attrs, children: Vec<Node>) -> Node {
         let mut date_markers = Vec::new();
         let mut kids = Vec::with_capacity(children.len());
         for child in children {
@@ -1303,124 +1470,83 @@ pub mod read {
                 .prop("tei:tag", "date")
                 .children(marker.children);
             for (key, value) in marker.props.iter() {
-                if key.starts_with("tei:attr:") {
+                if key.starts_with("tei:attr:") || key.starts_with("tei:attr-parts:") {
                     field = field.prop(key.clone(), value.clone());
                 }
             }
             kids.push(field);
         }
-        attach_generic_attrs(entry.children(kids), attrs)
+        attach_attrs(tag, entry.children(kids), attrs)
     }
 
-    /// Extract `<teiHeader>` metadata: title (searched for as a `HEADING`, per
-    /// the original reader's approach) plus author/editor/publisher/idno/
-    /// language/abstract/keywords/revision-history, each surfaced by
-    /// `convert_element` as a `span` tagged with `tei:tag` so this function can
-    /// find them regardless of which `fileDesc`/`publicationStmt`/`profileDesc`/
-    /// etc. wrapper they were nested under.
+    /// Turn the converted content of a `<teiHeader>` into metadata fields. Its wrapper elements
+    /// have been unwrapped by then, so all fields are in `nodes`.
     ///
-    /// Every other teiHeader child (e.g. `<msDesc>`, `<encodingDesc>`,
-    /// `<particDesc>`, `<projectDesc>`, or any other TEI header element this
-    /// reader has no dedicated mapping for) was raw-captured by
-    /// `convert_children` — see `is_modeled_header_field` — and shows up here as
-    /// a `span`/`div` carrying a `tei:raw` prop. That subtree's original XML is
-    /// stored verbatim as `{tag}_raw` metadata (plus a `{tag}` flattened-text
-    /// convenience copy) so `rescribe-write-tei` can splice it back
-    /// byte-for-byte; nothing was lost, so descendants aren't recursed into
-    /// separately. Only if raw capture itself failed (non-UTF8 content — the
-    /// XML source was already UTF8, so this is not expected in practice) does
-    /// this fall back to the old flatten-to-text-plus-fidelity-warning path.
-    ///
-    /// Multiple occurrences of a repeatable field (e.g. more than one
-    /// `<author>`) are joined with `"; "` rather than the later one silently
-    /// overwriting the earlier — losing all-but-the-last author would itself be
-    /// a silent drop.
-    fn extract_metadata(
-        nodes: &[Node],
-        metadata: &mut Properties,
-        warnings: &mut Vec<FidelityWarning>,
-    ) {
+    /// An element without a field of its own, such as `<msDesc>`, gives two: its text by its name,
+    /// and its XML by its name with `_raw`. The whole header is kept besides, so nothing here has
+    /// to be complete.
+    fn extract_metadata(nodes: &[Node], metadata: &mut Properties) {
+        let mut fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut add = |key: &str, value: &str| {
+            let value = value.trim();
+            if !value.is_empty() {
+                fields.entry(key.into()).or_default().push(value.into());
+            }
+        };
         for node in nodes {
+            let text = extract_text(&node.children);
             if node.kind.as_str() == node::HEADING {
-                let title = extract_text(&node.children);
-                if !title.is_empty() {
-                    metadata.set("title", title);
+                match node.props.get_str("tei:attr:type") {
+                    Some("sub") => add("subtitle", &text),
+                    _ => add("title", &text),
                 }
-            } else if matches!(node.kind.as_str(), node::SPAN | node::DIV)
-                && let Some(tag) = node.props.get_str("tei:tag")
-            {
-                let text = extract_text(&node.children);
-                match tag {
-                    "author" => append_metadata(metadata, "author", &text),
-                    "editor" => append_metadata(metadata, "editor", &text),
-                    "publisher" if !text.is_empty() => metadata.set("publisher", text),
-                    "idno" if !text.is_empty() => metadata.set("idno", text),
-                    "language" => {
-                        let lang = node
-                            .props
-                            .get_str("tei:ident")
-                            .map(str::to_string)
-                            .unwrap_or(text);
-                        if !lang.is_empty() {
-                            metadata.set("language", lang);
-                        }
+                continue;
+            }
+            let Some(tag) = node.props.get_str("tei:tag") else {
+                continue;
+            };
+            match tag {
+                "author" | "editor" | "publisher" | "idno" | "abstract" => add(tag, &text),
+                "language" => add(tag, node.props.get_str("tei:ident").unwrap_or(&text)),
+                "keywords" => {
+                    let terms = collect_terms(&node.children);
+                    if terms.is_empty() {
+                        add(tag, &text);
                     }
-                    "abstract" if !text.is_empty() => metadata.set("abstract", text),
-                    "keywords" => {
-                        let terms = collect_terms(&node.children);
-                        if !terms.is_empty() {
-                            metadata.set("keywords", terms.join(", "));
-                        } else if !text.is_empty() {
-                            metadata.set("keywords", text);
-                        }
+                    for term in terms {
+                        add(tag, &term);
                     }
-                    "change" if !text.is_empty() => {
-                        let entry = match node.props.get_str("tei:when") {
-                            Some(when) => format!("{when}: {text}"),
-                            None => text,
-                        };
-                        append_metadata(metadata, "revisions", &entry);
+                }
+                "change" if !text.trim().is_empty() => {
+                    let text = text.trim();
+                    match node.props.get_str("tei:when") {
+                        Some(when) => add("revisions", &format!("{when}: {text}")),
+                        None => add("revisions", text),
                     }
-                    // A bibliographic/cited-work `<title>` nested somewhere
-                    // other than `titleStmt`/`teiHeader` directly (e.g. inside
-                    // a `sourceDesc` `<bibl>`) — `convert_element` tags it
-                    // `tei:tag = "title"` but it is not the document title, and
-                    // `is_modeled_header_field` excludes it from raw-capture
-                    // (see that function's doc comment) precisely because it's
-                    // already-modeled ground for the real title. Drop it here
-                    // rather than let the generic fallback below overwrite the
-                    // document's actual `title` metadata key with it.
-                    "title" => {}
-                    // Any other teiHeader field: `convert_children` already
-                    // attempted to raw-capture its whole subtree (unless it was
-                    // one of the explicit arms above). If that succeeded, splice
-                    // it back losslessly via metadata; the whole subtree is
-                    // preserved, so there's nothing more to gain from recursing
-                    // into its (already-flattened) children.
-                    other if !text.is_empty() || node.props.get_str("tei:raw").is_some() => {
-                        if !text.is_empty() {
-                            metadata.set(other.to_string(), text.clone());
-                        }
-                        match node.props.get_str("tei:raw") {
-                            Some(raw) => {
-                                metadata.set(format!("{other}_raw"), raw.to_string());
-                                continue;
-                            }
-                            None => warnings.push(FidelityWarning::new(
-                                Severity::Minor,
-                                WarningKind::FeatureLost(format!("tei-header-field-{other}")),
-                                format!(
-                                    "teiHeader <{other}> internal structure is not modeled and its \
-                                         raw XML could not be captured; only its flattened text was \
-                                         kept in metadata: {text:?}"
-                                ),
-                            )),
-                        }
+                }
+                _ => {
+                    if let Some(raw) = node.props.get_str("tei:raw") {
+                        add(tag, &text);
+                        add(&format!("{tag}_raw"), raw);
                     }
-                    _ => {}
                 }
             }
-            extract_metadata(&node.children, metadata, warnings);
+        }
+        for (key, mut values) in fields {
+            let separator = match &*key {
+                "keywords" => ", ",
+                _ if key.ends_with("_raw") => "",
+                _ => "; ",
+            };
+            if let Some(earlier) = metadata.get_str(&key) {
+                values.insert(0, earlier.to_string());
+            }
+            // The separator may occur in a value.
+            if !separator.is_empty() && (values.len() > 1 || values[0].contains(separator)) {
+                let list = values.iter().cloned().map(PropValue::String).collect();
+                metadata.set(format!("tei:values:{key}"), PropValue::List(list));
+            }
+            metadata.set(key, values.join(separator));
         }
     }
 
@@ -1440,25 +1566,11 @@ pub mod read {
         out
     }
 
-    /// Set a metadata field, joining onto an existing value with `"; "` rather
-    /// than overwriting it — used for repeatable teiHeader fields.
-    fn append_metadata(metadata: &mut Properties, key: &str, value: &str) {
-        if value.is_empty() {
-            return;
-        }
-        match metadata.get_str(key) {
-            Some(existing) => {
-                let combined = format!("{existing}; {value}");
-                metadata.set(key, combined);
-            }
-            None => metadata.set(key, value.to_string()),
-        }
-    }
-
     fn extract_text(nodes: &[Node]) -> String {
         let mut text = String::new();
         for node in nodes {
-            if node.kind.as_str() == node::TEXT
+            // Other raw nodes hold comments and processing instructions.
+            if (node.kind.as_str() == node::TEXT || node.props.contains("tei:entity"))
                 && let Some(content) = node.props.get_str(prop::CONTENT)
             {
                 text.push_str(content);
@@ -1575,10 +1687,6 @@ pub mod read {
 
         #[test]
         fn test_xml_id_and_n_preserved() {
-            // Regression test for the fidelity bug found while extracting
-            // tei-fmt: the old hand-rolled reader captured `xml:id`/`n` into a
-            // FrameAttrs struct but never read them back out, so they were
-            // parsed and then silently discarded on every element.
             let tei =
                 r#"<TEI><text><body><div xml:id="d1" n="1"><p>Text</p></div></body></text></TEI>"#;
             let result = parse(tei).unwrap();
@@ -1617,212 +1725,595 @@ pub mod read {
 pub mod write {
     use std::collections::HashMap;
 
-    use crate::{Node as TNode, Span as TSpan, TeiDoc, XmlDecl};
+    use crate::chars::{is_char, is_name};
+    use crate::{AttrValue, Node as TNode, Span as TSpan, TeiDoc, XmlDecl};
 
-    use rescribe_core::{ConversionResult, Document, EmitError, Node, PropValue};
+    use rescribe_core::{
+        ConversionResult, Document, EmitError, FidelityWarning, Node, PropValue, Severity,
+        WarningKind,
+    };
     use rescribe_format_api::Emit as _;
     use rescribe_std::{node, prop};
 
     /// Emit a document to TEI XML.
     pub fn emit(doc: &Document) -> Result<ConversionResult<Vec<u8>>, EmitError> {
-        let warnings = Vec::new();
-
-        let mut tei_children = Vec::new();
-
-        // Write teiHeader if we have any header-shaped metadata.
-        let title = doc.metadata.get_str("title");
-        // Any metadata key ending in `_raw` is a whole-subtree verbatim capture
-        // of an unmodeled teiHeader element (see the reader module's
-        // `convert_children`/`extract_metadata` — `{tag}_raw`, e.g.
-        // `msDesc_raw` or `particDesc_raw`). Collected once here so both the
-        // "do we even need a header" check and the splice-back loop below
-        // share one scan.
-        let mut header_raw_fields: Vec<(&str, &str)> = doc
-            .metadata
-            .iter()
-            .filter_map(|(key, _)| {
-                let tag = key.strip_suffix("_raw")?;
-                Some((tag, doc.metadata.get_str(key)?))
-            })
-            .collect();
-        header_raw_fields.sort_unstable_by_key(|(tag, _)| *tag);
-        let has_header_metadata = title.is_some()
-            || doc.metadata.get_str("author").is_some()
-            || doc.metadata.get_str("editor").is_some()
-            || doc.metadata.get_str("publisher").is_some()
-            || doc.metadata.get_str("idno").is_some()
-            || doc.metadata.get_str("language").is_some()
-            || doc.metadata.get_str("abstract").is_some()
-            || doc.metadata.get_str("keywords").is_some()
-            || doc.metadata.get_str("revisions").is_some()
-            || !header_raw_fields.is_empty();
-        if has_header_metadata {
-            let mut title_stmt_children = Vec::new();
-            title_stmt_children.push(tei_element(
-                "title",
-                vec![],
-                vec![tei_text(title.unwrap_or("Untitled"))],
-            ));
-            for author in doc
-                .metadata
-                .get_str("author")
-                .into_iter()
-                .flat_map(split_joined)
-            {
-                title_stmt_children.push(tei_element("author", vec![], vec![tei_text(author)]));
-            }
-            for editor in doc
-                .metadata
-                .get_str("editor")
-                .into_iter()
-                .flat_map(split_joined)
-            {
-                title_stmt_children.push(tei_element("editor", vec![], vec![tei_text(editor)]));
-            }
-
-            let mut pub_stmt_children = vec![tei_element(
-                "p",
-                vec![],
-                vec![tei_text("Generated by rescribe")],
-            )];
-            if let Some(publisher) = doc.metadata.get_str("publisher") {
-                pub_stmt_children.push(tei_element("publisher", vec![], vec![tei_text(publisher)]));
-            }
-            if let Some(idno) = doc.metadata.get_str("idno") {
-                pub_stmt_children.push(tei_element("idno", vec![], vec![tei_text(idno)]));
-            }
-
-            let file_desc_children = vec![
-                tei_element("titleStmt", vec![], title_stmt_children),
-                tei_element("publicationStmt", vec![], pub_stmt_children),
-                tei_element(
-                    "sourceDesc",
-                    vec![],
-                    vec![tei_element(
-                        "p",
-                        vec![],
-                        vec![tei_text("Converted document")],
-                    )],
-                ),
-            ];
-
-            let mut profile_desc_children = Vec::new();
-            if let Some(language) = doc.metadata.get_str("language") {
-                profile_desc_children.push(tei_element(
-                    "langUsage",
-                    vec![],
-                    vec![tei_element(
-                        "language",
-                        vec![("ident".to_string(), language.to_string())],
-                        vec![],
-                    )],
-                ));
-            }
-            if let Some(abstract_text) = doc.metadata.get_str("abstract") {
-                profile_desc_children.push(tei_element(
-                    "abstract",
-                    vec![],
-                    vec![tei_text(abstract_text)],
-                ));
-            }
-            if let Some(keywords) = doc.metadata.get_str("keywords") {
-                let terms = keywords
-                    .split(", ")
-                    .map(|k| tei_element("term", vec![], vec![tei_text(k)]))
-                    .collect();
-                profile_desc_children.push(tei_element(
-                    "textClass",
-                    vec![],
-                    vec![tei_element("keywords", vec![], terms)],
-                ));
-            }
-            // `profileDesc`, `encodingDesc`, and `revisionDesc` are siblings of
-            // `fileDesc` under `teiHeader` per the TEI schema (not nested
-            // inside it) — the reader unwraps all of these wrappers into a
-            // flat scan regardless, but matching real TEI element structure
-            // keeps emitted documents schema-valid.
-            let mut header_children = vec![tei_element("fileDesc", vec![], file_desc_children)];
-            // Splice back every raw-captured teiHeader subtree byte-for-byte
-            // (see the reader module's `convert_children`/`extract_metadata`
-            // — any `{tag}_raw` metadata field, e.g. `msDesc_raw` or
-            // `particDesc_raw`, not just the two historically hardcoded
-            // `<msDesc>`/`<encodingDesc>` names). This is lossless where
-            // reconstructing the element from its flattened text would not be;
-            // sorted by tag for deterministic output since `Properties` iterates
-            // in unspecified order.
-            for (_, raw) in &header_raw_fields {
-                header_children.push(TNode::Raw {
-                    content: (*raw).to_string(),
-                    span: TSpan::NONE,
-                });
-            }
-            if !profile_desc_children.is_empty() {
-                header_children.push(tei_element("profileDesc", vec![], profile_desc_children));
-            }
-            if let Some(revisions) = doc.metadata.get_str("revisions") {
-                let changes = revisions
-                    .split("; ")
-                    .map(|entry| match entry.split_once(": ") {
-                        Some((when, text)) => tei_element(
-                            "change",
-                            vec![("when".to_string(), when.to_string())],
-                            vec![tei_text(text)],
-                        ),
-                        None => tei_element("change", vec![], vec![tei_text(entry)]),
-                    })
-                    .collect();
-                header_children.push(tei_element("revisionDesc", vec![], changes));
-            }
-
-            tei_children.push(tei_element("teiHeader", vec![], header_children));
-        }
-
-        let mut body_children = Vec::new();
-        for child in &doc.content.children {
-            body_children.extend(write_node(child));
-        }
-        tei_children.push(tei_element(
-            "text",
-            vec![],
-            vec![tei_element("body", vec![], body_children)],
-        ));
-
-        let root = TNode::Element {
-            name: "TEI".to_string(),
-            attrs: vec![(
-                "xmlns".to_string(),
-                "http://www.tei-c.org/ns/1.0".to_string(),
-            )],
-            children: tei_children,
-            span: TSpan::NONE,
+        let mut w = Warnings {
+            list: Vec::new(),
+            head_level: DEFAULT_HEAD_LEVEL,
         };
+        warn_lost_metadata(doc, &mut w);
+        for id in doc.resources.keys() {
+            w.push(FidelityWarning::new(
+                Severity::Major,
+                WarningKind::FeatureLost("resource".to_string()),
+                format!("dropped the embedded resource {id:?}"),
+            ));
+        }
 
-        let doc_ast = TeiDoc {
+        let mut parts: Vec<TNode> = header(doc, &mut w).into_iter().collect();
+
+        let nodes = &doc.content.children;
+        let is_part = |node: &Node, part| node.props.get_str("tei:part") == Some(part);
+        let front = nodes.iter().take_while(|n| is_part(n, "front")).count();
+        let (front, rest) = nodes.split_at(front);
+        let back = rest.iter().rev().take_while(|n| is_part(n, "back")).count();
+        let (body, back) = rest.split_at(rest.len() - back);
+        let mut text = Vec::new();
+        for (name, nodes) in [("front", front), ("body", body), ("back", back)] {
+            if name == "body" || !nodes.is_empty() {
+                let content = blocks(nodes, &mut w);
+                text.push(outer_element(name, content, doc));
+            }
+        }
+        parts.push(outer_element("text", text, doc));
+
+        let raw = |key| doc.metadata.get_str(key).map(tei_raw);
+        // It declares the entities that raw XML may refer to.
+        let doctype = doc
+            .metadata
+            .get_str("tei:doctype")
+            .map(|content| TNode::Doctype {
+                content: content.to_string(),
+                span: TSpan::NONE,
+            });
+        let mut nodes: Vec<TNode> = raw("tei:prolog").into_iter().chain(doctype).collect();
+        nodes.push(outer_element("TEI", parts, doc));
+        nodes.extend(raw("tei:epilog"));
+        if replace_invalid(&mut nodes) {
+            w.push(FidelityWarning::new(
+                Severity::Major,
+                WarningKind::FeatureLost("invalid-xml".to_string()),
+                "replaced characters that XML forbids, or forbids in a name",
+            ));
+        }
+
+        let doc = TeiDoc {
             xml_decl: Some(XmlDecl {
                 version: "1.0".to_string(),
                 encoding: Some("UTF-8".to_string()),
                 standalone: None,
+                span: TSpan::NONE,
             }),
-            nodes: vec![root],
+            nodes,
         };
-
-        let bytes = doc_ast.emit();
-        Ok(ConversionResult::with_warnings(bytes, warnings))
+        Ok(ConversionResult::with_warnings(doc.emit(), w.list))
     }
 
-    fn tei_element(name: &str, attrs: Vec<(String, String)>, children: Vec<TNode>) -> TNode {
+    /// `<TEI>`, or an element that structures it, with the attributes the reader kept in the
+    /// metadata.
+    fn outer_element(name: &str, children: Vec<TNode>, doc: &Document) -> TNode {
+        let prefix = format!("tei:{name}/@");
+        let mut attrs: Vec<(String, AttrValue<'static>)> = doc
+            .metadata
+            .iter()
+            .filter_map(|(key, value)| {
+                Some((key.strip_prefix(&prefix)?.to_string(), attr_value(value)?))
+            })
+            .collect();
+        // `Properties` iterates in no particular order.
+        attrs.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        if name == "TEI" && attrs.iter().all(|(name, _)| name != "xmlns") {
+            let namespace = "http://www.tei-c.org/ns/1.0";
+            attrs.insert(0, ("xmlns".to_string(), namespace.into()));
+        }
         TNode::Element {
             name: name.to_string(),
             attrs,
+            self_closing: children.is_empty(),
             children,
             span: TSpan::NONE,
         }
     }
 
-    /// Split a `"; "`-joined repeatable metadata field (see the reader
-    /// module's `append_metadata`) back into its individual values.
-    fn split_joined(value: &str) -> Vec<&str> {
-        value.split("; ").collect()
+    /// Undo the reader's `attr_prop`.
+    fn attr_value(prop: &PropValue) -> Option<AttrValue<'static>> {
+        let parts = match prop {
+            PropValue::String(value) => return Some(value.clone().into()),
+            PropValue::List(parts) => parts,
+            _ => return None,
+        };
+        let string = |prop: Option<&PropValue>| match prop {
+            Some(PropValue::String(text)) => Some(text.clone()),
+            _ => None,
+        };
+        let mut value = AttrValue::default();
+        for part in parts {
+            match part {
+                PropValue::Map(map) => value.push_entity_ref(
+                    &string(map.get("entity"))?,
+                    string(map.get("text")).as_deref(),
+                ),
+                text => value.push_str(&string(Some(text))?),
+            }
+        }
+        Some(value)
+    }
+
+    /// Put back the entity references in the attributes of the element written for `node`, where
+    /// the attribute still has the value it was read with.
+    fn restore_entity_refs(node: &Node, written: &mut [TNode]) {
+        let Some(TNode::Element { attrs, .. }) = written.first_mut() else {
+            return;
+        };
+        for (name, value) in attrs {
+            if let Some(parts) = node.props.get(&format!("tei:attr-parts:{name}"))
+                && let Some(original) = attr_value(parts)
+                && original.as_str() == value.as_str()
+            {
+                *value = original;
+            }
+        }
+    }
+
+    /// Put U+FFFD for characters that can't be in XML. Whether there was one, or an invalid name,
+    /// which [`TeiDoc::emit`] replaces.
+    fn replace_invalid(nodes: &mut [TNode]) -> bool {
+        let mut found = false;
+        let mut pending: Vec<&mut TNode> = nodes.iter_mut().collect();
+        let clean = |text: &str| {
+            text.contains(|c| !is_char(c))
+                .then(|| text.replace(|c| !is_char(c), "\u{FFFD}"))
+        };
+        while let Some(node) = pending.pop() {
+            match node {
+                TNode::Text { content, .. } => {
+                    if let Some(cleaned) = clean(content) {
+                        *content = cleaned;
+                        found = true;
+                    }
+                }
+                TNode::Element {
+                    name,
+                    attrs,
+                    children,
+                    ..
+                } => {
+                    found |= !is_name(name) || attrs.iter().any(|(name, _)| !is_name(name));
+                    for (_, value) in attrs {
+                        if let Some(cleaned) = clean(value.as_str()) {
+                            *value = cleaned.into();
+                            found = true;
+                        }
+                    }
+                    pending.extend(children);
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    // ── The header ──────────────────────────────────────────────────────────
+
+    /// The metadata fields that the header has an element for. The reader makes the same ones.
+    const HEADER_FIELDS: [&str; 10] = [
+        "title",
+        "subtitle",
+        "author",
+        "editor",
+        "publisher",
+        "idno",
+        "language",
+        "abstract",
+        "keywords",
+        "revisions",
+    ];
+
+    fn warn_lost_metadata(doc: &Document, w: &mut Warnings) {
+        for (key, value) in doc.metadata.iter() {
+            let is_written = key.starts_with("tei:")
+                || doc.metadata.contains(&format!("{key}_raw"))
+                || matches!(value, PropValue::String(_))
+                    && (HEADER_FIELDS.contains(&key.as_str()) || key.ends_with("_raw"));
+            if !is_written {
+                w.push(FidelityWarning::new(
+                    Severity::Minor,
+                    WarningKind::UnsupportedProperty(key.clone()),
+                    format!("the metadata field `{key}` isn't written to the header"),
+                ));
+            }
+        }
+    }
+
+    /// The `<teiHeader>`: the one that was read, if the metadata still says the same, or one made
+    /// from the metadata.
+    fn header(doc: &Document, w: &mut Warnings) -> Option<TNode> {
+        if let Some(original) = doc.metadata.get_str("tei:header") {
+            let doctype = doc.metadata.get_str("tei:doctype");
+            let read = super::read::header_metadata(original, doctype);
+            let is_same = read
+                .iter()
+                .filter(|(key, _)| !key.starts_with("tei:"))
+                .all(|(key, value)| doc.metadata.get(key) == Some(value))
+                && doc.metadata.iter().all(|(key, _)| {
+                    read.contains(key)
+                        || !HEADER_FIELDS.contains(&key.as_str()) && !key.ends_with("_raw")
+                });
+            if is_same {
+                return Some(tei_raw(original));
+            }
+            w.push(FidelityWarning::new(
+                Severity::Major,
+                WarningKind::Simplified("tei:teiHeader".to_string()),
+                "the metadata was changed, so the header is made anew from its fields; what it \
+                 had besides is lost",
+            ));
+        }
+        generated_header(doc)
+    }
+
+    /// The values of a metadata field that can have several, separated by `separator`.
+    fn values(doc: &Document, key: &str, separator: Option<&str>) -> Vec<String> {
+        let Some(joined) = doc.metadata.get_str(key) else {
+            return Vec::new();
+        };
+        if let Some(PropValue::List(list)) = doc.metadata.get(&format!("tei:values:{key}")) {
+            let list: Vec<&str> = list
+                .iter()
+                .filter_map(|value| match value {
+                    PropValue::String(value) => Some(value.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let is_current = if key == "keywords" { ", " } else { "; " };
+            if list.join(is_current) == joined {
+                return list.into_iter().map(str::to_string).collect();
+            }
+        }
+        match separator {
+            Some(separator) => joined.split(separator).map(str::to_string).collect(),
+            None => vec![joined.to_string()],
+        }
+    }
+
+    /// Where in the header an element that the reader kept as XML belongs.
+    fn header_parent(name: &str) -> &'static str {
+        match name {
+            "sponsor" | "funder" | "principal" | "respStmt" | "meeting" => "titleStmt",
+            "editionStmt" => "editionStmt",
+            "extent" => "extent",
+            "distributor" | "authority" | "pubPlace" | "address" | "date" | "availability"
+            | "ptr" | "ref" => "publicationStmt",
+            "seriesStmt" => "seriesStmt",
+            "notesStmt" => "notesStmt",
+            "msDesc" | "bibl" | "biblStruct" | "biblFull" | "listBibl" | "recordingStmt"
+            | "scriptStmt" | "listPerson" | "listPlace" | "listOrg" | "listEvent" => "sourceDesc",
+            "catRef" | "classCode" => "textClass",
+            "encodingDesc" | "xenoData" => "teiHeader",
+            "listChange" => "revisionDesc",
+            _ => "profileDesc",
+        }
+    }
+
+    fn generated_header(doc: &Document) -> Option<TNode> {
+        let element = |name: &str, text: &str| tei_element(name, vec![], vec![tei_text(text)]);
+        let mut raw: Vec<(&str, &str)> = doc
+            .metadata
+            .iter()
+            .filter_map(|(key, _)| Some((key.strip_suffix("_raw")?, doc.metadata.get_str(key)?)))
+            .collect();
+        // `Properties` iterates in no particular order.
+        raw.sort_unstable();
+        let has_field = |key: &&str| doc.metadata.get_str(key).is_some();
+        if raw.is_empty() && !HEADER_FIELDS.iter().any(has_field) {
+            return None;
+        }
+        let kept = |parent: &str| -> Vec<TNode> {
+            let parts = raw.iter().filter(|(name, _)| header_parent(name) == parent);
+            parts.map(|(_, xml)| tei_raw(xml)).collect()
+        };
+        let several = |key: &str, separator, name: &str| -> Vec<TNode> {
+            let values = values(doc, key, separator);
+            values.iter().map(|value| element(name, value)).collect()
+        };
+        let wrapped = |name: &str, content: Vec<TNode>| {
+            (!content.is_empty()).then(|| tei_element(name, vec![], content))
+        };
+
+        let mut titles = several("title", None, "title");
+        if titles.is_empty() {
+            titles.push(element("title", "Untitled"));
+        }
+        for subtitle in values(doc, "subtitle", None) {
+            let attrs = vec![("type".to_string(), "sub".to_string())];
+            titles.push(tei_element("title", attrs, vec![tei_text(subtitle)]));
+        }
+        titles.extend(several("author", Some("; "), "author"));
+        titles.extend(several("editor", Some("; "), "editor"));
+        titles.extend(kept("titleStmt"));
+
+        let mut publication = several("publisher", None, "publisher");
+        publication.extend(several("idno", None, "idno"));
+        publication.extend(kept("publicationStmt"));
+        if publication.is_empty() {
+            publication.push(element("p", "Generated by rescribe"));
+        }
+        let mut source = kept("sourceDesc");
+        if source.is_empty() {
+            source.push(element("p", "Converted document"));
+        }
+        let mut file = vec![tei_element("titleStmt", vec![], titles)];
+        file.extend(kept("editionStmt"));
+        file.extend(kept("extent"));
+        file.push(tei_element("publicationStmt", vec![], publication));
+        file.extend(kept("seriesStmt"));
+        file.extend(kept("notesStmt"));
+        file.push(tei_element("sourceDesc", vec![], source));
+
+        let languages = values(doc, "language", Some("; "));
+        let languages = languages.into_iter().map(|language| {
+            let attrs = vec![("ident".to_string(), language)];
+            tei_element("language", attrs, vec![])
+        });
+        let mut profile: Vec<TNode> = wrapped("langUsage", languages.collect())
+            .into_iter()
+            .collect();
+        profile.extend(several("abstract", None, "abstract"));
+        let terms = several("keywords", Some(", "), "term");
+        let mut classes: Vec<TNode> = wrapped("keywords", terms).into_iter().collect();
+        classes.extend(kept("textClass"));
+        profile.extend(wrapped("textClass", classes));
+        profile.extend(kept("profileDesc"));
+
+        let mut changes: Vec<TNode> = values(doc, "revisions", Some("; "))
+            .iter()
+            .map(|entry| match entry.split_once(": ") {
+                Some((when, text)) if is_date(when) => {
+                    let attrs = vec![("when".to_string(), when.to_string())];
+                    tei_element("change", attrs, vec![tei_text(text)])
+                }
+                _ => element("change", entry),
+            })
+            .collect();
+        changes.extend(kept("revisionDesc"));
+
+        let mut content = vec![tei_element("fileDesc", vec![], file)];
+        content.extend(kept("teiHeader"));
+        content.extend(wrapped("profileDesc", profile));
+        content.extend(wrapped("revisionDesc", changes));
+        Some(tei_element("teiHeader", vec![], content))
+    }
+
+    /// Whether `text` could be the value of a `when` attribute.
+    fn is_date(text: &str) -> bool {
+        text.contains(|c: char| c.is_ascii_digit())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b'T' | b'Z' | b'+' | b'.'))
+    }
+
+    /// An element; of attributes given more than once, the last value counts.
+    fn tei_element(name: &str, attrs: Vec<(String, String)>, children: Vec<TNode>) -> TNode {
+        let mut index = HashMap::with_capacity(attrs.len());
+        let mut unique: Vec<(String, String)> = Vec::with_capacity(attrs.len());
+        for (name, value) in attrs {
+            match index.get(&name) {
+                Some(&i) => {
+                    let (_, old): &mut (String, String) = &mut unique[i];
+                    *old = value;
+                }
+                None => {
+                    index.insert(name.clone(), unique.len());
+                    unique.push((name, value));
+                }
+            }
+        }
+        TNode::Element {
+            name: name.to_string(),
+            attrs: unique
+                .into_iter()
+                .map(|(name, value)| (name, value.into()))
+                .collect(),
+            self_closing: children.is_empty(),
+            children,
+            span: TSpan::NONE,
+        }
+    }
+
+    fn tei_raw(content: &str) -> TNode {
+        TNode::Raw {
+            content: content.to_string(),
+            span: TSpan::NONE,
+        }
+    }
+
+    // ── Sequences of nodes ──────────────────────────────────────────────────
+
+    struct Warnings {
+        list: Vec<FidelityWarning>,
+        /// The level that the reader gives a `<head>` here.
+        head_level: i64,
+    }
+
+    impl Warnings {
+        fn push(&mut self, warning: FidelityWarning) {
+            self.list.push(warning);
+        }
+    }
+
+    /// The level of a `<head>` outside the divisions.
+    const DEFAULT_HEAD_LEVEL: i64 = 2;
+
+    /// The level of a `<head>` directly in the element written for `node`.
+    fn head_level_in(node: &Node) -> i64 {
+        if node.kind.as_str() != node::DIV || node.props.contains("tei:type") {
+            return DEFAULT_HEAD_LEVEL;
+        }
+        match node.props.get_str("tei:tag") {
+            None | Some("div1") => 1,
+            Some("div3") => 3,
+            Some("div4") => 4,
+            Some("div5") => 5,
+            Some("div6") => 6,
+            Some(_) => DEFAULT_HEAD_LEVEL,
+        }
+    }
+
+    /// Warn about the properties of `node` that TEI, or this translation, has nothing for.
+    fn warn_lost_props(node: &Node, w: &mut Warnings) {
+        for (key, _) in node.props.iter() {
+            let is_written = key.starts_with("tei:")
+                || key.starts_with("field:")
+                || matches!(
+                    key.as_str(),
+                    // `alt` and `title` have warnings of their own.
+                    prop::CONTENT
+                        | prop::ID
+                        | prop::LANGUAGE
+                        | prop::URL
+                        | prop::LABEL
+                        | prop::FORMAT
+                        | prop::ORDERED
+                        | prop::LEVEL
+                        | prop::DATE
+                        | "math:source"
+                        | "html:tag"
+                )
+                || key == prop::STYLE_ALIGN
+                    && matches!(node.kind.as_str(), node::DIV | node::PARAGRAPH)
+                || matches!(key.as_str(), prop::ALT | prop::TITLE)
+                    && node.kind.as_str() == node::IMAGE;
+            if !is_written {
+                w.push(FidelityWarning::new(
+                    Severity::Minor,
+                    WarningKind::UnsupportedProperty(key.clone()),
+                    format!("dropped the `{key}` of a `{}`", node.kind.as_str()),
+                ));
+            }
+        }
+    }
+
+    fn is_inline(node: &Node) -> bool {
+        matches!(
+            node.kind.as_str(),
+            node::TEXT
+                | node::EMPHASIS
+                | node::STRONG
+                | node::UNDERLINE
+                | node::STRIKEOUT
+                | node::SUBSCRIPT
+                | node::SUPERSCRIPT
+                | node::SMALL_CAPS
+                | node::ALL_CAPS
+                | node::HIDDEN
+                | node::QUOTED
+                | node::CITE
+                | node::CODE
+                | node::LINK
+                | node::SPAN
+                | node::LINE_BREAK
+                | node::SOFT_BREAK
+                | node::RAW_INLINE
+                | node::FOOTNOTE_REF
+                | "math_inline"
+        )
+    }
+
+    /// Inline nodes for elements that TEI allows anywhere (`model.global`), paragraph or not.
+    fn is_global(node: &Node) -> bool {
+        node.kind.as_str() == node::LINE_BREAK
+            || node.kind.as_str() == node::SPAN
+                && matches!(
+                    node.props.get_str("tei:tag"),
+                    Some("gap" | "space" | "anchor" | "milestone")
+                )
+    }
+
+    /// Content of an element that can hold text.
+    fn mixed(nodes: &[Node], w: &mut Warnings) -> Vec<TNode> {
+        nodes.iter().flat_map(|n| write_inline(n, w)).collect()
+    }
+
+    /// Content of an element that can't hold text: each run of inline nodes becomes a `<p>`.
+    fn blocks(nodes: &[Node], w: &mut Warnings) -> Vec<TNode> {
+        let mut out = Vec::new();
+        let mut rest = nodes;
+        while let Some(first) = rest.first() {
+            if !is_inline(first) {
+                out.extend(write_node(first, w));
+                rest = &rest[1..];
+                continue;
+            }
+            let len = rest
+                .iter()
+                .position(|n| !is_inline(n))
+                .unwrap_or(rest.len());
+            let (run, after) = rest.split_at(len);
+            let content = mixed(run, w);
+            if run.iter().all(is_global) {
+                out.extend(content);
+            } else {
+                out.push(tei_element("p", vec![], content));
+            }
+            rest = after;
+        }
+        out
+    }
+
+    /// Write what is inside a node that has no counterpart in TEI.
+    fn unsupported(node: &Node, w: &mut Warnings) -> Vec<TNode> {
+        w.push(FidelityWarning::new(
+            Severity::Minor,
+            WarningKind::UnsupportedNode(node.kind.as_str().to_string()),
+            format!(
+                "TEI has nothing for `{}`; kept its content",
+                node.kind.as_str()
+            ),
+        ));
+        let mut out: Vec<TNode> = node
+            .props
+            .get_str(prop::CONTENT)
+            .map(tei_text)
+            .into_iter()
+            .collect();
+        out.extend(mixed(&node.children, w));
+        out
+    }
+
+    fn write_raw(node: &Node, w: &mut Warnings) -> Vec<TNode> {
+        let content = node.props.get_str(prop::CONTENT).unwrap_or("");
+        match node.props.get_str(prop::FORMAT) {
+            Some("tei") => vec![tei_raw(content)],
+            format => {
+                w.push(FidelityWarning::new(
+                    Severity::Major,
+                    WarningKind::FeatureLost("raw-content".to_string()),
+                    format!(
+                        "dropped raw content in format `{}`",
+                        format.unwrap_or("unknown")
+                    ),
+                ));
+                Vec::new()
+            }
+        }
+    }
+
+    /// The content of an element modeled as a string, or the markup it had in TEI.
+    fn string_content(node: &Node, key: &str) -> Vec<TNode> {
+        if let Some(raw) = node.props.get_str("tei:raw") {
+            return vec![tei_raw(raw)];
+        }
+        node.props.get_str(key).map(tei_text).into_iter().collect()
     }
 
     fn tei_text(content: impl Into<String>) -> TNode {
@@ -1832,12 +2323,20 @@ pub mod write {
         }
     }
 
-    /// Build the generic `xml:id`/`n`/`xml:lang`/`corresp`/`sameAs` attributes
-    /// for a node, if the IR node carries the corresponding raw-preserved
-    /// properties (see the reader module's `attach_generic_attrs` for the
-    /// reader side of this round trip).
+    /// The attributes that the reader's `attach_attrs` kept.
     fn generic_attrs(node: &Node) -> Vec<(String, String)> {
-        let mut attrs = Vec::new();
+        let mut attrs: Vec<(String, String)> = node
+            .props
+            .iter()
+            .filter_map(|(key, value)| match value {
+                PropValue::String(value) => {
+                    Some((key.strip_prefix("tei:attr:")?.to_string(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        // `Properties` iterates in no particular order.
+        attrs.sort_unstable();
         if let Some(id) = node.props.get_str(prop::ID) {
             attrs.push(("xml:id".to_string(), id.to_string()));
         }
@@ -1867,10 +2366,14 @@ pub mod write {
     /// Re-emit a generic `span` node tagged with `tei:tag` (see the reader
     /// module's `generic_span`) back to its original TEI element name, with
     /// any element-specific attributes it carried restored.
-    fn write_generic_span(node: &Node, mut attrs: Vec<(String, String)>) -> Vec<TNode> {
+    fn write_generic_span(
+        node: &Node,
+        mut attrs: Vec<(String, String)>,
+        w: &mut Warnings,
+    ) -> Vec<TNode> {
         let tag = match node.props.get_str("tei:tag") {
             Some(tag) => tag,
-            None => return node.children.iter().flat_map(write_inline).collect(),
+            None => return mixed(&node.children, w),
         };
         match tag {
             "date" => {
@@ -1926,19 +2429,41 @@ pub mod write {
             }
             _ => {}
         }
-        vec![tei_element(
-            tag,
-            attrs,
-            node.children.iter().flat_map(write_inline).collect(),
-        )]
+        vec![tei_element(tag, attrs, mixed(&node.children, w))]
     }
 
     /// Convert one rescribe IR (block-level) node into zero or more TEI AST
     /// nodes.
-    fn write_node(node: &Node) -> Vec<TNode> {
+    fn write_node(node: &Node, w: &mut Warnings) -> Vec<TNode> {
+        if is_inline(node) {
+            return write_inline(node, w);
+        }
+        let level = w.head_level;
+        if node.kind.as_str() == node::HEADING
+            && let Some(own) = node.props.get_int(prop::LEVEL)
+            && own != level
+        {
+            w.push(FidelityWarning::new(
+                Severity::Minor,
+                WarningKind::UnsupportedProperty(prop::LEVEL.to_string()),
+                format!(
+                    "a heading of level {own} reads back as level {level}: in TEI, that is up to \
+                     the division it is in"
+                ),
+            ));
+        }
+        w.head_level = head_level_in(node);
+        let mut out = write_block(node, w);
+        w.head_level = level;
+        restore_entity_refs(node, &mut out);
+        warn_lost_props(node, w);
+        out
+    }
+
+    fn write_block(node: &Node, w: &mut Warnings) -> Vec<TNode> {
         let attrs = generic_attrs(node);
         match node.kind.as_str() {
-            node::DOCUMENT => node.children.iter().flat_map(write_node).collect(),
+            node::DOCUMENT => blocks(&node.children, w),
 
             node::DIV => {
                 let mut div_attrs = attrs;
@@ -1957,11 +2482,27 @@ pub mod write {
                     // falling back to plain `div`.
                     _ => node.props.get_str("tei:tag").unwrap_or("div"),
                 };
-                vec![tei_element(
+                // An element this translation doesn't know may hold text.
+                let is_known = matches!(
                     name,
-                    div_attrs,
-                    node.children.iter().flat_map(write_node).collect(),
-                )]
+                    "div"
+                        | "div1"
+                        | "div2"
+                        | "div3"
+                        | "div4"
+                        | "div5"
+                        | "div6"
+                        | "lg"
+                        | "sp"
+                        | "epigraph"
+                        | "argument"
+                );
+                let children = if is_known {
+                    blocks(&node.children, w)
+                } else {
+                    mixed(&node.children, w)
+                };
+                vec![tei_element(name, div_attrs, children)]
             }
 
             // `<listBibl>`'s content model is `(head?, (bibl|biblStruct|
@@ -1969,13 +2510,9 @@ pub mod write {
             // — unlike JATS's `<ref-list>`, no special title-unwrapping is
             // needed here; the ordinary `node::HEADING` arm below already
             // produces exactly that.
-            node::BIBLIOGRAPHY => vec![tei_element(
-                "listBibl",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::BIBLIOGRAPHY => vec![tei_element("listBibl", attrs, blocks(&node.children, w))],
 
-            node::BIBLIOGRAPHY_ENTRY => vec![write_bibliography_entry(node)],
+            node::BIBLIOGRAPHY_ENTRY => vec![write_bibliography_entry(node, w)],
 
             // A `bibliography_field` shouldn't normally appear outside a
             // `BIBLIOGRAPHY_ENTRY`'s own children (handled directly by
@@ -1983,13 +2520,9 @@ pub mod write {
             // this dispatch), but delegate to the same field writer defensively
             // rather than falling to the generic "recurse into children"
             // catch-all below, which would drop the field's role/tag entirely.
-            node::BIBLIOGRAPHY_FIELD => vec![write_bibliography_field(node, None)],
+            node::BIBLIOGRAPHY_FIELD => vec![write_bibliography_field(node, None, w)],
 
-            node::HEADING => vec![tei_element(
-                "head",
-                attrs,
-                node.children.iter().flat_map(write_inline).collect(),
-            )],
+            node::HEADING => vec![tei_element("head", attrs, mixed(&node.children, w))],
 
             node::PARAGRAPH => {
                 let mut p_attrs = attrs;
@@ -2012,26 +2545,17 @@ pub mod write {
                 {
                     p_attrs.push(align);
                 }
-                vec![tei_element(
-                    name,
-                    p_attrs,
-                    node.children.iter().flat_map(write_inline).collect(),
-                )]
+                vec![tei_element(name, p_attrs, mixed(&node.children, w))]
             }
 
-            node::BLOCKQUOTE => vec![tei_element(
-                "quote",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::BLOCKQUOTE => {
+                let name = node.props.get_str("tei:tag").unwrap_or("quote");
+                vec![tei_element(name, attrs, mixed(&node.children, w))]
+            }
 
             node::LIST => {
                 if node.props.get_str("tei:type") == Some("castList") {
-                    return vec![tei_element(
-                        "castList",
-                        attrs,
-                        node.children.iter().flat_map(write_node).collect(),
-                    )];
+                    return vec![tei_element("castList", attrs, blocks(&node.children, w))];
                 }
                 let ordered = node.props.get_bool(prop::ORDERED).unwrap_or(false);
                 let mut list_attrs = attrs;
@@ -2041,11 +2565,7 @@ pub mod write {
                 if ordered && node.props.get_str("tei:type") != Some("ordered") {
                     list_attrs.push(("rend".to_string(), "numbered".to_string()));
                 }
-                vec![tei_element(
-                    "list",
-                    list_attrs,
-                    node.children.iter().flat_map(write_node).collect(),
-                )]
+                vec![tei_element("list", list_attrs, blocks(&node.children, w))]
             }
 
             node::LIST_ITEM => {
@@ -2054,91 +2574,54 @@ pub mod write {
                     Some("castItem") => "castItem",
                     _ => "item",
                 };
-                vec![tei_element(
-                    name,
-                    attrs,
-                    node.children.iter().flat_map(write_node).collect(),
-                )]
+                vec![tei_element(name, attrs, mixed(&node.children, w))]
             }
 
-            node::DEFINITION_LIST => vec![tei_element(
-                "gloss",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::DEFINITION_LIST => vec![tei_element("gloss", attrs, mixed(&node.children, w))],
 
-            node::DEFINITION_TERM => vec![tei_element(
-                "term",
-                attrs,
-                node.children.iter().flat_map(write_inline).collect(),
-            )],
+            node::DEFINITION_TERM => vec![tei_element("term", attrs, mixed(&node.children, w))],
 
-            node::DEFINITION_DESC => vec![tei_element(
-                "def",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::DEFINITION_DESC => {
+                let name = node.props.get_str("tei:tag").unwrap_or("def");
+                vec![tei_element(name, attrs, mixed(&node.children, w))]
+            }
 
             node::CODE_BLOCK => {
-                let content = node.props.get_str(prop::CONTENT).unwrap_or("");
-                vec![tei_element("eg", attrs, vec![tei_text(content)])]
+                let content = string_content(node, prop::CONTENT);
+                vec![tei_element("eg", attrs, content)]
             }
 
-            node::TABLE => vec![tei_element(
-                "table",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::TABLE => vec![tei_element("table", attrs, blocks(&node.children, w))],
 
             node::TABLE_HEAD | node::TABLE_BODY | node::TABLE_FOOT => {
                 // TEI doesn't have thead/tbody, pass through.
-                node.children.iter().flat_map(write_node).collect()
+                blocks(&node.children, w)
             }
 
-            node::TABLE_ROW => vec![tei_element(
-                "row",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::TABLE_ROW => vec![tei_element("row", attrs, blocks(&node.children, w))],
 
             node::TABLE_CELL => {
                 let mut cell_attrs = attrs;
                 table_cell_dims(node, &mut cell_attrs);
-                vec![tei_element(
-                    "cell",
-                    cell_attrs,
-                    node.children.iter().flat_map(write_inline).collect(),
-                )]
+                vec![tei_element("cell", cell_attrs, mixed(&node.children, w))]
             }
 
             node::TABLE_HEADER => {
                 let mut cell_attrs = attrs;
-                cell_attrs.push(("rend".to_string(), "header".to_string()));
+                // Otherwise the source marked it in another way, kept in its attributes.
+                if ["tei:attr:rend", "tei:attr:role"]
+                    .iter()
+                    .all(|key| node.props.get_str(key).is_none())
+                {
+                    cell_attrs.push(("rend".to_string(), "header".to_string()));
+                }
                 table_cell_dims(node, &mut cell_attrs);
-                vec![tei_element(
-                    "cell",
-                    cell_attrs,
-                    node.children.iter().flat_map(write_inline).collect(),
-                )]
+                vec![tei_element("cell", cell_attrs, mixed(&node.children, w))]
             }
 
-            node::FIGURE => vec![tei_element(
-                "figure",
-                attrs,
-                node.children.iter().flat_map(write_node).collect(),
-            )],
+            node::FIGURE => vec![tei_element("figure", attrs, blocks(&node.children, w))],
 
-            "figcaption" => vec![tei_element(
-                "figDesc",
-                attrs,
-                node.children.iter().flat_map(write_inline).collect(),
-            )],
-
-            node::IMAGE => {
-                let mut graphic_attrs = attrs;
-                graphic_url_attrs(node, &mut graphic_attrs);
-                vec![tei_element("graphic", graphic_attrs, vec![])]
-            }
+            "figcaption" => vec![tei_element("figDesc", attrs, mixed(&node.children, w))],
 
             node::HORIZONTAL_RULE => vec![tei_element("pb", attrs, vec![])],
 
@@ -2150,28 +2633,29 @@ pub mod write {
                 if let Some(t) = node.props.get_str("tei:type") {
                     note_attrs.push(("type".to_string(), t.to_string()));
                 }
-                vec![tei_element(
-                    "note",
-                    note_attrs,
-                    node.children.iter().flat_map(write_node).collect(),
-                )]
-            }
-
-            "math_display" => {
-                let mut children = Vec::new();
-                if let Some(source) = node.props.get_str("math:source") {
-                    children.push(tei_text(source));
+                if let Some(label) = node.props.get_str(prop::LABEL)
+                    && node.props.get_str(prop::ID).is_none()
+                {
+                    note_attrs.push(("xml:id".to_string(), note_id(label)));
                 }
-                vec![tei_element("formula", attrs, children)]
+                vec![tei_element("note", note_attrs, mixed(&node.children, w))]
             }
 
-            // Inline nodes that appear at block level: wrap in a <p>.
-            node::TEXT | node::EMPHASIS | node::STRONG | node::CODE | node::LINK | node::SPAN => {
-                vec![tei_element("p", vec![], write_inline(node))]
-            }
+            "math_display" => vec![tei_element(
+                "formula",
+                attrs,
+                string_content(node, "math:source"),
+            )],
 
-            _ => node.children.iter().flat_map(write_node).collect(),
+            node::RAW_BLOCK => write_raw(node, w),
+
+            _ => unsupported(node, w),
         }
+    }
+
+    /// An `xml:id` for the note with this label, which may not be a valid XML name by itself.
+    fn note_id(label: &str) -> String {
+        format!("fn-{label}")
     }
 
     /// Restore `cols`/`rows` attributes onto a `<cell>` from their
@@ -2186,7 +2670,20 @@ pub mod write {
     }
 
     /// Restore `url`/`width`/`height` attributes onto a `<graphic>` element.
-    fn graphic_url_attrs(node: &Node, attrs: &mut Vec<(String, String)>) {
+    fn graphic_url_attrs(node: &Node, attrs: &mut Vec<(String, String)>, w: &mut Warnings) {
+        for key in [prop::ALT, prop::TITLE] {
+            if node
+                .props
+                .get_str(key)
+                .is_some_and(|value| !value.is_empty())
+            {
+                w.push(FidelityWarning::new(
+                    Severity::Minor,
+                    WarningKind::UnsupportedProperty(key.to_string()),
+                    format!("dropped the `{key}` of an image"),
+                ));
+            }
+        }
         if let Some(url) = node.props.get_str(prop::URL) {
             attrs.push(("url".to_string(), url.to_string()));
         }
@@ -2200,7 +2697,17 @@ pub mod write {
 
     /// Convert one rescribe IR (inline-level) node into zero or more TEI AST
     /// nodes.
-    fn write_inline(node: &Node) -> Vec<TNode> {
+    fn write_inline(node: &Node, w: &mut Warnings) -> Vec<TNode> {
+        if !is_inline(node) && node.kind.as_str() != node::IMAGE {
+            return write_node(node, w);
+        }
+        let mut out = write_run(node, w);
+        restore_entity_refs(node, &mut out);
+        warn_lost_props(node, w);
+        out
+    }
+
+    fn write_run(node: &Node, w: &mut Warnings) -> Vec<TNode> {
         let attrs = generic_attrs(node);
         match node.kind.as_str() {
             node::TEXT => match node.props.get_str(prop::CONTENT) {
@@ -2213,39 +2720,34 @@ pub mod write {
                 // value on `<hi>` it didn't otherwise recognize) takes priority
                 // over the default "italic" mapping, so an unrecognized rend
                 // value round-trips rather than being silently coerced.
+                if let Some(name @ "emph") = node.props.get_str("tei:tag") {
+                    return vec![tei_element(name, attrs, mixed(&node.children, w))];
+                }
                 let rend = node.props.get_str("tei:rend").unwrap_or("italic");
-                hi_element(rend, attrs, node)
+                hi_element(rend, attrs, node, w)
             }
-            node::STRONG => hi_element("bold", attrs, node),
-            node::UNDERLINE => hi_element("underline", attrs, node),
-            node::STRIKEOUT => hi_element("strike", attrs, node),
-            node::SUBSCRIPT => hi_element("sub", attrs, node),
-            node::SUPERSCRIPT => hi_element("sup", attrs, node),
-            node::SMALL_CAPS => hi_element("sc", attrs, node),
+            node::STRONG => hi_element("bold", attrs, node, w),
+            node::UNDERLINE => hi_element("underline", attrs, node, w),
+            node::STRIKEOUT => hi_element("strike", attrs, node, w),
+            node::SUBSCRIPT => hi_element("sub", attrs, node, w),
+            node::SUPERSCRIPT => hi_element("sup", attrs, node, w),
+            node::SMALL_CAPS => hi_element("sc", attrs, node, w),
 
             node::CODE => {
-                let mut children: Vec<TNode> = node
-                    .props
-                    .get_str(prop::CONTENT)
-                    .map(tei_text)
-                    .into_iter()
-                    .collect();
-                children.extend(node.children.iter().flat_map(write_inline));
+                let mut children = string_content(node, prop::CONTENT);
+                children.extend(mixed(&node.children, w));
                 vec![tei_element("code", attrs, children)]
             }
 
-            node::SPAN => write_generic_span(node, attrs),
+            node::SPAN => write_generic_span(node, attrs, w),
 
             node::LINK => {
                 let mut link_attrs = attrs;
                 if let Some(url) = node.props.get_str(prop::URL) {
                     link_attrs.push(("target".to_string(), url.to_string()));
                 }
-                vec![tei_element(
-                    "ref",
-                    link_attrs,
-                    node.children.iter().flat_map(write_inline).collect(),
-                )]
+                let name = node.props.get_str("tei:tag").unwrap_or("ref");
+                vec![tei_element(name, link_attrs, mixed(&node.children, w))]
             }
 
             node::LINE_BREAK => vec![tei_element("lb", attrs, vec![])],
@@ -2254,43 +2756,57 @@ pub mod write {
 
             node::IMAGE => {
                 let mut graphic_attrs = attrs;
-                graphic_url_attrs(node, &mut graphic_attrs);
-                vec![tei_element("graphic", graphic_attrs, vec![])]
+                graphic_url_attrs(node, &mut graphic_attrs, w);
+                vec![tei_element(
+                    "graphic",
+                    graphic_attrs,
+                    mixed(&node.children, w),
+                )]
             }
 
             "math_inline" => {
-                let mut children = Vec::new();
-                if let Some(source) = node.props.get_str("math:source") {
-                    children.push(tei_text(source));
-                }
-                vec![tei_element("formula", attrs, children)]
+                let mut formula_attrs = attrs;
+                formula_attrs.push(("type".to_string(), "inline".to_string()));
+                vec![tei_element(
+                    "formula",
+                    formula_attrs,
+                    string_content(node, "math:source"),
+                )]
             }
 
-            // A raw entity reference preserved by the reader: re-emit verbatim.
+            node::QUOTED => vec![tei_element("q", attrs, mixed(&node.children, w))],
+
+            node::FOOTNOTE_REF => match node.props.get_str(prop::LABEL) {
+                Some(label) => {
+                    let mut ref_attrs = attrs;
+                    ref_attrs.push(("target".to_string(), format!("#{}", note_id(label))));
+                    vec![tei_element("ref", ref_attrs, vec![])]
+                }
+                None => unsupported(node, w),
+            },
+
             node::RAW_INLINE => match node.props.get_str("tei:entity") {
                 Some(name) => vec![TNode::EntityRef {
                     name: name.to_string(),
+                    replacement: None,
                     span: TSpan::NONE,
                 }],
-                None => node.children.iter().flat_map(write_inline).collect(),
+                None => write_raw(node, w),
             },
 
-            _ => node.children.iter().flat_map(write_inline).collect(),
+            _ => unsupported(node, w),
         }
     }
 
-    fn hi_element(rend: &str, mut attrs: Vec<(String, String)>, node: &Node) -> Vec<TNode> {
+    fn hi_element(
+        rend: &str,
+        mut attrs: Vec<(String, String)>,
+        node: &Node,
+        w: &mut Warnings,
+    ) -> Vec<TNode> {
         attrs.push(("rend".to_string(), rend.to_string()));
-        vec![tei_element(
-            "hi",
-            attrs,
-            node.children.iter().flat_map(write_inline).collect(),
-        )]
+        vec![tei_element("hi", attrs, mixed(&node.children, w))]
     }
-
-    /// The five TEI `att.datable` dating-value attribute names — see the
-    /// reader module's constant of the same name.
-    const DATE_ATTRS: [&str; 5] = ["when", "notBefore", "notAfter", "from", "to"];
 
     /// Write a `bibliography_entry` node back to `<biblStruct>`/`<bibl>`/
     /// `<monogr>`/`<series>` (see the reader module's `build_bibliography_entry`
@@ -2320,8 +2836,14 @@ pub mod write {
     /// `publisher`/`pubPlace`; for every other tag it's the first child of
     /// whichever direct-field group it belongs to. Mirrors the "dates move to a
     /// canonical position rather than an exact original slot" precedent already
-    /// established by `rescribe-write-jats::write_bibliography_entry`.
-    fn write_bibliography_entry(node: &Node) -> TNode {
+    /// established by jats-fmt's `write_bibliography_entry`.
+    fn write_bibliography_entry(node: &Node, w: &mut Warnings) -> TNode {
+        let mut entry = bibliography_entry(node, w);
+        restore_entity_refs(node, std::slice::from_mut(&mut entry));
+        entry
+    }
+
+    fn bibliography_entry(node: &Node, w: &mut Warnings) -> TNode {
         let attrs = generic_attrs(node);
         let tag = node.props.get_str("tei:tag").unwrap_or("biblStruct");
         let date_kid = match node.props.get(prop::DATE) {
@@ -2336,12 +2858,12 @@ pub mod write {
         match tag {
             "bibl" => {
                 let mut kids: Vec<TNode> = date_kid.into_iter().collect();
-                write_entry_children(&node.children, None, None, None, &mut kids);
+                write_entry_children(&node.children, None, None, None, &mut kids, w);
                 tei_element("bibl", attrs, kids)
             }
             "series" => {
                 let mut kids: Vec<TNode> = date_kid.into_iter().collect();
-                write_entry_children(&node.children, Some("s"), None, None, &mut kids);
+                write_entry_children(&node.children, Some("s"), None, None, &mut kids, w);
                 tei_element("series", attrs, kids)
             }
             "monogr" => {
@@ -2353,6 +2875,7 @@ pub mod write {
                     Some(&mut imprint_kids),
                     None,
                     &mut kids,
+                    w,
                 );
                 if !imprint_kids.is_empty() {
                     kids.push(tei_element("imprint", vec![], imprint_kids));
@@ -2368,6 +2891,7 @@ pub mod write {
                     None,
                     Some(&mut nested),
                     &mut direct,
+                    w,
                 );
                 let mut kids = Vec::new();
                 if !direct.is_empty() {
@@ -2404,11 +2928,12 @@ pub mod write {
         mut imprint_out: Option<&mut Vec<TNode>>,
         mut nested_out: Option<&mut Vec<TNode>>,
         out: &mut Vec<TNode>,
+        w: &mut Warnings,
     ) {
         let mut iter = children.iter().peekable();
         while let Some(child) = iter.next() {
             if child.kind.as_str() == node::BIBLIOGRAPHY_ENTRY {
-                let written = write_bibliography_entry(child);
+                let written = write_bibliography_entry(child, w);
                 match nested_out.as_deref_mut() {
                     Some(nested) => nested.push(written),
                     None => out.push(written),
@@ -2416,14 +2941,14 @@ pub mod write {
                 continue;
             }
             if child.kind.as_str() != node::BIBLIOGRAPHY_FIELD {
-                out.extend(write_inline(child));
+                out.extend(write_inline(child, w));
                 continue;
             }
             let role = child.props.get_str(prop::FIELD_ROLE);
             if let Some(imprint) = imprint_out.as_deref_mut()
                 && matches!(role, Some("publisher") | Some("publisher_location"))
             {
-                imprint.push(write_bibliography_field(child, default_title_level));
+                imprint.push(write_bibliography_field(child, default_title_level, w));
                 continue;
             }
             if child.props.get_str("tei:tag") == Some("biblScope")
@@ -2436,18 +2961,18 @@ pub mod write {
             {
                 let from = field_plain_text(child);
                 let to = field_plain_text(next);
-                out.push(tei_element(
-                    "biblScope",
-                    vec![
-                        ("unit".to_string(), "page".to_string()),
-                        ("from".to_string(), from),
-                        ("to".to_string(), to),
-                    ],
-                    vec![],
-                ));
+                let mut scope_attrs = generic_attrs(child);
+                scope_attrs.extend([
+                    ("unit".to_string(), "page".to_string()),
+                    ("from".to_string(), from),
+                    ("to".to_string(), to),
+                ]);
+                let mut scope = tei_element("biblScope", scope_attrs, vec![]);
+                restore_entity_refs(child, std::slice::from_mut(&mut scope));
+                out.push(scope);
                 continue;
             }
-            out.push(write_bibliography_field(child, default_title_level));
+            out.push(write_bibliography_field(child, default_title_level, w));
         }
     }
 
@@ -2478,14 +3003,18 @@ pub mod write {
     /// itself carries no raw-preserved `tei:attr:level` — see
     /// `write_bibliography_entry`'s per-tag calls for how the structural
     /// position (analytic/monogr/series) determines this default.
-    fn write_bibliography_field(node: &Node, default_title_level: Option<&str>) -> TNode {
-        let inline_children: Vec<TNode> = node.children.iter().flat_map(write_inline).collect();
+    fn write_bibliography_field(
+        node: &Node,
+        default_title_level: Option<&str>,
+        w: &mut Warnings,
+    ) -> TNode {
+        let inline_children: Vec<TNode> = mixed(&node.children, w);
         let role = node.props.get_str(prop::FIELD_ROLE).unwrap_or("misc");
         let tag = node
             .props
             .get_str("tei:tag")
             .unwrap_or_else(|| default_tag_for_role(role));
-        let mut attrs = Vec::new();
+        let mut attrs = generic_attrs(node);
         match tag {
             "title" => {
                 let level = node.props.get_str("tei:attr:level").or(default_title_level);
@@ -2509,23 +3038,11 @@ pub mod write {
                     attrs.push(("unit".to_string(), unit.to_string()));
                 }
             }
-            // A demoted secondary/unresolved date (see the reader module's
-            // `build_bibliography_entry`) — restore whichever raw dating
-            // attributes it carried.
-            "date" => {
-                for name in DATE_ATTRS {
-                    if let Some(v) = node.props.get_str(&format!("tei:attr:{name}")) {
-                        attrs.push((name.to_string(), v.to_string()));
-                    }
-                    let iso_name = format!("{name}-iso");
-                    if let Some(v) = node.props.get_str(&format!("tei:attr:{iso_name}")) {
-                        attrs.push((iso_name, v.to_string()));
-                    }
-                }
-            }
             _ => {}
         }
-        tei_element(tag, attrs, inline_children)
+        let mut field = tei_element(tag, attrs, inline_children);
+        restore_entity_refs(node, std::slice::from_mut(&mut field));
+        field
     }
 
     /// `prop::FIELD_ROLE`'s standard vocabulary, mapped to the TEI element a
@@ -2699,9 +3216,169 @@ pub mod write {
             assert!(xml.contains("&custom;"));
         }
 
+        /// Read and write a document, check that it comes out as `expected` and give the warnings.
+        fn check_document(tei: &str, expected: &str) -> Vec<FidelityWarning> {
+            let parsed = super::super::read::parse(tei).unwrap();
+            let emitted = emit(&parsed.value).unwrap();
+            let xml = String::from_utf8(emitted.value).unwrap();
+            let declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+            assert_eq!(xml, format!("{declaration}{expected}"));
+            let mut warnings = parsed.warnings;
+            warnings.extend(emitted.warnings);
+            warnings
+        }
+
+        const HEADER: &str = "<teiHeader xml:lang=\"en\"><fileDesc><titleStmt>\
+             <title>Main</title><title type=\"sub\">Sub</title>\
+             <author ref=\"#j\"><persName>Jane</persName></author>\
+             <respStmt><resp>a</resp></respStmt><respStmt><resp>b</resp></respStmt></titleStmt>\
+             <publicationStmt><publisher>A</publisher><publisher>B; C</publisher>\
+             <idno type=\"DOI\">1</idno><idno type=\"ISBN\">2</idno></publicationStmt>\
+             <sourceDesc><p>born digital</p></sourceDesc></fileDesc><!-- c -->\
+             <profileDesc><textClass><keywords><term>Paris, France</term><term>x</term></keywords>\
+             </textClass></profileDesc>\
+             <revisionDesc><change>Fixed: typo</change></revisionDesc></teiHeader>";
+
+        #[test]
+        fn a_document_survives_a_round_trip() {
+            let tei = format!(
+                "<?xml-model href=\"tei.rng\"?><!-- a --><!DOCTYPE TEI [<!ENTITY b \"u\">]>\
+                 <TEI xmlns=\"http://www.tei-c.org/ns/1.0\" xml:id=\"t\" xmlns:m=\"urn:m\">{HEADER}\
+                 <text n=\"1\"><front><p>f</p></front>\
+                 <body rend=\"&b;\"><formula><m:mi>x</m:mi></formula><!-- c --></body>\
+                 <back><p>b</p></back></text></TEI><!-- z -->"
+            );
+            let warnings = check_document(&tei, &tei);
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+
+        #[test]
+        fn repeated_header_fields_are_all_kept() {
+            let tei = format!("<TEI>{HEADER}<text><body/></text></TEI>");
+            let mut doc = super::super::read::parse(&tei).unwrap().value;
+            for (key, value) in [
+                ("title", "Main"),
+                ("subtitle", "Sub"),
+                ("author", "Jane"),
+                ("publisher", "A; B; C"),
+                ("idno", "1; 2"),
+                ("respStmt", "a; b"),
+            ] {
+                assert_eq!(doc.metadata.get_str(key), Some(value));
+            }
+            assert!(!doc.metadata.contains("persName_raw"));
+
+            // The header has to be made anew, still with everything there is a field for.
+            doc.metadata.set("title", "New");
+            let emitted = emit(&doc).unwrap();
+            assert_eq!(emitted.warnings.len(), 1, "{:?}", emitted.warnings);
+            let xml = String::from_utf8(emitted.value).unwrap();
+            for part in [
+                "<title>New</title><title type=\"sub\">Sub</title><author>Jane</author>\
+                 <respStmt><resp>a</resp></respStmt><respStmt><resp>b</resp></respStmt></titleStmt>",
+                "<publisher>A</publisher><publisher>B; C</publisher>",
+                "<term>Paris, France</term><term>x</term>",
+                "<change>Fixed: typo</change>",
+            ] {
+                assert!(xml.contains(part), "{part} in {xml}");
+            }
+        }
+
+        #[test]
+        fn encoded_input_is_decoded() {
+            let tei = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\
+                <TEI><text><body><p>\xE9</p></body></text></TEI>";
+            let parsed = super::super::read::parse_bytes(tei).unwrap();
+            assert!(parsed.warnings.is_empty());
+            let xml = String::from_utf8(emit(&parsed.value).unwrap().value).unwrap();
+            assert!(xml.contains("<p>\u{e9}</p>"));
+        }
+
+        #[test]
+        fn entity_text_is_limited() {
+            let tei = format!(
+                "<!DOCTYPE TEI [<!ENTITY e \"{}\">]><TEI><text><body><p>{}</p></body></text></TEI>",
+                "x".repeat(1 << 20),
+                "&e;".repeat(1000)
+            );
+            let parsed = super::super::read::parse(&tei).unwrap();
+            assert_eq!(parsed.warnings.len(), 984);
+        }
+
+        #[test]
+        fn what_xml_cannot_hold_is_replaced_with_a_warning() {
+            let doc = Document {
+                content: Node::new(node::DOCUMENT).child(
+                    Node::new(node::PARAGRAPH)
+                        .child(Node::new(node::TEXT).prop(prop::CONTENT, "a\u{1}b"))
+                        .child(Node::new(node::SPAN).prop("tei:tag", "x y")),
+                ),
+                resources: Default::default(),
+                metadata: Properties::new(),
+                source: None,
+            };
+            let emitted = emit(&doc).unwrap();
+            assert_eq!(emitted.warnings.len(), 1);
+            let xml = String::from_utf8(emitted.value).unwrap();
+            assert!(xml.contains("<p>a\u{FFFD}b<x_y/></p>"), "{xml}");
+        }
+
+        #[test]
+        fn lost_properties_are_reported() {
+            let doc = Document {
+                content: Node::new(node::DOCUMENT)
+                    .child(Node::new(node::HEADING).prop(prop::LEVEL, 3i64))
+                    .child(
+                        Node::new(node::PARAGRAPH)
+                            .child(Node::new(node::QUOTED).prop(prop::QUOTE_TYPE, "single")),
+                    ),
+                resources: Default::default(),
+                metadata: Properties::new(),
+                source: None,
+            };
+            assert_eq!(emit(&doc).unwrap().warnings.len(), 2);
+        }
+
+        /// Read and write `body`, and check that it comes out unchanged.
+        fn assert_body_unchanged(body: &str) {
+            let tei = format!("<TEI><text><body>{body}</body></text></TEI>");
+            let parsed = super::super::read::parse(&tei).unwrap();
+            let emitted = emit(&parsed.value).unwrap();
+            let xml = String::from_utf8(emitted.value).unwrap();
+            assert!(xml.contains(&format!("<body>{body}</body>")), "{xml}");
+        }
+
+        #[test]
+        fn body_content_survives_a_round_trip() {
+            for body in [
+                "<p><hi rend=\"bold\">a</hi> <hi rend=\"bold\">b</hi></p>",
+                "<p facs=\"#f1\" resp=\"#ed\">a</p>",
+                "<p>a<note place=\"foot\">b <hi rend=\"italic\">c</hi></note></p>",
+                "<list><item>a <hi rend=\"italic\">b</hi> c</item></list>",
+                "<table><row><cell role=\"label\">a</cell><cell>b</cell></row></table>",
+                "<div2><head>a</head><p>b</p><lb/><gap reason=\"lost\"/></div2>",
+                "<p>a <ptr target=\"#b\"/> <emph>c</emph></p>",
+                "<formula notation=\"mathml\"><math><mi>x</mi></math></formula>",
+                "<cit><quote>a</quote><bibl>b</bibl></cit>",
+                "<p><w>a</w><c> </c><w>b</w></p>",
+                "<p>a<hi rend=\"italic\"> </hi>b<hi rend=\"bold\"> c </hi></p>",
+                "<p>a<!-- b --><?c d?></p>",
+                "<p><ref cert=\"&amp;c;\" target=\"&base;/x\">a</ref></p>",
+            ] {
+                assert_body_unchanged(body);
+            }
+        }
+
+        #[test]
+        fn deep_nesting_is_kept_as_raw_xml() {
+            let depth = 5_000;
+            let body = "<div>".repeat(depth) + "<p>a</p>" + &"</div>".repeat(depth);
+            assert_body_unchanged(&body);
+        }
+
         #[test]
         fn test_roundtrip_biblstruct_markup_survives() {
-            // Regression test for the TEI citation/bibliography vertical: a
+            // A
             // `<hi>` nested inside an `<analytic>` `<title>` must survive
             // parse -> emit -> reparse -> emit byte-for-byte, and the second
             // generation's output must be stable (proving `bibliography_field`
@@ -2726,7 +3403,7 @@ pub mod write {
 }
 
 #[cfg(all(feature = "reader-ast", feature = "rescribe"))]
-pub use read::parse;
+pub use read::{parse, parse_bytes};
 
 #[cfg(all(feature = "writer-builder", feature = "rescribe"))]
 pub use write::emit;

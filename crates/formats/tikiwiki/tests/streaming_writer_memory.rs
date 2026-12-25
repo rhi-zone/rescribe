@@ -1,29 +1,12 @@
-//! Guard against reintroducing buffer-everything behaviour in
-//! `tikiwiki::writer::Writer`.
+//! Peak live heap of `tikiwiki::writer::Writer` must stay flat as the document
+//! grows: it writes each block to the sink when the block ends.
 //!
-//! `Writer` used to push every event into a `Vec<OwnedEvent>` and reconstruct
-//! a `TikiwikiDoc` AST before emitting anything (via `emit::build`), so peak
-//! memory grew with the whole document. The current writer emits each event
-//! straight into the shared output buffer and flushes to the sink as soon as
-//! a top-level block closes, so peak live heap must stay flat as the
-//! document grows.
-//!
-//! This measures the *cost shape*, not the output: a 100x longer document
-//! must not cost meaningfully more live heap at its peak. A regression to
-//! event buffering or AST reconstruction would show up here as a ~100x
-//! ratio.
-//!
-//! The test binary owns the global allocator, so it deliberately contains
-//! only this one test — a process may only define one
-//! `#[global_allocator]`, and sharing it with tikiwiki's other (parallel,
-//! concurrently-running) unit tests would pollute the peak reading with
-//! unrelated allocations. Modeled on
-//! `ooxml-wml/tests/streaming_writer_memory.rs`.
+//! The counters are thread-local, so other threads don't disturb them.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::io::Write;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tikiwiki::OwnedEvent;
 use tikiwiki::writer::Writer;
@@ -32,25 +15,35 @@ use tikiwiki::writer::Writer;
 // Peak-live-bytes allocator
 // ---------------------------------------------------------------------------
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Can go below zero: memory may be freed by another thread than the one
+    /// that allocated it.
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+fn count(change: isize) {
+    // Fails while the thread is being torn down, which is after the test.
+    let _ = LIVE.try_with(|live| {
+        live.set(live.get() + change);
+        let _ = PEAK.try_with(|peak| peak.set(peak.get().max(live.get())));
+    });
+}
 
 struct PeakAlloc;
 
 unsafe impl GlobalAlloc for PeakAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
-        PEAK.fetch_max(live, Ordering::Relaxed);
+        count(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        count(-(layout.size() as isize));
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let live = LIVE.fetch_add(new_size, Ordering::Relaxed) + new_size;
-        PEAK.fetch_max(live, Ordering::Relaxed);
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        count(new_size as isize);
+        count(-(layout.size() as isize));
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -85,8 +78,8 @@ impl Write for NullSink {
 /// carries it. Nothing is pre-built into a `Vec`, so any growth measured
 /// here belongs to the writer itself.
 fn peak_bytes_for(paragraphs: usize) -> u64 {
-    let before = LIVE.load(Ordering::Relaxed);
-    PEAK.store(before, Ordering::Relaxed);
+    let before = LIVE.get();
+    PEAK.set(before);
 
     let mut w = Writer::new(NullSink { total: 0 });
     for i in 0..paragraphs {
@@ -98,7 +91,7 @@ fn peak_bytes_for(paragraphs: usize) -> u64 {
     }
     w.finish();
 
-    PEAK.load(Ordering::Relaxed).saturating_sub(before) as u64
+    (PEAK.get() - before) as u64
 }
 
 #[test]

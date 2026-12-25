@@ -1,13 +1,18 @@
-//! Streaming event iterator over a parsed `HaddockDoc`.
+//! Events, and the pull iterator over them, which runs the scanners as events are
+//! requested.
 
 use std::borrow::Cow;
 
-use crate::ast::*;
+use crate::ast::{ImageSyntax, LinkSyntax, ListMarker};
 
-/// A streaming event from a Haddock document.
-#[derive(Debug, PartialEq)]
+#[cfg(feature = "reader-streaming")]
+pub use iter::{EventIter, events};
+
+/// The fields correspond to those of [`Block`](crate::Block) and
+/// [`Inline`](crate::Inline).
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
+    // ── Blocks ────────────────────────────────────────────────────────────
     StartParagraph,
     EndParagraph,
     StartHeading {
@@ -17,18 +22,23 @@ pub enum Event<'a> {
     CodeBlock {
         content: Cow<'a, str>,
     },
-    AtCodeBlock {
-        content: Cow<'a, str>,
+    StartAtCodeBlock {
+        fenced: bool,
     },
+    EndAtCodeBlock,
     StartUnorderedList,
     EndUnorderedList,
     StartOrderedList,
     EndOrderedList,
-    StartListItem,
+    StartListItem {
+        marker: ListMarker,
+    },
     EndListItem,
     StartDefinitionList,
     EndDefinitionList,
-    StartDefinitionTerm,
+    StartDefinitionTerm {
+        colon: bool,
+    },
     EndDefinitionTerm,
     StartDefinitionDesc,
     EndDefinitionDesc,
@@ -36,234 +46,226 @@ pub enum Event<'a> {
         expression: Cow<'a, str>,
         result: Option<Cow<'a, str>>,
     },
-    StartBlockquote,
-    EndBlockquote,
     Property {
-        key: Cow<'a, str>,
-        name: Option<Cow<'a, str>>,
+        content: Cow<'a, str>,
     },
-    EndProperty,
+    Since {
+        version: Cow<'a, str>,
+    },
+    StartTable,
+    EndTable,
+    StartTableRow {
+        header: bool,
+    },
+    EndTableRow,
+    StartTableCell {
+        colspan: usize,
+        rowspan: usize,
+    },
+    EndTableCell,
 
-    // ── Inline events ─────────────────────────────────────────────────────────
+    // ── Inlines ───────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
-    InlineCode(Cow<'a, str>),
+    StartCode,
+    EndCode,
     StartStrong,
     EndStrong,
     StartEmphasis,
     EndEmphasis,
+    Identifier {
+        namespace: Option<char>,
+        open: char,
+        name: Cow<'a, str>,
+        close: char,
+    },
+    /// Without `labeled` there is nothing between start and end.
+    StartModuleLink {
+        module: Cow<'a, str>,
+        labeled: bool,
+    },
+    EndModuleLink,
+    /// Encloses the label, if there is one.
     StartLink {
-        url: String,
-        text: String,
+        url: Cow<'a, str>,
+        syntax: LinkSyntax,
     },
     EndLink,
-    ModuleLink {
-        module: String,
+    /// Encloses the alternative text, if there is one.
+    StartImage {
+        url: Cow<'a, str>,
+        syntax: ImageSyntax,
     },
+    EndImage,
+    Anchor(Cow<'a, str>),
+    MathInline(Cow<'a, str>),
+    MathDisplay(Cow<'a, str>),
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that borrows nothing.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event.
+impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
+        fn own(s: Cow<'_, str>) -> Cow<'static, str> {
+            Cow::Owned(s.into_owned())
+        }
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
+            Event::StartParagraph => Event::StartParagraph,
+            Event::EndParagraph => Event::EndParagraph,
+            Event::StartHeading { level } => Event::StartHeading { level },
+            Event::EndHeading => Event::EndHeading,
             Event::CodeBlock { content } => Event::CodeBlock {
-                content: Cow::Owned(content.into_owned()),
+                content: own(content),
             },
-            Event::AtCodeBlock { content } => Event::AtCodeBlock {
-                content: Cow::Owned(content.into_owned()),
-            },
+            Event::StartAtCodeBlock { fenced } => Event::StartAtCodeBlock { fenced },
+            Event::EndAtCodeBlock => Event::EndAtCodeBlock,
+            Event::StartUnorderedList => Event::StartUnorderedList,
+            Event::EndUnorderedList => Event::EndUnorderedList,
+            Event::StartOrderedList => Event::StartOrderedList,
+            Event::EndOrderedList => Event::EndOrderedList,
+            Event::StartListItem { marker } => Event::StartListItem { marker },
+            Event::EndListItem => Event::EndListItem,
+            Event::StartDefinitionList => Event::StartDefinitionList,
+            Event::EndDefinitionList => Event::EndDefinitionList,
+            Event::StartDefinitionTerm { colon } => Event::StartDefinitionTerm { colon },
+            Event::EndDefinitionTerm => Event::EndDefinitionTerm,
+            Event::StartDefinitionDesc => Event::StartDefinitionDesc,
+            Event::EndDefinitionDesc => Event::EndDefinitionDesc,
             Event::DocTest { expression, result } => Event::DocTest {
-                expression: Cow::Owned(expression.into_owned()),
-                result: result.map(|r| Cow::Owned(r.into_owned())),
+                expression: own(expression),
+                result: result.map(own),
             },
-            Event::Property { key, name } => Event::Property {
-                key: Cow::Owned(key.into_owned()),
-                name: name.map(|n| Cow::Owned(n.into_owned())),
+            Event::Property { content } => Event::Property {
+                content: own(content),
             },
-            // All other variants contain only String/'static fields.
-            other => unsafe { std::mem::transmute::<Event<'_>, OwnedEvent>(other) },
-        }
-    }
-}
-
-// ── True pull iterator ────────────────────────────────────────────────────────
-
-/// An iterator that produces [`Event`]s from a Haddock document.
-pub struct EventIter<'a> {
-    doc: HaddockDoc,
-    block_idx: usize,
-    /// Stack of pending events for the current block.
-    pending: Vec<Event<'a>>,
-}
-
-/// Create an event iterator from input text.
-pub fn events(input: &str) -> EventIter<'_> {
-    let (doc, _) = crate::parse::parse(input);
-    events_owned(doc)
-}
-
-/// Create an event iterator from an already-parsed, fully owned document.
-///
-/// `EventIter<'a>` never actually borrows anything through `'a` — `doc` is
-/// owned and every `Event` variant `expand_block`/`expand_inline` push is
-/// `Cow::Owned` (see the module's `expand_*` methods). The lifetime
-/// parameter exists only because [`Events::events`](rescribe_format_api::Events)
-/// borrows raw `&[u8]` input, mirroring `zip-fmt`'s precedent of a GAT
-/// lifetime an impl simply doesn't use — so this constructor can hand back
-/// an `EventIter<'static>`, which coerces (by covariance) to whatever
-/// caller-supplied lifetime `Self::EventIter<'_>` needs, entirely detached
-/// from the `&str`/`&[u8]` that produced `doc`.
-pub(crate) fn events_owned(doc: HaddockDoc) -> EventIter<'static> {
-    EventIter {
-        doc,
-        block_idx: 0,
-        pending: Vec::new(),
-    }
-}
-
-impl<'a> Iterator for EventIter<'a> {
-    type Item = Event<'a>;
-
-    fn next(&mut self) -> Option<Event<'a>> {
-        // Drain pending events first (reversed so we can pop)
-        if let Some(ev) = self.pending.pop() {
-            return Some(ev);
-        }
-
-        if self.block_idx >= self.doc.blocks.len() {
-            return None;
-        }
-
-        let block = self.doc.blocks[self.block_idx].clone();
-        self.block_idx += 1;
-        self.expand_block(block);
-        self.pending.pop()
-    }
-}
-
-impl<'a> EventIter<'a> {
-    fn expand_block(&mut self, block: Block) {
-        // Push events in reverse order so pop() yields them in forward order.
-        match block {
-            Block::Heading { level, inlines, .. } => {
-                self.pending.push(Event::EndHeading);
-                self.expand_inlines_reversed(&inlines);
-                self.pending.push(Event::StartHeading { level });
+            Event::Since { version } => Event::Since {
+                version: own(version),
+            },
+            Event::StartTable => Event::StartTable,
+            Event::EndTable => Event::EndTable,
+            Event::StartTableRow { header } => Event::StartTableRow { header },
+            Event::EndTableRow => Event::EndTableRow,
+            Event::StartTableCell { colspan, rowspan } => {
+                Event::StartTableCell { colspan, rowspan }
             }
-            Block::Paragraph { inlines, .. } => {
-                self.pending.push(Event::EndParagraph);
-                self.expand_inlines_reversed(&inlines);
-                self.pending.push(Event::StartParagraph);
-            }
-            Block::CodeBlock { content, .. } => {
-                self.pending.push(Event::CodeBlock {
-                    content: Cow::Owned(content),
-                });
-            }
-            Block::AtCodeBlock { content, .. } => {
-                self.pending.push(Event::AtCodeBlock {
-                    content: Cow::Owned(content),
-                });
-            }
-            Block::UnorderedList { items, .. } => {
-                self.pending.push(Event::EndUnorderedList);
-                for item in items.into_iter().rev() {
-                    self.pending.push(Event::EndListItem);
-                    self.expand_inlines_reversed(&item);
-                    self.pending.push(Event::StartListItem);
-                }
-                self.pending.push(Event::StartUnorderedList);
-            }
-            Block::OrderedList { items, .. } => {
-                self.pending.push(Event::EndOrderedList);
-                for item in items.into_iter().rev() {
-                    self.pending.push(Event::EndListItem);
-                    self.expand_inlines_reversed(&item);
-                    self.pending.push(Event::StartListItem);
-                }
-                self.pending.push(Event::StartOrderedList);
-            }
-            Block::DefinitionList { items, .. } => {
-                self.pending.push(Event::EndDefinitionList);
-                for (term, desc) in items.into_iter().rev() {
-                    self.pending.push(Event::EndDefinitionDesc);
-                    self.expand_inlines_reversed(&desc);
-                    self.pending.push(Event::StartDefinitionDesc);
-                    self.pending.push(Event::EndDefinitionTerm);
-                    self.expand_inlines_reversed(&term);
-                    self.pending.push(Event::StartDefinitionTerm);
-                }
-                self.pending.push(Event::StartDefinitionList);
-            }
-            Block::DocTest {
-                expression, result, ..
-            } => {
-                self.pending.push(Event::DocTest {
-                    expression: Cow::Owned(expression),
-                    result: result.map(Cow::Owned),
-                });
-            }
-            Block::Blockquote { inlines, .. } => {
-                self.pending.push(Event::EndBlockquote);
-                self.expand_inlines_reversed(&inlines);
-                self.pending.push(Event::StartBlockquote);
-            }
-            Block::Property {
-                key,
+            Event::EndTableCell => Event::EndTableCell,
+            Event::Text(text) => Event::Text(own(text)),
+            Event::StartCode => Event::StartCode,
+            Event::EndCode => Event::EndCode,
+            Event::StartStrong => Event::StartStrong,
+            Event::EndStrong => Event::EndStrong,
+            Event::StartEmphasis => Event::StartEmphasis,
+            Event::EndEmphasis => Event::EndEmphasis,
+            Event::Identifier {
+                namespace,
+                open,
                 name,
-                description,
-                ..
-            } => {
-                self.pending.push(Event::EndProperty);
-                self.expand_inlines_reversed(&description);
-                self.pending.push(Event::Property {
-                    key: Cow::Owned(key),
-                    name: name.map(Cow::Owned),
-                });
+                close,
+            } => Event::Identifier {
+                namespace,
+                open,
+                name: own(name),
+                close,
+            },
+            Event::StartModuleLink { module, labeled } => Event::StartModuleLink {
+                module: own(module),
+                labeled,
+            },
+            Event::EndModuleLink => Event::EndModuleLink,
+            Event::StartLink { url, syntax } => Event::StartLink {
+                url: own(url),
+                syntax,
+            },
+            Event::EndLink => Event::EndLink,
+            Event::StartImage { url, syntax } => Event::StartImage {
+                url: own(url),
+                syntax,
+            },
+            Event::EndImage => Event::EndImage,
+            Event::Anchor(name) => Event::Anchor(own(name)),
+            Event::MathInline(tex) => Event::MathInline(own(tex)),
+            Event::MathDisplay(tex) => Event::MathDisplay(own(tex)),
+        }
+    }
+}
+
+#[cfg(feature = "reader-streaming")]
+mod iter {
+    use std::borrow::Cow;
+
+    use super::Event;
+    use crate::ast::Diagnostic;
+    use crate::block::Machine;
+    use crate::expand::Expander;
+    use crate::source::{Lines, Src};
+
+    /// Iterator over the events of a document that is fully in memory.
+    pub struct EventIter<'a> {
+        text: Cow<'a, str>,
+        /// Start of the next line.
+        at: usize,
+        finished: bool,
+        machine: Machine,
+        expander: Expander<'a>,
+    }
+
+    /// Iterate over the events of `input`.
+    pub fn events(input: &str) -> EventIter<'_> {
+        EventIter::new(Cow::Borrowed(input))
+    }
+
+    impl<'a> EventIter<'a> {
+        /// Events only borrow from the input if `text` does.
+        pub(crate) fn new(text: Cow<'a, str>) -> Self {
+            EventIter {
+                text,
+                at: 0,
+                finished: false,
+                machine: Machine::new(),
+                expander: Expander::default(),
             }
+        }
+
+        /// Diagnostics of the part read so far. Their spans refer to the input
+        /// after invalid UTF-8 was replaced.
+        pub fn diagnostics(&self) -> &[Diagnostic] {
+            &self.machine.diagnostics
         }
     }
 
-    fn expand_inlines_reversed(&mut self, inlines: &[Inline]) {
-        for inline in inlines.iter().rev() {
-            self.expand_inline(inline);
-        }
-    }
+    impl<'a> Iterator for EventIter<'a> {
+        type Item = Event<'a>;
 
-    fn expand_inline(&mut self, inline: &Inline) {
-        match inline {
-            Inline::Text(s, _) => {
-                self.pending.push(Event::Text(Cow::Owned(s.clone())));
-            }
-            Inline::Code(s, _) => {
-                self.pending.push(Event::InlineCode(Cow::Owned(s.clone())));
-            }
-            Inline::Strong(children, _) => {
-                self.pending.push(Event::EndStrong);
-                self.expand_inlines_reversed(children);
-                self.pending.push(Event::StartStrong);
-            }
-            Inline::Emphasis(children, _) => {
-                self.pending.push(Event::EndEmphasis);
-                self.expand_inlines_reversed(children);
-                self.pending.push(Event::StartEmphasis);
-            }
-            Inline::Link { url, text, .. } => {
-                self.pending.push(Event::EndLink);
-                self.pending.push(Event::Text(Cow::Owned(text.clone())));
-                self.pending.push(Event::StartLink {
-                    url: url.clone(),
-                    text: text.clone(),
-                });
-            }
-            Inline::ModuleLink { module, .. } => {
-                self.pending.push(Event::ModuleLink {
-                    module: module.clone(),
-                });
+        fn next(&mut self) -> Option<Event<'a>> {
+            loop {
+                if let Some(event) = self.expander.next() {
+                    return Some(event);
+                }
+                if let Some(tok) = self.machine.out.pop_front() {
+                    match &self.text {
+                        Cow::Borrowed(text) => self.expander.push(Src { text, base: 0 }, tok),
+                        Cow::Owned(text) => self.expander.push_owned(Src { text, base: 0 }, tok),
+                    }
+                    continue;
+                }
+                if self.finished {
+                    return None;
+                }
+                let src = Src {
+                    text: &self.text,
+                    base: 0,
+                };
+                let mut lines = Lines::starting_at(&self.text, self.at);
+                match lines.next() {
+                    Some(line) => {
+                        self.at = lines.offset();
+                        self.machine.line(src, line);
+                    }
+                    None => {
+                        self.finished = true;
+                        self.machine.finish(src);
+                    }
+                }
             }
         }
     }

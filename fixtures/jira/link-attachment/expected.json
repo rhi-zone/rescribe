@@ -1,0 +1,8 @@
+{
+  "description": "[^file] links to an attachment",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "notes 1.txt", "jira:type": "attachment" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "notes 1.txt" } }
+  ]
+}

@@ -1,4 +1,10 @@
-{ "description": "Line comment and block comment", "category": "happy", "assertions": [
-  { "path": "/0", "kind": "raw_block" },
-  { "path": "/1", "kind": "raw_block" }
-]}
+{
+  "description": "Line comment and <comment> block; ;; does not start a comment",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": ";; Not a comment" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "A comment", "format": "muse" } },
+    { "path": "/2", "kind": "raw_block", "props": { "content": "Also a comment", "format": "muse" } }
+  ]
+}

@@ -84,25 +84,35 @@ fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
     for inline in inlines {
         match inline {
             Inline::Text(s, _) => words_from_str(s, out),
-            Inline::Bold(children, _)
-            | Inline::Italic(children, _)
+            Inline::Bold(children, _, _)
+            | Inline::Italic(children, _, _)
             | Inline::Underline(children, _)
             | Inline::Strikethrough(children, _)
             | Inline::Superscript(children, _)
             | Inline::Subscript(children, _) => words_from_inlines(children, out),
-            Inline::Link { children, .. } => words_from_inlines(children, out),
-            Inline::Code(s, _) => words_from_str(s, out),
+            Inline::Link { children, .. }
+            | Inline::Image { children, .. }
+            | Inline::Span { children, .. } => words_from_inlines(children, out),
+            Inline::Code(s, _, _) => words_from_str(s, out),
+            Inline::Math(s, _) | Inline::Cite { content: s, .. } => words_from_str(s, out),
+            Inline::Ruby { base, text, .. } => {
+                words_from_str(base, out);
+                words_from_str(text, out);
+            }
             Inline::FootnoteRef { .. }
             | Inline::LineBreak(_)
-            | Inline::Anchor { .. }
-            | Inline::Image { .. } => {}
+            | Inline::SoftBreak(_)
+            | Inline::NonBreakingSpace(_)
+            | Inline::Literal { .. }
+            | Inline::Evaluated { .. }
+            | Inline::Anchor { .. } => {}
         }
     }
 }
 
 fn words_from_table_row(row: &TableRow, out: &mut Vec<String>) {
     for cell in &row.cells {
-        words_from_inlines(cell, out);
+        words_from_inlines(&cell.inlines, out);
     }
 }
 
@@ -116,18 +126,26 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
             | Block::LiteralBlock { content, .. }
             | Block::SrcBlock { content, .. } => words_from_str(content, out),
             Block::Blockquote { children, .. }
-            | Block::Verse { children, .. }
+            | Block::Region { children, .. }
+            | Block::FootnoteDef { children, .. }
             | Block::CenteredBlock { children, .. }
             | Block::RightBlock { children, .. } => words_from_blocks(children, out),
+            Block::Verse { lines, .. } => {
+                for line in lines {
+                    words_from_inlines(&line.inlines, out);
+                }
+            }
             Block::List { items, .. } => {
                 for item in items {
-                    words_from_blocks(item, out);
+                    words_from_blocks(&item.children, out);
                 }
             }
             Block::DefinitionList { items, .. } => {
-                for (term, def) in items {
-                    words_from_inlines(term, out);
-                    words_from_blocks(def, out);
+                for item in items {
+                    words_from_inlines(&item.term, out);
+                    for d in &item.descriptions {
+                        words_from_blocks(d, out);
+                    }
                 }
             }
             Block::Table { rows, .. } => {
@@ -135,20 +153,19 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
                     words_from_table_row(row, out);
                 }
             }
-            Block::FootnoteDef { content, .. } => words_from_inlines(content, out),
-            Block::Comment { .. } | Block::HorizontalRule { .. } => {}
+            Block::GridTable { content, .. } => words_from_str(content, out),
+            Block::Evaluated { .. }
+            | Block::Comment { .. }
+            | Block::HorizontalRule { .. }
+            | Block::PageBreak { .. } => {}
         }
     }
 }
 
 fn extract_words(doc: &MuseDoc) -> Vec<String> {
     let mut out = Vec::new();
-    // Include metadata fields
-    if let Some(title) = &doc.title {
-        words_from_str(title, &mut out);
-    }
-    if let Some(author) = &doc.author {
-        words_from_str(author, &mut out);
+    for directive in &doc.directives {
+        words_from_str(&directive.value, &mut out);
     }
     words_from_blocks(&doc.blocks, &mut out);
     out

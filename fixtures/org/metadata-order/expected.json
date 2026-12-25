@@ -1,0 +1,7 @@
+{
+  "description": "Keywords that are not in capitals and alphabetical order keep their spelling and order in org:keywords",
+  "metadata": { "title": "T", "date": "d", "author": "A", "org:keywords": "title date AUTHOR" },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" }
+  ]
+}

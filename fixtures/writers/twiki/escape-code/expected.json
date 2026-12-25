@@ -1,0 +1,4 @@
+{
+  "description": "TWiki expands variables in inline code, so they are escaped",
+  "output_contains": ["=&#37;TOC%="]
+}

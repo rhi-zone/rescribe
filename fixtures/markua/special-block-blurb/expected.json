@@ -1,0 +1,8 @@
+{
+  "description": "B> prefix produces a div node with class=blurb",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "blurb" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "This is a blurb." } }
+  ]
+}

@@ -22,20 +22,39 @@ with an unambiguous grammar and richer inline/block extensibility.
 - [x] heading h2 — `heading-h2`
 - [x] heading h3–h6 individually — `heading-h3`, `heading-h4`, `heading-h5`, `heading-h6`
 - [x] fenced code block — `code-block`
-- [x] blockquote (rare syntax `>`) — `rare-blockquote`
+- [x] blockquote (`>`) — `rare-blockquote`
 - [x] unordered list — `list-unordered`
 - [x] ordered list — `list-ordered`
 - [x] horizontal rule — `horizontal-rule`
 - [x] table — `table`
-- [x] table with caption (`^` prefix line) — `table-caption`
+- [x] table with caption (`^` line after the table) — `table-caption`
 - [x] task list — `task-list`
 - [x] footnote definition — `footnote`
 - [x] div (fenced with `:::`) — `div`
 - [x] raw block — `raw-block`
 - [x] definition list — `definition-list`
-- [x] pipe table (alternative table syntax) — `table` (Djot table syntax is already pipe-table)
 - [x] block-level attributes (`{.class #id key=val}`) — `block-attributes`
 - [x] thematic break (alternative forms) — `thematic-break-alt`
+
+- [x] heading continued over several lines — `heading-continuation`
+- [x] heading directly after a heading of another level — `heading-adjacent-levels`
+- [x] heading not interrupted by other block markers — `heading-uninterrupted`
+- [x] paragraph not interrupted by block markers — `paragraph-uninterrupted`
+- [x] lazy continuation in containers — `lazy-continuation`
+- [x] tight and loose lists — `list-tightness`
+- [x] list split by a change of marker style — `list-style-change`
+- [x] code block with tilde fence — `code-block-tilde`
+- [x] code block closed by its container — `code-block-implicit-close`
+- [x] table without header, with alignments — `table-headerless`
+- [x] footnote with several blocks — `footnote-blocks`
+- [x] nested divs — `div-nested`
+- [x] accumulating and multi-line block attributes — `block-attributes-stacked`
+- [x] block attributes on table, list, thematic break, div, raw block — `attributes-on-blocks`
+- [x] reference definition with attributes and split URL — `reference-attributes`
+- [x] attributes of a reference definition on its links — `reference-attributes-inherited`
+- [x] implicit heading reference — `heading-reference`
+- [x] generated heading identifier — `heading-id`, `heading-id-collision`
+- [x] caption over several lines — `table-caption-lines`
 
 ## Inline constructs
 - [x] emphasis (italic, `_..._`) — `italic`
@@ -60,8 +79,19 @@ with an unambiguous grammar and richer inline/block extensibility.
 - [x] insert (`{+...+}`) — `insert`
 - [x] delete (`{-...-}`) — `delete`
 
+- [x] matched quotation marks — `smart-quotes`
+- [x] apostrophe and forced quotation marks — `smart-quotes-unmatched`
+- [x] backslash escape and non-breaking space — `escapes`
+- [x] symbol (`:name:`) — `symbol`
+- [x] email autolink — `autolink-email`
+- [x] full and collapsed reference links, reference image — `link-reference`, `reference-attributes`
+- [x] attributes on a word and on inline containers — `inline-attributes`
+- [x] attributes on verbatim, math, raw, symbol, footnote reference, autolink — `attributes-on-leaves`
+- [x] comments and unattached attributes — `comments`
+- [x] braced delimiters — `emphasis-braced`
+
 ## Properties
-- [x] fenced code block language — `code-block-lang`
+- [x] fenced code block language — `code-block-lang`, `code-block-lang-braces`
 - [x] heading level — `heading`, `heading-h2`, `heading-h3`, `heading-h4`, `heading-h5`, `heading-h6`
 - [x] link title — `link-title`
 - [x] image alt text — `image`
@@ -88,6 +118,7 @@ with an unambiguous grammar and richer inline/block extensibility.
 - [x] nested lists — `nested-lists`
 - [x] raw block inside div — `raw-block-in-div`
 - [x] strikethrough inside emphasis — `strikethrough-in-emphasis`
+- [x] code block inside list item — `code-block-in-list`
 - [x] link inside strong — `link-in-strong`
 
 ## End-to-end
@@ -97,7 +128,7 @@ with an unambiguous grammar and richer inline/block extensibility.
 ## Rare
 - [x] blockquote — `rare-blockquote`
 - [x] strikethrough — `rare-strikeout`
-- [x] setext-style thematic break — `rare-thematic-break`
+- [x] spaced thematic break — `rare-thematic-break`
 - [x] autolink — `autolink`
 - [x] smart punctuation — `smart-punctuation`
 - [x] insert / delete inline — `rare-insert-delete`
@@ -108,6 +139,23 @@ with an unambiguous grammar and richer inline/block extensibility.
 - [x] block attribute on fenced code block — `block-attr-on-code`
 - [x] link reference definition — `link-reference`
 
+- [x] delimiter precedence — `delimiter-precedence`
+- [x] backticks in verbatim — `code-inline-backticks`
+- [x] split URL and parentheses in URL — `link-url-forms`
+- [x] escaped pipe and pipe in verbatim in a cell — `table-escaped-pipe`
+- [x] several headers in a table — `table-multiple-headers`
+- [x] nested divs with equal fences — `div-equal-fences`
+- [x] list marker that is letter and numeral — `list-ambiguous`
+- [x] letters that are no numeral — `list-invalid-roman`
+- [x] line break next to a backtick — `code-inline-newline`, `math-display-lines`
+- [x] attributes at the end of a div — `div-trailing-attributes`
+- [x] padded separator cells — `table-separator-spaces`
+- [x] second caption, caption without a table — `table-caption-second`, `caption-without-table`
+- [x] comment over unindented lines — `comment-lines`
+- [x] brackets in link text — `link-nested-brackets`
+- [x] footnote reference in superscript — `footnote-in-superscript`
+- [x] blanks after a reference definition — `reference-trailing-blanks`
+
 ## Adversarial
 - [x] empty document — `adv-empty`
 - [x] whitespace-only document — `adv-whitespace-only`
@@ -116,6 +164,8 @@ with an unambiguous grammar and richer inline/block extensibility.
 - [x] broken link (no closing paren) — `adv-broken-link`
 - [x] malformed attribute block (`{...` unclosed) — `adv-malformed-attr`
 - [x] malformed table — `adv-malformed-table`
+- [x] unclosed verbatim — `adv-unclosed-verbatim`
+- [x] undefined link reference — `adv-undefined-reference`
 - [x] footnote reference with no definition — `adv-footnote-no-def`
 - [x] deeply nested divs — `adv-nested-divs`
 

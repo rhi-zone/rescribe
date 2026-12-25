@@ -1,8 +1,9 @@
 {
-  "description": "Org entity \\alpha expands to Unicode α character, trailing text merged into entity text node",
+  "description": "Entity \\alpha is its own text node with the UTF-8 character and the Org source; the space after it is text",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
     { "path": "/0/0", "kind": "text", "props": { "content": "The value of " } },
-    { "path": "/0/1", "kind": "text", "props": { "content": "α is small." } }
+    { "path": "/0/1", "kind": "text", "props": { "content": "α", "org:source": "\\alpha" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " is small." } }
   ]
 }

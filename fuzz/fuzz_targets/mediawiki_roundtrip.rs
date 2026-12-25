@@ -1,116 +1,134 @@
 #![no_main]
 //! MediaWiki roundtrip fuzz target.
 //!
-//! Generates an arbitrary MediawikiDoc (subset: Paragraph, Heading, HorizontalRule),
-//! emits it to MediaWiki markup, parses it back, strips spans, and asserts equality.
-//!
-//! Direction: arbitrary MediawikiDoc → emit → parse → strip_spans → assert equal
+//! Direction: arbitrary MediawikiDoc → emit → parse → strip_spans → assert equal.
+//! Text is unrestricted, since the writer escapes whatever reads as markup.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use mediawiki_fmt::{Block, Inline, MediawikiDoc, Span};
+use mediawiki_fmt::{Block, HtmlTag, Inline, ListItem, MediawikiDoc, Span};
 use rescribe_format_api::{Emit as _, Parse as _};
 
 #[derive(Arbitrary, Debug)]
 enum FuzzBlock {
-    Para { text: String },
-    Heading { level: u8, text: String },
+    Para(FuzzText),
+    Heading { level: u8, text: FuzzText },
+    List { ordered: bool, items: Vec<FuzzText> },
+    Pre(String),
     Hr,
 }
 
-/// Sanitise text for paragraph or heading content.
-///
-/// Strip characters that would be re-parsed as markup or structural elements:
-/// - `'`  → bold/italic markers
-/// - `[`, `]` → links
-/// - `{`, `}` → templates/tables
-/// - `|`, `!` → table cell markers
-/// - `#`, `*` → list markers (only problematic at line start, but sanitise globally for simplicity)
-/// - `=` → heading markers
-/// - `<`, `>` → HTML tags
-/// - `\x00..=\x1f` → control characters
-/// - leading space → code block
-/// - `;`, `:` → definition list markers (problematic at line start)
-fn sanitise(s: &str) -> String {
-    s.chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\'' | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '|'
-                    | '!'
-                    | '#'
-                    | '*'
-                    | '='
-                    | '<'
-                    | '>'
-                    | ';'
-                    | ':'
-                    | '_'
-                    | '\x00'..='\x1f'
-            )
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
+/// Styled text between plain text, so that no two pieces of text or
+/// apostrophe markup touch.
+#[derive(Arbitrary, Debug)]
+struct FuzzText {
+    first: String,
+    rest: Vec<(FuzzStyle, String, String)>,
+}
+
+#[derive(Arbitrary, Debug)]
+enum FuzzStyle {
+    Bold,
+    Italic,
+    BoldItalic,
+    Strikeout,
+    Code,
+}
+
+const NO: Span = Span::NONE;
+
+/// Adjacent text nodes merge and empty ones vanish, so neither is generated.
+fn text(s: &str) -> Vec<Inline> {
+    vec![Inline::text(format!("x{s}"))]
+}
+
+fn inlines(t: &FuzzText) -> Vec<Inline> {
+    let mut out = text(&t.first);
+    for (style, inner, after) in &t.rest {
+        let children = text(inner);
+        out.push(match style {
+            FuzzStyle::Bold => Inline::Bold {
+                tag: None,
+                children,
+                span: NO,
+            },
+            FuzzStyle::Italic => Inline::Italic {
+                tag: None,
+                children,
+                span: NO,
+            },
+            FuzzStyle::BoldItalic => Inline::Italic {
+                tag: None,
+                children: vec![Inline::Bold {
+                    tag: None,
+                    children,
+                    span: NO,
+                }],
+                span: NO,
+            },
+            FuzzStyle::Strikeout => Inline::Strikeout {
+                tag: HtmlTag::new("s"),
+                children,
+                span: NO,
+            },
+            FuzzStyle::Code => Inline::Code {
+                tag: HtmlTag::new("code"),
+                children,
+                span: NO,
+            },
+        });
+        out.extend(text(after));
+    }
+    out
+}
+
+fn paragraph(t: &FuzzText) -> Block {
+    Block::Paragraph {
+        inlines: inlines(t),
+        span: NO,
+    }
 }
 
 fuzz_target!(|blocks: Vec<FuzzBlock>| {
-    let doc_blocks: Vec<Block> = blocks
-        .into_iter()
-        .filter_map(|b| match b {
-            FuzzBlock::Para { text } => {
-                let clean = sanitise(&text);
-                if clean.is_empty() {
-                    return None;
-                }
-                // Also reject if it starts with '-' sequences that could look like hr
-                // (4+ dashes all the same char triggers hr detection in parser)
-                let all_dashes = clean.chars().all(|c| c == '-');
-                if all_dashes && clean.len() >= 4 {
-                    return None;
-                }
-                Some(Block::Paragraph {
-                    inlines: vec![Inline::Text(clean)],
-                    span: Span::NONE,
-                })
-            }
-            FuzzBlock::Heading { level, text } => {
-                let level = (level % 6) + 1;
-                let clean = sanitise(&text);
-                if clean.is_empty() {
-                    return None;
-                }
-                Some(Block::Heading {
-                    level,
-                    inlines: vec![Inline::Text(clean)],
-                    span: Span::NONE,
-                })
-            }
-            FuzzBlock::Hr => Some(Block::HorizontalRule),
-        })
-        .collect();
-
-    if doc_blocks.is_empty() {
-        return;
+    let mut doc = MediawikiDoc::default();
+    for b in &blocks {
+        doc.blocks.push(match b {
+            FuzzBlock::Para(t) => paragraph(t),
+            FuzzBlock::Heading { level, text } => Block::Heading {
+                level: level % 6 + 1,
+                inlines: inlines(text),
+                span: NO,
+            },
+            FuzzBlock::List { ordered, items } if !items.is_empty() => Block::List {
+                ordered: *ordered,
+                items: items
+                    .iter()
+                    .map(|t| ListItem {
+                        blocks: vec![paragraph(t)],
+                        span: NO,
+                    })
+                    .collect(),
+                span: NO,
+            },
+            FuzzBlock::List { .. } => continue,
+            FuzzBlock::Pre(content) => Block::PreBlock {
+                attrs: String::new(),
+                content: content.clone(),
+                span: NO,
+            },
+            FuzzBlock::Hr => Block::HorizontalRule {
+                tag: None,
+                span: NO,
+            },
+        });
     }
 
-    let doc = MediawikiDoc {
-        blocks: doc_blocks,
-        span: Span::NONE,
-    };
-
     let wiki_text = doc.emit();
-
-    let (parsed, _diags) = MediawikiDoc::parse(&wiki_text);
-    let parsed = parsed.strip_spans();
-    let expected = doc.strip_spans();
-
+    let (parsed, _) = MediawikiDoc::parse(&wiki_text);
     assert_eq!(
-        expected, parsed,
-        "MediaWiki roundtrip mismatch\n  emitted: {wiki_text:?}"
+        doc,
+        parsed.strip_spans(),
+        "MediaWiki roundtrip mismatch\n  emitted: {:?}",
+        String::from_utf8_lossy(&wiki_text)
     );
 });

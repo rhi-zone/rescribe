@@ -1,0 +1,8 @@
+{
+  "description": "A role on formatted text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "class": "red" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

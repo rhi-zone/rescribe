@@ -1,0 +1,9 @@
+{
+  "description": "A control word that is no character is not swallowed as the fallback of \\u",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u20ac" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "\u2022x" } }
+  ]
+}

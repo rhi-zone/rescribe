@@ -1,0 +1,7 @@
+{
+  "description": "a title and a date are written in <article-meta>",
+  "output_contains": [
+    "<article-meta><title-group><article-title>Proofs</article-title></title-group>",
+    "<pub-date iso-8601-date=\"2024-01-15\"><day>15</day><month>01</month><year>2024</year></pub-date>"
+  ]
+}

@@ -3,7 +3,7 @@
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "span", "props": { "style:background-color": "ansi-palette-196" } },
+    { "path": "/0/0", "kind": "span", "props": { "style:bg_color": "ansi-palette-196" } },
     { "path": "/0/0/0", "kind": "text", "props": { "content": "RedBg256" } }
   ]
 }

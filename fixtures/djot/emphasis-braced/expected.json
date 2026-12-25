@@ -1,0 +1,12 @@
+{
+  "description": "Braces mark a delimiter as opener or closer regardless of the space around it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "snow" } },
+    { "path": "/0/1", "kind": "emphasis" },
+    { "path": "/0/2", "kind": "text", "props": { "content": " and _ not_ " } },
+    { "path": "/0/3", "kind": "emphasis" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": " yes " } }
+  ]
+}

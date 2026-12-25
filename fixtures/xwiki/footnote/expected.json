@@ -1,0 +1,10 @@
+{
+  "description": "The {{footnote}} macro becomes a reference, and a definition at the end",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "1" } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "1" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "Note" } }
+  ]
+}

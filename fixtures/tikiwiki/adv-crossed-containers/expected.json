@@ -1,0 +1,11 @@
+{
+  "description": "{QUOTE} is text, as the innermost open plugin is DIV. Neither is closed, so both containers run to the end (Tiki shows their tags as text)",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0", "kind": "div", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "{QUOTE}" } }
+  ]
+}

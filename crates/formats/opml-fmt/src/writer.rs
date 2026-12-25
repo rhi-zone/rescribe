@@ -1,132 +1,147 @@
-//! Streaming OPML writer — converts [`Event`]s to bytes incrementally,
-//! using `quick_xml::Writer` under the hood for correct escaping. An
-//! independent implementation from [`crate::emit::emit`] (not routed
-//! through it): each event maps directly to output bytes with no
-//! buffering or lookahead beyond the head-field text run tracked below.
+//! The event writer.
 
-use std::io::Write;
+use std::io::{self, Write};
 
-use quick_xml::Writer as XmlWriter;
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event as XmlEvent};
+use crate::ast::LeafKind;
+use crate::events::{Attributes, Event};
+use crate::structure::Kind;
+use crate::xml::Printer;
 
-use crate::events::Event;
-
-/// Streaming OPML writer.
-///
-/// Feed events with [`write_event`](Writer::write_event), then call
-/// [`finish`](Writer::finish) to flush and recover the sink.
+/// Writes events to a sink as they arrive. The bytes are those of
+/// [`Emit`](rescribe_format_api::Emit) for the same document.
 pub struct Writer<W: Write> {
-    inner: XmlWriter<W>,
+    printer: Printer<W>,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
         Writer {
-            inner: XmlWriter::new_with_indent(sink, b' ', 2),
+            printer: Printer::new(sink, true),
         }
     }
 
-    /// Write one event to the sink.
     pub fn write_event(&mut self, event: Event<'_>) {
-        let _ = self.write_event_inner(event);
-    }
-
-    fn write_event_inner(&mut self, event: Event<'_>) -> std::io::Result<()> {
-        let result = match event {
+        match event {
             Event::Decl {
                 version,
                 encoding,
                 standalone,
-            } => self.inner.write_event(XmlEvent::Decl(BytesDecl::new(
-                &version,
-                encoding.as_deref(),
-                standalone.as_deref(),
-            ))),
-            Event::StartOpml { version } => {
-                let mut start = BytesStart::new("opml");
-                start.push_attribute(("version", version.as_ref()));
-                self.inner.write_event(XmlEvent::Start(start))
-            }
-            Event::EndOpml => self.inner.write_event(XmlEvent::End(BytesEnd::new("opml"))),
-            Event::StartHead => self
-                .inner
-                .write_event(XmlEvent::Start(BytesStart::new("head"))),
-            Event::EndHead => self.inner.write_event(XmlEvent::End(BytesEnd::new("head"))),
-            Event::HeadField { name, value } => {
-                if value.is_empty() {
-                    self.inner
-                        .write_event(XmlEvent::Empty(BytesStart::new(name.into_owned())))
-                } else {
-                    self.inner
-                        .write_event(XmlEvent::Start(BytesStart::new(name.clone().into_owned())))
-                        .and_then(|_| {
-                            self.inner
-                                .write_event(XmlEvent::Text(BytesText::new(&value)))
-                        })
-                        .and_then(|_| {
-                            self.inner
-                                .write_event(XmlEvent::End(BytesEnd::new(name.into_owned())))
-                        })
-                }
-            }
-            Event::StartBody => self
-                .inner
-                .write_event(XmlEvent::Start(BytesStart::new("body"))),
-            Event::EndBody => self.inner.write_event(XmlEvent::End(BytesEnd::new("body"))),
-            Event::StartOutline { attrs } => {
-                let mut start = BytesStart::new("outline");
-                for (k, v) in &attrs {
-                    start.push_attribute((k.as_str(), v.as_ref()));
-                }
-                self.inner.write_event(XmlEvent::Start(start))
-            }
-            Event::EndOutline => self
-                .inner
-                .write_event(XmlEvent::End(BytesEnd::new("outline"))),
-            Event::EmptyOutline { attrs } => {
-                let mut start = BytesStart::new("outline");
-                for (k, v) in &attrs {
-                    start.push_attribute((k.as_str(), v.as_ref()));
-                }
-                self.inner.write_event(XmlEvent::Empty(start))
-            }
-        };
-        result.map_err(|e| std::io::Error::other(format!("XML write error: {e}")))
+            } => self
+                .printer
+                .decl(&version, encoding.as_deref(), standalone.as_deref()),
+            Event::StartOpml {
+                attrs,
+                self_closing,
+            } => self.start(Kind::Opml.name(), &attrs, self_closing, true),
+            Event::StartHead {
+                attrs,
+                self_closing,
+            } => self.start(Kind::Head.name(), &attrs, self_closing, true),
+            Event::StartBody {
+                attrs,
+                self_closing,
+            } => self.start(Kind::Body.name(), &attrs, self_closing, true),
+            Event::StartOutline {
+                attrs,
+                self_closing,
+            } => self.start(Kind::Outline.name(), &attrs, self_closing, true),
+            Event::StartElement {
+                name,
+                attrs,
+                self_closing,
+            } => self.start(&name, &attrs, self_closing, false),
+            Event::EndOpml
+            | Event::EndHead
+            | Event::EndBody
+            | Event::EndOutline
+            | Event::EndElement => self.printer.end(),
+            Event::Text(s) => self.printer.leaf(LeafKind::Text, &s),
+            Event::CData(s) => self.printer.leaf(LeafKind::CData, &s),
+            Event::Comment(s) => self.printer.leaf(LeafKind::Comment, &s),
+            Event::Pi(s) => self.printer.leaf(LeafKind::Pi, &s),
+            Event::Doctype(s) => self.printer.leaf(LeafKind::Doctype, &s),
+            Event::EntityRef(s) => self.printer.leaf(LeafKind::EntityRef, &s),
+        }
     }
 
-    /// Flush and return the underlying sink.
+    fn start(&mut self, name: &str, attrs: &Attributes<'_>, self_closing: bool, layout: bool) {
+        let attrs = attrs.iter().map(|(k, v)| (k.as_ref(), v));
+        self.printer.start(name, attrs, self_closing, layout);
+    }
+
+    /// The first error from the sink, after which nothing more is written.
+    /// Otherwise the first thing in the events that XML can't express, such as a
+    /// name with a space, for which a replacement was written.
+    pub fn error(&self) -> Option<&io::Error> {
+        self.printer.error()
+    }
+
+    /// Close elements whose end events are missing, flush, and hand back the
+    /// sink. Use [`Writer::try_finish`] to learn whether that worked.
     pub fn finish(self) -> W {
-        self.inner.into_inner()
+        self.printer.finish().0
+    }
+
+    /// Like [`Writer::finish`], but returns what [`Writer::error`] would report
+    /// after flushing.
+    pub fn try_finish(self) -> io::Result<W> {
+        match self.printer.finish() {
+            (sink, None) => Ok(sink),
+            (_, Some(error)) => Err(error),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::borrow::Cow;
+    use crate::events::EventIter;
 
     #[test]
-    fn writes_simple_document() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(Event::StartOpml {
-            version: Cow::Borrowed("2.0"),
-        });
-        w.write_event(Event::StartHead);
-        w.write_event(Event::HeadField {
-            name: Cow::Borrowed("title"),
-            value: Cow::Borrowed("T"),
-        });
-        w.write_event(Event::EndHead);
-        w.write_event(Event::StartBody);
-        w.write_event(Event::EmptyOutline {
-            attrs: vec![("text".to_string(), Cow::Borrowed("X"))],
-        });
-        w.write_event(Event::EndBody);
-        w.write_event(Event::EndOpml);
-        let bytes = w.finish();
-        let xml = String::from_utf8(bytes).unwrap();
-        assert!(xml.contains(r#"<opml version="2.0">"#));
-        assert!(xml.contains("<title>T</title>"));
-        assert!(xml.contains(r#"<outline text="X"/>"#));
+    fn reports_what_xml_cannot_express() {
+        let events: [fn() -> Event<'static>; 5] = [
+            || Event::Text("\u{1}".into()),
+            || Event::Comment("-->".into()),
+            || Event::Pi("a ?>".into()),
+            || Event::Doctype("[".into()),
+            || Event::StartElement {
+                name: "a b".into(),
+                attrs: Vec::new(),
+                self_closing: true,
+            },
+        ];
+        for event in events {
+            let mut writer = Writer::new(Vec::new());
+            writer.write_event(event());
+            assert!(writer.error().is_some(), "{:?}", event());
+            let bytes = writer.finish();
+            assert!(!bytes.contains(&1), "{}", bytes.escape_ascii());
+        }
+    }
+
+    #[test]
+    fn try_finish_reports_a_failed_flush() {
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("full"))
+            }
+        }
+        assert!(Writer::new(Full).try_finish().is_err());
+    }
+
+    #[test]
+    fn writes_what_emit_writes() {
+        let input = b"<?xml version=\"1.0\"?><opml version=\"2.0\"><head></head><!--c-->\
+                      <body><outline text=\"a\">t<x>u</x></outline><outline/></body></opml>";
+        let mut writer = Writer::new(Vec::new());
+        for event in EventIter::new(input) {
+            writer.write_event(event);
+        }
+        let (doc, _) = crate::parse::parse(input);
+        assert_eq!(writer.finish(), crate::emit::emit(&doc));
     }
 }

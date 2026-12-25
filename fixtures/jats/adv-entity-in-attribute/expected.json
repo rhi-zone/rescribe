@@ -1,0 +1,7 @@
+{
+  "description": "an undeclared entity in an attribute value stays a reference; the XML of the value is kept beside its text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "link", "props": {"jats:attr-xml:xlink:href": "<a a=\"&base;/a?b&amp;c\"/>","url": "&base;/a?b&c"} }
+  ]
+}

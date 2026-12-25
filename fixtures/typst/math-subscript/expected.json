@@ -1,0 +1,8 @@
+{
+  "description": "A subscript is part of the equation's source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "math_inline", "props": { "math:source": "x_1" } }
+  ]
+}

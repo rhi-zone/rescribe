@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article [
+<!ATTLIST p content-type NMTOKENS "lead">
+]>
+<article><body><p>a</p><p content-type=" b  c ">d</p></body></article>

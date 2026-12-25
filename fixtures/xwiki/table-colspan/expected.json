@@ -1,0 +1,9 @@
+{
+  "description": "Cell parameters",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "colspan": 2 } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "wide" } },
+    { "path": "/0/1", "kind": "table_row", "children_count": 2 }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "A description can be text on the next line or an attached block",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "text" } },
+    { "path": "/0/3/0", "kind": "code_block", "props": { "content": "code" } }
+  ]
+}

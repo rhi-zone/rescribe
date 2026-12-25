@@ -19,12 +19,6 @@ features = ["pulldown"]
 path = "../crates/formats/html-fmt"
 features = ["rescribe", "read", "write"]
 
-[dependencies.rescribe-read-org]
-path = "../crates/readers/rescribe-read-org"
-
-[dependencies.rescribe-write-org]
-path = "../crates/writers/rescribe-write-org"
-
 [dependencies.rescribe-fmt-pdf]
 path = "../crates/bridges/rescribe-fmt-pdf"
 
@@ -36,21 +30,11 @@ path = "../crates/writers/rescribe-write-markdown"
 
 [dependencies.djot-fmt]
 path = "../crates/formats/djot-fmt"
-
-[dependencies.rescribe-read-djot]
-path = "../crates/readers/rescribe-read-djot"
-
-[dependencies.rescribe-write-djot]
-path = "../crates/writers/rescribe-write-djot"
+features = ["rescribe"]
 
 [dependencies.rtf-fmt]
 path = "../crates/formats/rtf-fmt"
-
-[dependencies.rescribe-read-rtf]
-path = "../crates/readers/rescribe-read-rtf"
-
-[dependencies.rescribe-write-rtf]
-path = "../crates/writers/rescribe-write-rtf"
+features = ["rescribe"]
 
 [dependencies.rescribe-fmt-ooxml]
 path = "../crates/bridges/rescribe-fmt-ooxml"
@@ -58,128 +42,9 @@ path = "../crates/bridges/rescribe-fmt-ooxml"
 [dependencies.ooxml-wml]
 path = "../crates/formats/ooxml-wml"
 
-[dependencies.rescribe-read-man]
-path = "../crates/readers/rescribe-read-man"
-
-[dependencies.rescribe-write-man]
-path = "../crates/writers/rescribe-write-man"
-
-[dependencies.rescribe-read-rst]
-path = "../crates/readers/rescribe-read-rst"
-
-[dependencies.rescribe-write-rst]
-path = "../crates/writers/rescribe-write-rst"
-
-[dependencies.rescribe-read-asciidoc]
-path = "../crates/readers/rescribe-read-asciidoc"
-
-[dependencies.rescribe-write-asciidoc]
-path = "../crates/writers/rescribe-write-asciidoc"
-
 [dependencies.textile-fmt]
 path = "../crates/formats/textile-fmt"
-
-[dependencies.rescribe-read-textile]
-path = "../crates/readers/rescribe-read-textile"
-
-[dependencies.rescribe-write-textile]
-path = "../crates/writers/rescribe-write-textile"
-
-[dependencies.rescribe-read-muse]
-path = "../crates/readers/rescribe-read-muse"
-
-[dependencies.rescribe-write-muse]
-path = "../crates/writers/rescribe-write-muse"
-
-[dependencies.rescribe-read-t2t]
-path = "../crates/readers/rescribe-read-t2t"
-
-[dependencies.rescribe-write-t2t]
-path = "../crates/writers/rescribe-write-t2t"
-
-[dependencies.rescribe-read-fountain]
-path = "../crates/readers/rescribe-read-fountain"
-
-[dependencies.rescribe-write-fountain]
-path = "../crates/writers/rescribe-write-fountain"
-
-[dependencies.rescribe-read-bbcode]
-path = "../crates/readers/rescribe-read-bbcode"
-
-[dependencies.rescribe-write-bbcode]
-path = "../crates/writers/rescribe-write-bbcode"
-
-[dependencies.rescribe-read-markua]
-path = "../crates/readers/rescribe-read-markua"
-
-[dependencies.rescribe-write-markua]
-path = "../crates/writers/rescribe-write-markua"
-
-[dependencies.rescribe-read-ansi]
-path = "../crates/readers/rescribe-read-ansi"
-
-[dependencies.rescribe-write-ansi]
-path = "../crates/writers/rescribe-write-ansi"
-
-[dependencies.rescribe-read-pod]
-path = "../crates/readers/rescribe-read-pod"
-
-[dependencies.rescribe-write-pod]
-path = "../crates/writers/rescribe-write-pod"
-
-[dependencies.rescribe-read-haddock]
-path = "../crates/readers/rescribe-read-haddock"
-
-[dependencies.rescribe-write-haddock]
-path = "../crates/writers/rescribe-write-haddock"
-
-[dependencies.rescribe-read-creole]
-path = "../crates/readers/rescribe-read-creole"
-
-[dependencies.rescribe-write-creole]
-path = "../crates/writers/rescribe-write-creole"
-
-[dependencies.rescribe-read-dokuwiki]
-path = "../crates/readers/rescribe-read-dokuwiki"
-
-[dependencies.rescribe-write-dokuwiki]
-path = "../crates/writers/rescribe-write-dokuwiki"
-
-[dependencies.rescribe-read-vimwiki]
-path = "../crates/readers/rescribe-read-vimwiki"
-
-[dependencies.rescribe-write-vimwiki]
-path = "../crates/writers/rescribe-write-vimwiki"
-
-[dependencies.rescribe-read-zimwiki]
-path = "../crates/readers/rescribe-read-zimwiki"
-
-[dependencies.rescribe-write-zimwiki]
-path = "../crates/writers/rescribe-write-zimwiki"
-
-[dependencies.rescribe-read-xwiki]
-path = "../crates/readers/rescribe-read-xwiki"
-
-[dependencies.rescribe-write-xwiki]
-path = "../crates/writers/rescribe-write-xwiki"
-
-[dependencies.rescribe-read-twiki]
-path = "../crates/readers/rescribe-read-twiki"
-
-[dependencies.rescribe-write-twiki]
-path = "../crates/writers/rescribe-write-twiki"
-
-[dependencies.rescribe-read-tikiwiki]
-path = "../crates/readers/rescribe-read-tikiwiki"
-
-[dependencies.rescribe-write-tikiwiki]
-path = "../crates/writers/rescribe-write-tikiwiki"
-
-[dependencies.rescribe-read-jira]
-path = "../crates/readers/rescribe-read-jira"
-
-[dependencies.rescribe-write-jira]
-path = "../crates/writers/rescribe-write-jira"
+features = ["rescribe"]
 
 [dependencies.rescribe-core]
 path = "../crates/rescribe-core"
@@ -202,24 +67,6 @@ path = "../crates/formats/texinfo"
 [dependencies.mediawiki-fmt]
 path = "../crates/formats/mediawiki-fmt"
 
-[dependencies.rescribe-read-odt]
-path = "../crates/readers/rescribe-read-odt"
-
-[dependencies.rescribe-read-fb2]
-path = "../crates/readers/rescribe-read-fb2"
-
-[dependencies.rescribe-write-fb2]
-path = "../crates/writers/rescribe-write-fb2"
-
-[dependencies.rescribe-read-docbook]
-path = "../crates/readers/rescribe-read-docbook"
-
-[dependencies.rescribe-read-jats]
-path = "../crates/readers/rescribe-read-jats"
-
-[dependencies.rescribe-read-tei]
-path = "../crates/readers/rescribe-read-tei"
-
 [dependencies.commonmark-fmt]
 path = "../crates/formats/commonmark-fmt"
 features = ["arbitrary"]
@@ -233,9 +80,6 @@ path = "../crates/readers/rescribe-read-gfm"
 [dependencies.rescribe-read-markdown-strict]
 path = "../crates/readers/rescribe-read-markdown-strict"
 
-[dependencies.rescribe-read-multimarkdown]
-path = "../crates/readers/rescribe-read-multimarkdown"
-
 [dependencies.rescribe-fmt-bibtex]
 path = "../crates/bridges/rescribe-fmt-bibtex"
 
@@ -247,12 +91,6 @@ path = "../crates/bridges/rescribe-fmt-ipynb"
 
 [dependencies.rescribe-fmt-biblatex]
 path = "../crates/bridges/rescribe-fmt-biblatex"
-
-[dependencies.rescribe-read-endnotexml]
-path = "../crates/readers/rescribe-read-endnotexml"
-
-[dependencies.rescribe-read-native]
-path = "../crates/readers/rescribe-read-native"
 
 [dependencies.rescribe-write-beamer]
 path = "../crates/writers/rescribe-write-beamer"
@@ -289,18 +127,22 @@ path = "../crates/writers/rescribe-write-slidy"
 
 [dependencies.odf-fmt]
 path = "../crates/formats/odf-fmt"
+features = ["rescribe"]
 
 [dependencies.docbook-fmt]
 path = "../crates/formats/docbook-fmt"
+features = ["rescribe"]
 
 [dependencies.jats-fmt]
 path = "../crates/formats/jats-fmt"
+features = ["rescribe"]
 
 [dependencies.xml-entities]
 path = "../crates/formats/xml-entities"
 
 [dependencies.tei-fmt]
 path = "../crates/formats/tei-fmt"
+features = ["rescribe"]
 
 [dependencies.opml-fmt]
 path = "../crates/formats/opml-fmt"
@@ -322,12 +164,102 @@ features = ["rescribe", "read", "write"]
 
 [dependencies.endnotexml-fmt]
 path = "../crates/formats/endnotexml-fmt"
+features = ["rescribe"]
 
 [dependencies.typst-fmt]
 path = "../crates/formats/typst-fmt"
 
 [dependencies.multimarkdown-fmt]
 path = "../crates/formats/multimarkdown-fmt"
+features = ["rescribe"]
+
+[dependencies.ansi-fmt]
+path = "../crates/formats/ansi-fmt"
+features = ["rescribe"]
+
+[dependencies.asciidoc]
+path = "../crates/formats/asciidoc"
+features = ["rescribe"]
+
+[dependencies.bbcode-fmt]
+path = "../crates/formats/bbcode-fmt"
+features = ["rescribe"]
+
+[dependencies.creole]
+path = "../crates/formats/creole"
+features = ["rescribe"]
+
+[dependencies.dokuwiki]
+path = "../crates/formats/dokuwiki"
+features = ["rescribe"]
+
+[dependencies.fb2-fmt]
+path = "../crates/formats/fb2-fmt"
+features = ["rescribe"]
+
+[dependencies.fountain-fmt]
+path = "../crates/formats/fountain-fmt"
+features = ["rescribe"]
+
+[dependencies.haddock-fmt]
+path = "../crates/formats/haddock-fmt"
+features = ["rescribe"]
+
+[dependencies.jira-fmt]
+path = "../crates/formats/jira-fmt"
+features = ["rescribe"]
+
+[dependencies.man-fmt]
+path = "../crates/formats/man-fmt"
+features = ["rescribe"]
+
+[dependencies.markua]
+path = "../crates/formats/markua"
+features = ["rescribe"]
+
+[dependencies.muse-fmt]
+path = "../crates/formats/muse-fmt"
+features = ["rescribe"]
+
+[dependencies.native]
+path = "../crates/formats/native"
+features = ["rescribe"]
+
+[dependencies.org-fmt]
+path = "../crates/formats/org-fmt"
+features = ["rescribe"]
+
+[dependencies.pod-fmt]
+path = "../crates/formats/pod-fmt"
+features = ["rescribe"]
+
+[dependencies.rst-fmt]
+path = "../crates/formats/rst-fmt"
+features = ["rescribe"]
+
+[dependencies.t2t]
+path = "../crates/formats/t2t"
+features = ["rescribe"]
+
+[dependencies.tikiwiki]
+path = "../crates/formats/tikiwiki"
+features = ["rescribe"]
+
+[dependencies.twiki]
+path = "../crates/formats/twiki"
+features = ["rescribe"]
+
+[dependencies.vimwiki-fmt]
+path = "../crates/formats/vimwiki-fmt"
+features = ["rescribe"]
+
+[dependencies.xwiki]
+path = "../crates/formats/xwiki"
+features = ["rescribe"]
+
+[dependencies.zimwiki]
+path = "../crates/formats/zimwiki"
+features = ["rescribe"]
 
 [[bin]]
 name = "fuzz_markdown_reader"

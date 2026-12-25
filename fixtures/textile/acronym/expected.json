@@ -1,11 +1,13 @@
 {
-  "description": "Textile acronym ABC(title) creates a span with abbr and title props",
+  "description": "Textile acronym ABC(title): a span with the abbreviated form as its text and the meaning as its title",
   "category": "inline",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
     { "path": "/0/0", "kind": "text" },
     { "path": "/0/1", "kind": "span", "props": { "title": "HyperText Markup Language" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "HTML" } },
     { "path": "/1", "kind": "paragraph" },
-    { "path": "/1/1", "kind": "span", "props": { "title": "Cascading Style Sheets" } }
+    { "path": "/1/1", "kind": "span", "props": { "title": "Cascading Style Sheets" } },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "CSS" } }
   ]
 }

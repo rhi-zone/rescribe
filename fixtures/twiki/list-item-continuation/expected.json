@@ -1,0 +1,13 @@
+{
+  "description": "A list item continues over following lines indented by at least three spaces",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "A bullet" } },
+    { "path": "/0/0/0/1", "kind": "soft_break" },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "broken over" } },
+    { "path": "/0/0/0/3", "kind": "soft_break" },
+    { "path": "/0/0/0/4", "kind": "text", "props": { "content": "three lines" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "last bullet" } }
+  ]
+}

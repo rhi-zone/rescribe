@@ -1,0 +1,14 @@
+{
+  "description": "Punctuation after a URL belongs to the sentence; balanced parentheses belong to the URL",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "(" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://x.org/b_(c)" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "). See " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "http://x.org/" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": ", or " } },
+    { "path": "/0/5", "kind": "link", "props": { "url": "http://x.org/f." } },
+    { "path": "/0/6", "kind": "text", "props": { "content": "g" } }
+  ]
+}

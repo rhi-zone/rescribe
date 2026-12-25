@@ -1,7 +1,9 @@
 {
-  "description": "#+BEGIN_SRC inside a list item is treated as continuation text (parser limitation); must not panic",
+  "description": "A source block in a list item belongs to the item, and its indentation up to that of the #+BEGIN line is not content",
   "assertions": [
-    { "path": "/0",   "kind": "list" },
-    { "path": "/0/0", "kind": "list_item" }
+    { "path": "/0", "kind": "list", "children_count": 1 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "language": "python", "content": "x = 1" } }
   ]
 }

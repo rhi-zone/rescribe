@@ -1,0 +1,7 @@
+{
+  "description": "An indented paragraph is literal; the shared indentation is removed",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": " first\n   second\nthird" } }
+  ]
+}

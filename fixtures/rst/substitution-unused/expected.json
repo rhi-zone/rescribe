@@ -1,0 +1,9 @@
+{
+  "description": "A substitution definition is kept after the content, as normalized source",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "rst:substitution_def", "props": { "name": "x", "rst:source": ".. |x| replace:: unused" } }
+  ]
+}

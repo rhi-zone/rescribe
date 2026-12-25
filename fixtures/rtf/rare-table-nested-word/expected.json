@@ -1,0 +1,13 @@
+{
+  "description": "Word puts a nested row's properties and the text for old readers in one group; the empty paragraph after a nested table is not content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/0", "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "table", "children_count": 1 },
+    { "path": "/0/0/0/0/0", "kind": "table_row", "props": { "rtf:row-props": "\\cellx500\\cellx1000" }, "children_count": 2 },
+    { "path": "/0/0/0/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/0/0/0/1", "kind": "table_cell", "children_count": 1 },
+    { "path": "/0/0/0/0/0/1/0/0", "kind": "table_row", "props": { "rtf:row-props": "\\cellx300" }, "children_count": 1 },
+    { "path": "/0/0/0/0/0/1/0/0/0/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

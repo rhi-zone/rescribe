@@ -1,0 +1,13 @@
+{
+  "description": "NAME and SYNOPSIS are ordinary headings; a font macro and the lines around it are one paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "NAME" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "test - check" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "SYNOPSIS" } },
+    { "path": "/3", "kind": "paragraph", "children_count": 3 },
+    { "path": "/3/0", "kind": "strong" },
+    { "path": "/3/1", "kind": "soft_break" },
+    { "path": "/3/2", "kind": "emphasis" }
+  ]
+}

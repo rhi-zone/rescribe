@@ -1,0 +1,11 @@
+{
+  "description": "An escaped [ does not start a link; the one after it does",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "see a[" } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "url" }, "children_count": 1 },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "]" } }
+  ]
+}

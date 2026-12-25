@@ -1,0 +1,8 @@
+{
+  "description": "Ruby annotation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "muse:ruby": "text" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "base" } }
+  ]
+}

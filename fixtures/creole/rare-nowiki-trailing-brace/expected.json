@@ -1,0 +1,8 @@
+{
+  "description": "In inline nowiki, extra closing braces belong to the content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "code", "props": { "content": "if (a>b) { b = a; }" } }
+  ]
+}

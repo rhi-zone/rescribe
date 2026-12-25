@@ -9,7 +9,7 @@
     { "path": "/0/0/1",     "kind": "span", "props": { "docbook:tag": "member" } },
     { "path": "/0/0/1/0",   "kind": "text", "props": { "content": "Two" } },
     { "path": "/0/1",       "kind": "div", "props": { "docbook:tag": "refsection" } },
-    { "path": "/0/1/0",     "kind": "caption" },
+    { "path": "/0/1/0",     "kind": "heading", "props": { "level": 2 } },
     { "path": "/0/1/0/0",   "kind": "text", "props": { "content": "Ref Section" } },
     { "path": "/0/1/1",     "kind": "paragraph" },
     { "path": "/0/1/1/0",   "kind": "text", "props": { "content": "Text." } },

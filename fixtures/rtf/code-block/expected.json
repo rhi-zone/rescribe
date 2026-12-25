@@ -1,0 +1,8 @@
+{
+  "description": "Lines in a monospaced font are code",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "code", "props": { "content": "let x = 1;", "style:font": "Courier" } },
+    { "path": "/1/0", "kind": "code", "props": { "content": " let y = 2;" } }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Struck text is written in double tildes",
+  "output_contains": ["~~gone~~"]
+}

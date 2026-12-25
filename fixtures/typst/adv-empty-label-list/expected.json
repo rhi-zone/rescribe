@@ -1,0 +1,8 @@
+{
+  "description": "Markers without content are empty items",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0", "kind": "list_item", "children_count": 0 }
+  ]
+}

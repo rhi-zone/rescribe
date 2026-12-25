@@ -1,39 +1,27 @@
-//! Streaming-API cross-checks for commonmark. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for commonmark-fmt, which the gfm and markdown
+//! formats share.
+//!
+//! There is no incrementality check for `StreamingParser`: pulldown-cmark needs
+//! the whole input, so it buffers.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
-use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
-};
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use crate::common::{find_input, fixtures_root};
+use rescribe_fixtures::streaming_harness::{ObservableSink, assert_or_known_failure};
+use rescribe_format_api::{Emit, Parse};
 
-// ---------------------------------------------------------------------------
-// commonmark-fmt: shared by the "commonmark", "gfm", and "markdown" fixture
-// formats (all three are wrappers over the same commonmark-fmt crate). This
-// section wires each API exactly once against the "commonmark" fixture set
-// (the superset — gfm/markdown fixtures exercise the same crate code paths)
-// and the CAPABILITIES/KNOWN_FAILURES entries for gfm/markdown just cite
-// these findings, per the task's "shares one crate audit" instruction.
-//
-// events() wraps pulldown-cmark's OffsetIter and is genuinely lazy/pull-based
-// (real, passing). StreamingParser buffering all input before parsing is the
-// sole CLAUDE.md-sanctioned pulldown-cmark exemption (documented in
-// crates/formats/commonmark-fmt/src/lib.rs and src/batch.rs) — NotApplicable,
-// no check needed. The streaming Writer, by contrast, self-admits in its own
-// module doc that it "buffers all events, reconstructs the AST, then emits"
-// — unrelated to the sanctioned reader exemption (the writer never touches
-// pulldown-cmark) and a fake streaming writer per CLAUDE.md; tracked as a
-// KnownFailure via the same incrementality-probe pattern used for
-// texinfo/textile above.
-// ---------------------------------------------------------------------------
+fn commonmark_link_def_events(
+    doc: &commonmark_fmt::CmDoc,
+) -> Vec<commonmark_fmt::events::Event<'static>> {
+    let defs = doc.link_defs.iter();
+    defs.map(|def| commonmark_fmt::events::Event::LinkDef {
+        label: def.label.clone().into(),
+        url: def.url.clone().into(),
+        title: def.title.clone().map(Into::into),
+    })
+    .collect()
+}
 
+/// All events but the link definitions, whose place among the blocks only their
+/// spans say.
 fn commonmark_ast_to_events(
     doc: &commonmark_fmt::CmDoc,
 ) -> Vec<commonmark_fmt::events::Event<'static>> {
@@ -47,15 +35,6 @@ fn commonmark_ast_to_events(
     }
     for b in &doc.blocks {
         commonmark_block_events(b, &mut out);
-    }
-    // link_defs land after the body, before EndDocument — see
-    // commonmark_fmt::events::Event::LinkDef's doc comment.
-    for def in &doc.link_defs {
-        out.push(Event::LinkDef {
-            label: std::borrow::Cow::Owned(def.label.clone()),
-            url: std::borrow::Cow::Owned(def.url.clone()),
-            title: def.title.clone().map(std::borrow::Cow::Owned),
-        });
     }
     out.push(Event::EndDocument);
     out
@@ -76,19 +55,31 @@ fn commonmark_block_events(
             }
             out.push(Event::EndParagraph);
         }
-        Block::Heading { level, inlines, .. } => {
-            out.push(Event::StartHeading { level: *level });
+        Block::Heading {
+            level,
+            style,
+            inlines,
+            ..
+        } => {
+            out.push(Event::StartHeading {
+                level: *level,
+                style: *style,
+            });
             for i in inlines {
                 commonmark_inline_events(i, out);
             }
             out.push(Event::EndHeading { level: *level });
         }
         Block::CodeBlock {
-            language, content, ..
+            language,
+            content,
+            style,
+            ..
         } => {
             out.push(Event::CodeBlock {
                 language: language.clone().map(Cow::Owned),
                 content: Cow::Owned(content.clone()),
+                style: *style,
             });
         }
         Block::HtmlBlock { content, .. } => {
@@ -104,21 +95,13 @@ fn commonmark_block_events(
         Block::List {
             kind, items, tight, ..
         } => {
-            use commonmark_fmt::ast::ListKind;
-            let (ordered, start) = match kind {
-                ListKind::Unordered { .. } => (false, 1),
-                ListKind::Ordered { start, .. } => (true, *start),
-            };
-            // EventIter always emits StartList { tight: true } optimistically,
-            // regardless of the AST's real tight value — see
-            // commonmark_fmt::events::Event::ListTightnessResolved's doc comment.
             out.push(Event::StartList {
-                ordered,
-                start,
-                tight: true,
+                kind: *kind,
+                tight: *tight,
             });
             for item in items {
                 out.push(Event::StartItem {
+                    number: item.number,
                     checked: item.checked,
                 });
                 for c in &item.blocks {
@@ -126,16 +109,11 @@ fn commonmark_block_events(
                 }
                 out.push(Event::EndItem);
             }
-            // EventIter always emits StartList { tight: true } optimistically
-            // and, only for a loose list, corrects it once right before
-            // EndList — see commonmark_fmt::events::Event::ListTightnessResolved's
-            // doc comment.
-            if !*tight {
-                out.push(Event::ListTightnessResolved { tight: false });
-            }
             out.push(Event::EndList);
         }
-        Block::ThematicBreak { .. } => out.push(Event::ThematicBreak),
+        Block::ThematicBreak { marker, .. } => {
+            out.push(Event::ThematicBreak { marker: *marker });
+        }
         Block::Table {
             alignments,
             head,
@@ -179,7 +157,7 @@ fn commonmark_block_events(
             out.push(Event::EndFootnoteDefinition);
         }
         Block::DefinitionList { items, tight, .. } => {
-            out.push(Event::StartDefinitionList);
+            out.push(Event::StartDefinitionList { tight: *tight });
             for item in items {
                 out.push(Event::StartDefinitionListTitle);
                 for i in &item.term {
@@ -193,14 +171,6 @@ fn commonmark_block_events(
                     }
                     out.push(Event::EndDefinitionListDefinition);
                 }
-            }
-            // EventIter always emits StartDefinitionList optimistically and,
-            // only for a loose list, corrects it once right before
-            // EndDefinitionList — see
-            // commonmark_fmt::events::Event::DefinitionListTightnessResolved's
-            // doc comment (mirrors ListTightnessResolved).
-            if !*tight {
-                out.push(Event::DefinitionListTightnessResolved { tight: false });
             }
             out.push(Event::EndDefinitionList);
         }
@@ -217,23 +187,29 @@ fn commonmark_inline_events(
     match i {
         Inline::Text { content, .. } => out.push(Event::Text(Cow::Owned(content.clone()))),
         Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
-        Inline::HardBreak { .. } => out.push(Event::HardBreak),
-        Inline::Emphasis { inlines, .. } => {
-            out.push(Event::StartEmphasis);
+        Inline::HardBreak { style, .. } => out.push(Event::HardBreak { style: *style }),
+        Inline::Emphasis {
+            marker, inlines, ..
+        } => {
+            out.push(Event::StartEmphasis { marker: *marker });
             for c in inlines {
                 commonmark_inline_events(c, out);
             }
             out.push(Event::EndEmphasis);
         }
-        Inline::Strong { inlines, .. } => {
-            out.push(Event::StartStrong);
+        Inline::Strong {
+            marker, inlines, ..
+        } => {
+            out.push(Event::StartStrong { marker: *marker });
             for c in inlines {
                 commonmark_inline_events(c, out);
             }
             out.push(Event::EndStrong);
         }
-        Inline::Strikethrough { inlines, .. } => {
-            out.push(Event::StartStrikethrough);
+        Inline::Strikethrough {
+            marker, inlines, ..
+        } => {
+            out.push(Event::StartStrikethrough { marker: *marker });
             for c in inlines {
                 commonmark_inline_events(c, out);
             }
@@ -247,11 +223,13 @@ fn commonmark_inline_events(
             inlines,
             url,
             title,
+            kind,
             ..
         } => {
             out.push(Event::StartLink {
                 url: Cow::Owned(url.clone()),
                 title: title.clone().map(Cow::Owned),
+                kind: kind.clone().map(Cow::Owned),
             });
             for c in inlines {
                 commonmark_inline_events(c, out);
@@ -259,15 +237,19 @@ fn commonmark_inline_events(
             out.push(Event::EndLink);
         }
         Inline::Image {
-            alt, url, title, ..
+            inlines,
+            url,
+            title,
+            kind,
+            ..
         } => {
             out.push(Event::StartImage {
                 url: Cow::Owned(url.clone()),
                 title: title.clone().map(Cow::Owned),
-                alt: Cow::Owned(alt.clone()),
+                kind: kind.clone().map(Cow::Owned),
             });
-            if !alt.is_empty() {
-                out.push(Event::Text(Cow::Owned(alt.clone())));
+            for c in inlines {
+                commonmark_inline_events(c, out);
             }
             out.push(Event::EndImage);
         }
@@ -303,7 +285,10 @@ fn commonmark_events_equals_ast_projection_over_all_fixtures() {
         let Some(actual_iter) = commonmark_fmt::events::events(&input) else {
             continue; // non-UTF8 input: events() returns None, not this check's concern
         };
-        let actual: Vec<_> = actual_iter.map(|e| e.into_owned()).collect();
+        let (defs, actual): (Vec<_>, Vec<_>) = actual_iter
+            .map(|e| e.into_owned())
+            .partition(|e| matches!(e, commonmark_fmt::events::Event::LinkDef { .. }));
+        assert_eq!(commonmark_link_def_events(&doc), defs, "{name}");
         checked += 1;
         if expected != actual && result.is_ok() {
             result = Err(format!(
@@ -319,12 +304,40 @@ fn commonmark_events_equals_ast_projection_over_all_fixtures() {
     assert_or_known_failure("commonmark", "events", result);
 }
 
-/// `commonmark_fmt::writer::Writer` self-admits (see its own module doc) that
-/// it buffers all fed events into a `Vec<OwnedEvent>` and only reconstructs
-/// the AST + calls `emit()` inside `finish()`. Checked the same way as
-/// texinfo/textile above: byte-identical-to-builder content correctness,
-/// plus an incrementality probe (write a full paragraph, check whether any
-/// bytes reached the sink before `finish()`).
+/// Chunk boundaries don't matter to `StreamingParser`, even inside a character.
+#[test]
+fn commonmark_streaming_parser_equals_events_over_all_fixtures() {
+    let root = fixtures_root().join("commonmark");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&root).expect("fixtures/commonmark dir") {
+        let path = entry.unwrap().path();
+        let Some(input_path) = path.is_dir().then(|| find_input(&path)).flatten() else {
+            continue;
+        };
+        let input = std::fs::read(&input_path).expect("read fixture input");
+        let Some(events) = commonmark_fmt::events::events(&input) else {
+            continue;
+        };
+        let expected: Vec<_> = events.map(|e| e.into_owned()).collect();
+        for size in [1, 7] {
+            let mut actual = Vec::new();
+            let mut parser =
+                commonmark_fmt::StreamingParser::new(|e: commonmark_fmt::OwnedEvent| {
+                    actual.push(e)
+                });
+            for chunk in input.chunks(size) {
+                parser.feed(chunk);
+            }
+            parser.finish();
+            assert_eq!(expected, actual, "{}, chunks of {size}", path.display());
+        }
+        checked += 1;
+    }
+    assert!(checked > 10, "only {checked} commonmark fixtures checked");
+}
+
+/// The streaming writer matches `emit`, and writes a finished paragraph before
+/// `finish()`.
 #[test]
 fn commonmark_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
     let root = fixtures_root().join("commonmark");
@@ -376,14 +389,7 @@ fn commonmark_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
         let pre_finish = observed.borrow().len();
         let _ = w.finish();
         if pre_finish == 0 {
-            result = Err("Writer wrote zero bytes to the sink after a complete \
-                 StartDocument/StartParagraph/Text/EndParagraph/EndDocument sequence and before \
-                 finish() — commonmark_fmt::writer::Writer buffers all events into a \
-                 Vec<OwnedEvent> and only reconstructs the AST + calls emit() inside finish() \
-                 (crates/formats/commonmark-fmt/src/writer.rs, self-admitted in its own module \
-                 doc), so it is not a genuine incremental streaming writer despite content \
-                 round-tripping correctly"
-                .to_string());
+            result = Err("nothing was written before finish()".to_string());
         }
     }
     assert_or_known_failure("commonmark", "streaming_writer", result);

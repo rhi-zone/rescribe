@@ -1,0 +1,9 @@
+{
+  "description": "Quotes group an argument with spaces; two quotes inside it are one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a \"b\"" } },
+    { "path": "/0/1", "kind": "emphasis" }
+  ]
+}

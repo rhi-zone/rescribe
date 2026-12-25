@@ -1,0 +1,16 @@
+{
+  "description": "The lines of a quiz: question, choices, answer and hint",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "quiz", "id": "q1" }, "children_count": 6 },
+    { "path": "/0/0", "kind": "markua:quiz_item", "props": { "markua:kind": "question" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "How many?" } },
+    { "path": "/0/1", "kind": "markua:quiz_item", "props": { "markua:kind": "choice", "markua:number": "a" } },
+    { "path": "/0/2", "kind": "markua:quiz_item", "props": { "markua:kind": "choice", "markua:number": "B" } },
+    { "path": "/0/3", "kind": "markua:quiz_item", "props": { "markua:kind": "question" } },
+    { "path": "/0/4", "kind": "markua:quiz_answer", "props": { "content": "42" } },
+    { "path": "/0/5", "kind": "markua:quiz_item", "props": { "markua:kind": "hint" }, "children_count": 1 },
+    { "path": "/0/5/0", "kind": "paragraph" },
+    { "path": "/0/5/0/0", "kind": "text", "props": { "content": "Read the book." } }
+  ]
+}

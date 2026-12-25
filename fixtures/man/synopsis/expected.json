@@ -1,0 +1,15 @@
+{
+  "description": ".SY starts a synopsis with the command in bold, .OP is an optional argument in brackets",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5, "props": { "man:macro": "SY" } },
+    { "path": "/0/0", "kind": "span", "props": { "man:macro": "SY" } },
+    { "path": "/0/0/0", "kind": "strong" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "ls" } },
+    { "path": "/0/2", "kind": "span", "children_count": 5, "props": { "man:macro": "OP" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "[" } },
+    { "path": "/0/2/1/0", "kind": "text", "props": { "content": "-w" } },
+    { "path": "/0/2/3/0", "kind": "text", "props": { "content": "cols" } },
+    { "path": "/0/4", "kind": "emphasis" }
+  ]
+}

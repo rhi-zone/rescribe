@@ -1,0 +1,10 @@
+{
+  "description": "Conditionals are kept verbatim, including a block over several lines",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".if n .ad l" } },
+    { "path": "/1", "kind": "raw_block" },
+    { "path": "/2", "kind": "raw_block", "props": { "format": "man", "content": ".el y" } },
+    { "path": "/3/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

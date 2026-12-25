@@ -1,0 +1,7 @@
+{
+  "description": "<<url title>> is an image",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "a.png", "alt": "some title" } }
+  ]
+}

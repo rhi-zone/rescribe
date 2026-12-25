@@ -1,0 +1,8 @@
+{
+  "description": "A brace block without a closing line runs to the end",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "div", "props": { "class": "aside" }, "children_count": 2 }
+  ]
+}

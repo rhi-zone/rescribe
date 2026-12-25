@@ -1,0 +1,9 @@
+[sidebar]
+--
+Aside.
+--
+
+[source,c]
+--
+int x;
+--

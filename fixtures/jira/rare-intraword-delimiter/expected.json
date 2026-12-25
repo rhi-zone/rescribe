@@ -1,0 +1,8 @@
+{
+  "description": "Plain sub- and superscript delimiters inside a word are text",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "H~2~O and mc^2^" } }
+  ]
+}

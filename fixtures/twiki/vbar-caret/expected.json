@@ -1,0 +1,9 @@
+{
+  "description": "%VBAR% and %CARET% stand for characters that are markup in a table",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "|" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "^" } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Curly underline via the SGR 4:3 subparameter",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "underline" },
+    { "path": "/0/0/0", "kind": "span", "props": { "ansi:underline-shape": "curly" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

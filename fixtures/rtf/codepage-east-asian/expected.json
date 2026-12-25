@@ -1,0 +1,10 @@
+{
+  "description": "Two-byte text and font names; the second byte can be a character that RTF escapes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:font": "\uff2d\uff33" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "\u65e5\u672c\u8868" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:font": "SimSun" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "\u4f60!" } }
+  ]
+}

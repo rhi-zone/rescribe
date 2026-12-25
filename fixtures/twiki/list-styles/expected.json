@@ -1,0 +1,10 @@
+{
+  "description": "Ordered list types A. a. I. i. select the numbering style",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "list_style": "upper-alpha" }, "children_count": 2 },
+    { "path": "/1", "kind": "list", "props": { "ordered": true, "list_style": "lower-alpha" } },
+    { "path": "/2", "kind": "list", "props": { "ordered": true, "list_style": "upper-roman" } },
+    { "path": "/3", "kind": "list", "props": { "ordered": true, "list_style": "lower-roman" } }
+  ]
+}

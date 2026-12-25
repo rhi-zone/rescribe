@@ -1,0 +1,6 @@
+:PROPERTIES:
+:ID: abc
+:END:
+#+TITLE: T
+
+Text

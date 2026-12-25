@@ -1,0 +1,11 @@
+{
+  "description": "the first citation of a reference is its entry; the others, the label and the note are marked with their place",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_entry", "props": {"id": "r1","jats:citation-alternatives": true,"jats:tag": "mixed-citation"}, "children_count": 5 },
+    { "path": "/0/0/0/0", "kind": "bibliography_field", "props": {"jats:in-ref": "before","jats:tag": "label"} },
+    { "path": "/0/0/0/1", "kind": "text", "props": {"content": "A. Body, "} },
+    { "path": "/0/0/0/2", "kind": "bibliography_field", "props": {"field:role": "container_title"} },
+    { "path": "/0/0/0/3", "kind": "bibliography_entry", "props": {"jats:in-ref": "alternative-after","jats:tag": "element-citation"} },
+    { "path": "/0/0/0/4", "kind": "bibliography_field", "props": {"jats:in-ref": "after","jats:tag": "note"} }
+  ]
+}

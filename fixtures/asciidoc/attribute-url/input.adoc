@@ -1,0 +1,3 @@
+:url-repo: https://github.com/asciidoctor/asciidoctor
+
+See {url-repo}[the source] or {url-repo}/issues[the tracker].

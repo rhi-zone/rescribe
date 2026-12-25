@@ -1,0 +1,8 @@
+{
+  "description": "Two spaces at the end of a line are a hard line break; a plain line end is a soft one",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/3", "kind": "soft_break" }
+  ]
+}

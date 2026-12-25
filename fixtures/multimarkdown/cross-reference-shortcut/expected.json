@@ -3,7 +3,7 @@
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "mmd:cross_reference", "props": { "target": "Overview", "collapsed": false } },
+    { "path": "/0/1", "kind": "mmd:cross_reference", "props": { "target": "Overview", "collapsed": false }, "children_count": 1 },
     { "path": "/1", "kind": "heading" }
   ]
 }

@@ -1,7 +1,8 @@
 {
-  "description": "Backslash sequences are preserved as literal text",
+  "description": "A backslash makes the next character literal and is dropped",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",   "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "String with \\n and \\t escapes." } }
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "String with n and t escapes." } }
   ]
 }

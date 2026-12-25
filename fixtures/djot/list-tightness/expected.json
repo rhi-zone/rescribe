@@ -1,0 +1,10 @@
+{
+  "description": "Blank lines at the start or end of a sublist do not make a list loose",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "list", "props": { "tight": true }, "children_count": 3 },
+    { "path": "/0/1/1", "kind": "list", "props": { "tight": true }, "children_count": 2 },
+    { "path": "/1", "kind": "list", "props": { "tight": false }, "children_count": 2 }
+  ]
+}

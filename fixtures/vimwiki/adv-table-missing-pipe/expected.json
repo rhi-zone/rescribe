@@ -1,7 +1,12 @@
 {
-  "description": "Table row with missing trailing pipe still parsed",
+  "description": "A line that does not end with a bar is not a table row; the next, complete row starts a table",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "table" }
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "| cell1 | cell2" } },
+    { "path": "/1", "kind": "table", "children_count": 1 },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "cell3" } },
+    { "path": "/1/0/1/0", "kind": "text", "props": { "content": "cell4" } }
   ]
 }

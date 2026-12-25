@@ -1,0 +1,10 @@
+{
+  "description": "Several tags between shared colons",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "span", "props": { "vimwiki:tags": "one:two" } },
+    { "path": "/0/1/0", "kind": "span", "props": { "classes": "tag" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1/2/0", "kind": "text", "props": { "content": "two" } }
+  ]
+}

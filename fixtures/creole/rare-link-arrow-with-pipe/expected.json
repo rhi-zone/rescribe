@@ -1,0 +1,8 @@
+{
+  "description": "With a pipe, an arrow is part of the link target",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "a->b" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

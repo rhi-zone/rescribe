@@ -1,0 +1,6 @@
+{
+  "description": "a plain <alt-text> in a <graphic> is the image's alt property; other attributes are kept",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "a.png", "alt": "A cell", "jats:attr:mimetype": "image" }, "children_count": 0 }
+  ]
+}

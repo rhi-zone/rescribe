@@ -50,6 +50,7 @@ GFM-specific extensions on top.
 - [x] autolink (angle brackets) — `autolink`
 - [x] backslash escape — `backslash-escape`
 - [x] entity reference — `entity-reference`
+- [x] punctuation unchanged — `punctuation`
 
 ## Inline constructs (GFM extensions)
 - [x] strikethrough (`~~...~~`) — `strikeout`
@@ -89,6 +90,8 @@ GFM-specific extensions on top.
 - [x] link with title — `link-title`
 - [x] ordered list with non-1 start — `ordered-list-start`
 - [x] table with no alignment row — `adv-malformed-table`
+- [x] one or two tildes — `rare-tilde-pairs`
+- [x] constructs of other dialects — `rare-not-gfm`
 - [x] autolink literal (bare URL) — `autolink-literal`
 - [x] nested emphasis/strong — `rare-nested-emphasis-strong`
 - [x] backslash escape — `backslash-escape`

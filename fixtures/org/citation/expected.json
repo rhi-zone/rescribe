@@ -1,7 +1,10 @@
 {
-  "description": "Org citation syntax [cite:@key] is not modeled; it appears verbatim as literal text in the paragraph",
+  "description": "Citation [cite:@key] becomes a cite node that keeps its Org source",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "See [cite:@smith2020] for details." } }
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "cite", "props": { "org:source": "[cite:@smith2020]" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "[cite:@smith2020]" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " for details." } }
   ]
 }

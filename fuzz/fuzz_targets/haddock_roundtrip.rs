@@ -1,26 +1,7 @@
 #![no_main]
 
-//! Haddock roundtrip fuzz target.
-//!
-//! Generates arbitrary rescribe Documents with Haddock-compatible constructs,
-//! emits them to Haddock text via rescribe-write-haddock, parses them back via
-//! rescribe-read-haddock, and asserts that text content is preserved.
-//!
-//! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
-//!
-//! Why restricted character set: Haddock uses `__bold__` `/italic/` `@code@`
-//! `"text"<url>` `[term]` for inline markup, and `=`-prefixed headings,
-//! `*` / `(n)` for lists. Characters stripped:
-//! - ASCII control chars 0x00–0x1f (includes newlines)
-//! - `_` — bold delimiter (__...__); also used in identifiers but ambiguous
-//! - `/` — italic delimiter (/.../)
-//! - `@` — code delimiter (@...@)
-//! - `<` `>` — link syntax
-//! - `"` — link text delimiter
-//! - `[` `]` — definition list term markers
-//! - `*` — unordered list marker
-//! - `=` — heading marker (at line start, strip everywhere)
-//! - `(` `)` — ordered list marker e.g. (1)
+//! Haddock round trip: writes arbitrary documents and checks that reading them
+//! back gives the same text, unless the writer reports a loss.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
@@ -33,9 +14,7 @@ use rescribe_std::{node, prop};
 enum FuzzInlineKind {
     Plain,
     Bold,
-    // Italic excluded: Haddock requires a non-alphanumeric char before /italic/.
-    // When italic follows a word or number (e.g. "998/word/"), the parser treats
-    // the "/" as literal text. This is a format constraint, not a bug.
+    Italic,
     Code,
 }
 
@@ -57,73 +36,16 @@ enum FuzzBlock {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Sanitise text: strip characters that would be re-interpreted as Haddock markup.
-fn sanitise(s: &str) -> Option<String> {
-    let out: String = s
-        .chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\x00'..='\x1f'
-                    // DEL (0x7f): control character that can break @code@ span parsing
-                    | '\x7f'
-                    | '_' | '/' | '@' | '<' | '>' | '"' | '\'' | '[' | ']' | '*' | '=' | '(' | ')'
-                    // Backtick: module identifier / code fence in Haddock
-                    | '`'
-                    // Anchor syntax: #anchor# — # inside @code@ breaks delimiter parsing
-                    | '#'
-                    // Template variable syntax: $name
-                    | '$'
-            )
-        })
-        .collect();
-
-    let mut out = out.trim().to_string();
-
-    // Strip ordered list patterns (digit+. or digit+) ) that could be re-parsed
-    // as ordered list markers.
-    loop {
-        let prev = out.clone();
-        out = out.trim().to_string();
-        loop {
-            let trimmed = out.trim_start_matches(|c: char| c.is_ascii_digit()).to_string();
-            if trimmed.starts_with(". ") {
-                let cut = out.len() - trimmed.len() + 2;
-                out = out[cut..].trim().to_string();
-            } else if trimmed == "." {
-                out = String::new();
-                break;
-            } else {
-                break;
-            }
-        }
-        if out == prev {
-            break;
-        }
-    }
-
-    let out = out.trim().to_string();
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
-}
-
 fn make_inline(fi: &FuzzInline) -> Option<Node> {
-    let text = sanitise(&fi.text)?;
-    // CODE inlines emit as @content@. If content starts with a letter, Haddock
-    // may parse @word as a paragraph-level annotation (@deprecated, @param, etc.).
-    // Skip such CODE spans to avoid ambiguity with annotation syntax.
-    if matches!(fi.kind, FuzzInlineKind::Code)
-        && text.chars().next().map(|c| c.is_alphabetic()).unwrap_or(false)
-    {
+    if fi.text.is_empty() {
         return None;
     }
+    let text = fi.text.clone();
     let leaf = Node::new(node::TEXT).prop(prop::CONTENT, text.clone());
     Some(match fi.kind {
         FuzzInlineKind::Plain => leaf,
         FuzzInlineKind::Bold => Node::new(node::STRONG).child(leaf),
+        FuzzInlineKind::Italic => Node::new(node::EMPHASIS).child(leaf),
         FuzzInlineKind::Code => Node::new(node::CODE).prop(prop::CONTENT, text),
     })
 }
@@ -199,18 +121,18 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
     // Emit to Haddock bytes — must not panic.
-    let Ok(emit_result) = rescribe_write_haddock::emit(&doc) else {
+    let Ok(emit_result) = haddock_fmt::rescribe::emit(&doc) else {
         return;
     };
-    let _haddock_for_debug = std::str::from_utf8(&emit_result.value)
-        .unwrap_or("")
-        .to_string();
+    if emit_result.has_warnings() {
+        return;
+    }
 
     // Parse back — must not panic.
     let Ok(haddock_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_haddock::parse(haddock_str) else {
+    let Ok(parse_result) = haddock_fmt::rescribe::parse(haddock_str) else {
         return;
     };
 
@@ -221,7 +143,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     assert_eq!(
         text_before,
         text_after,
-        "Haddock roundtrip lost text content\n  before: {text_before:?}\n  after:  {text_after:?}\n  haddock: {_haddock_for_debug:?}"
+        "Haddock roundtrip lost text content\n  before: {text_before:?}\n  after:  {text_after:?}\n  haddock: {haddock_str:?}"
     );
 });
 
@@ -231,6 +153,9 @@ fn extract_text(node: &Node) -> String {
         if let Some(content) = node.props.get_str(prop::CONTENT) {
             text.push_str(content);
         }
+    }
+    if node.kind.as_str() == node::SOFT_BREAK {
+        text.push('\n');
     }
     for child in &node.children {
         text.push_str(&extract_text(child));

@@ -1,0 +1,11 @@
+{
+  "description": "Term and description on one line",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"definition_list","children_count":2},
+    {"path":"/0/0","kind":"definition_term"},
+    {"path":"/0/0/0","kind":"text","props":{"content":"term"}},
+    {"path":"/0/1","kind":"definition_desc","props":{"mediawiki:same-line":true}},
+    {"path":"/0/1/0/0","kind":"text","props":{"content":"text"}}
+  ]
+}

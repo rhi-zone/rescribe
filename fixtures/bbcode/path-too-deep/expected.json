@@ -1,0 +1,9 @@
+{
+  "description": "120 nested unclosed quotes: how deep a parser goes is up to it, but it must not blow up",
+  "category": "pathological",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "blockquote", "children_count": 1 }
+  ]
+}

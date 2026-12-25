@@ -1,0 +1,9 @@
+{
+  "description": "A closer turns unclosed markup inside it into text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "emphasis" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a **b" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " c**" } }
+  ]
+}

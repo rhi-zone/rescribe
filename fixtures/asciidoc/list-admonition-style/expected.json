@@ -1,0 +1,8 @@
+{
+  "description": "An admonition style directly on a list doesn't make it an admonition",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false, "list:style": "NOTE" }, "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "item" } }
+  ]
+}

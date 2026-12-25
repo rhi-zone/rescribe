@@ -1,0 +1,8 @@
+{
+  "description": "A macro definition is kept verbatim up to the line with two periods",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".de XX\n.B x\n.." } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

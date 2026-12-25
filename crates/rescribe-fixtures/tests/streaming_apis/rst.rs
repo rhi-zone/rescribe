@@ -1,430 +1,364 @@
-//! Streaming-API cross-checks for rst. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for rst.
 
-#[allow(unused_imports)]
 use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rst_fmt::{Block, DirectiveHead, EventKind, Inline, OwnedEvent, RstDoc, Span, Tag, TagEnd};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-// ---------------------------------------------------------------------------
-// rst-fmt: events() vs parse(), fully wired
-// ---------------------------------------------------------------------------
+/// What `events()` must report for a tree. The span is that of an element's end
+/// or of a leaf; `None` where the tree does not record it.
+type Expected<'a> = Vec<(EventKind<'a>, Option<Span>)>;
 
-/// Reconstruct the exact [`rst_fmt::events::Event`] sequence `events()` must
-/// produce for `doc`, directly from the AST `parse()` returned.
-///
-/// Equivalence definition: `events(input).collect::<Vec<_>>()` must equal
-/// `ast_to_events(&parse(input).unwrap())` under `Event`'s own derived
-/// `PartialEq` (which compares `Cow::Borrowed`/`Cow::Owned` by value, not by
-/// variant) — i.e. **exact** event-sequence equality, not merely matching
-/// shape. This is possible (and preferable to a lossy shape-only
-/// comparison) because rst-fmt's own `Event` type already carries every
-/// attribute the AST does, so there is no information to project away.
-fn ast_to_events<'a>(doc: &rst_fmt::RstDoc<'a>) -> Vec<rst_fmt::events::Event<'a>> {
-    let mut out = Vec::new();
-    for b in &doc.blocks {
-        block_events(b, &mut out);
-    }
-    out
+fn element<'a>(
+    out: &mut Expected<'a>,
+    tag: Tag<'a>,
+    span: Option<Span>,
+    content: impl FnOnce(&mut Expected<'a>),
+) {
+    let end: TagEnd = tag.end();
+    out.push((EventKind::Start(tag), None));
+    content(out);
+    out.push((EventKind::End(end), span));
 }
 
-fn block_events<'a>(b: &rst_fmt::Block<'a>, out: &mut Vec<rst_fmt::events::Event<'a>>) {
-    use rst_fmt::Block;
-    use rst_fmt::events::Event;
+fn head(h: &DirectiveHead<'_>) -> DirectiveHead<'static> {
+    h.clone().into_owned()
+}
+
+fn project_blocks<'a>(blocks: &'a [Block<'_>], out: &mut Expected<'a>) {
+    for b in blocks {
+        project_block(b, out);
+    }
+}
+
+fn project_block<'a>(b: &'a Block<'_>, out: &mut Expected<'a>) {
+    let span = Some(b.span());
     match b {
-        Block::Paragraph { inlines } => {
-            out.push(Event::StartParagraph);
-            inline_events(inlines, out);
-            out.push(Event::EndParagraph);
+        Block::Paragraph { inlines, .. } => {
+            element(out, Tag::Paragraph, span, |o| project_inlines(inlines, o));
         }
-        Block::Heading { level, inlines } => {
-            out.push(Event::StartHeading { level: *level });
-            inline_events(inlines, out);
-            out.push(Event::EndHeading);
-        }
-        Block::CodeBlock { language, content } => {
-            out.push(Event::StartCodeBlock {
-                language: language.clone(),
-            });
-            out.push(Event::CodeBlockContent(content.clone()));
-            out.push(Event::EndCodeBlock);
-        }
-        Block::Blockquote { children } => {
-            out.push(Event::StartBlockquote);
-            for c in children {
-                block_events(c, out);
-            }
-            out.push(Event::EndBlockquote);
-        }
-        Block::List { ordered, items } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                out.push(Event::StartListItem);
-                for c in item {
-                    block_events(c, out);
-                }
-                out.push(Event::EndListItem);
-            }
-            out.push(Event::EndList);
-        }
-        Block::DefinitionList { items } => {
-            out.push(Event::StartDefinitionList);
-            for item in items {
-                out.push(Event::StartDefinitionTerm);
-                inline_events(&item.term, out);
-                out.push(Event::EndDefinitionTerm);
-                out.push(Event::StartDefinitionDesc);
-                inline_events(&item.desc, out);
-                out.push(Event::EndDefinitionDesc);
-            }
-            out.push(Event::EndDefinitionList);
-        }
-        Block::Figure { url, alt, caption } => {
-            out.push(Event::StartFigure {
-                url: url.clone(),
-                alt: alt.clone(),
-            });
-            if let Some(cap) = caption {
-                inline_events(cap, out);
-            }
-            out.push(Event::EndFigure);
-        }
-        Block::Image { url, alt, title } => out.push(Event::ImageBlock {
-            url: url.clone(),
-            alt: alt.clone(),
-            title: title.clone(),
-        }),
-        Block::RawBlock { format, content } => out.push(Event::RawBlock {
-            format: format.clone(),
-            content: content.clone(),
-        }),
-        Block::Div {
-            class,
-            directive,
-            children,
+        Block::Heading {
+            level,
+            adornment,
+            inlines,
+            ..
         } => {
-            out.push(Event::StartDiv {
-                class: class.clone(),
-                directive: directive.clone(),
-            });
-            for c in children {
-                block_events(c, out);
-            }
-            out.push(Event::EndDiv);
+            let tag = Tag::Heading {
+                level: *level,
+                adornment: *adornment,
+            };
+            element(out, tag, span, |o| project_inlines(inlines, o));
         }
-        Block::HorizontalRule => out.push(Event::HorizontalRule),
-        Block::Table { rows } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow {
-                    is_header: row.is_header,
+        Block::Attribution { inlines, .. } => {
+            element(out, Tag::Attribution, span, |o| project_inlines(inlines, o));
+        }
+        Block::ParsedLiteral {
+            head: h, inlines, ..
+        } => {
+            let tag = Tag::ParsedLiteral { head: head(h) };
+            element(out, tag, span, |o| project_inlines(inlines, o));
+        }
+        Block::Blockquote { children, .. } => {
+            element(out, Tag::Blockquote, span, |o| project_blocks(children, o));
+        }
+        Block::FootnoteDef {
+            label, children, ..
+        } => {
+            let label = label.as_ref().into();
+            element(out, Tag::FootnoteDef { label }, span, |o| {
+                project_blocks(children, o);
+            });
+        }
+        Block::CitationDef {
+            label, children, ..
+        } => {
+            let label = label.as_ref().into();
+            element(out, Tag::CitationDef { label }, span, |o| {
+                project_blocks(children, o);
+            });
+        }
+        Block::SubstitutionDef { name, children, .. } => {
+            let name = name.as_ref().into();
+            element(out, Tag::SubstitutionDef { name }, span, |o| {
+                project_blocks(children, o);
+            });
+        }
+        Block::Directive {
+            head: h,
+            title,
+            children,
+            ..
+        } => element(out, Tag::Directive { head: head(h) }, span, |o| {
+            if !title.is_empty() {
+                element(o, Tag::DirectiveTitle, None, |o| project_inlines(title, o));
+            }
+            project_blocks(children, o);
+        }),
+        Block::List { marker, items, .. } => {
+            element(out, Tag::List { marker: *marker }, span, |o| {
+                for i in items {
+                    element(o, Tag::ListItem, Some(i.span), |o| {
+                        project_blocks(&i.children, o);
+                    });
+                }
+            });
+        }
+        Block::DefinitionList { items, .. } => {
+            element(out, Tag::DefinitionList, span, |o| {
+                for i in items {
+                    element(o, Tag::DefinitionItem, Some(i.span), |o| {
+                        element(o, Tag::DefinitionTerm, None, |o| {
+                            project_inlines(&i.term, o);
+                        });
+                        for c in &i.classifiers {
+                            element(o, Tag::Classifier, None, |o| project_inlines(c, o));
+                        }
+                        project_blocks(&i.children, o);
+                    });
+                }
+            });
+        }
+        Block::FieldList { fields, .. } => element(out, Tag::FieldList, span, |o| {
+            for f in fields {
+                element(o, Tag::Field, Some(f.span), |o| {
+                    element(o, Tag::FieldName, None, |o| project_inlines(&f.name, o));
+                    project_blocks(&f.children, o);
                 });
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell);
-                    inline_events(cell, out);
-                    out.push(Event::EndTableCell);
-                }
-                out.push(Event::EndTableRow);
             }
-            out.push(Event::EndTable);
-        }
-        Block::FootnoteDef { label, inlines } => {
-            out.push(Event::StartFootnoteDef {
-                label: label.clone(),
-            });
-            inline_events(inlines, out);
-            out.push(Event::EndFootnoteDef);
-        }
-        Block::MathDisplay { source } => out.push(Event::MathDisplay {
-            source: source.clone(),
         }),
-        Block::Admonition {
-            admonition_type,
-            children,
-        } => {
-            out.push(Event::StartAdmonition {
-                admonition_type: admonition_type.clone(),
-            });
-            for c in children {
-                block_events(c, out);
+        Block::OptionList { items, .. } => element(out, Tag::OptionList, span, |o| {
+            for i in items {
+                let options = i.options.iter().map(|s| s.as_ref().into()).collect();
+                element(o, Tag::OptionItem { options }, Some(i.span), |o| {
+                    project_blocks(&i.children, o);
+                });
             }
-            out.push(Event::EndAdmonition);
+        }),
+        Block::LineBlock { lines, .. } => element(out, Tag::LineBlock, span, |o| {
+            for l in lines {
+                element(o, Tag::Line { indent: l.indent }, Some(l.span), |o| {
+                    project_inlines(&l.inlines, o);
+                });
+            }
+        }),
+        Block::Table { rows, .. } => element(out, Tag::Table, span, |o| {
+            for r in rows {
+                let is_header = r.is_header;
+                element(o, Tag::TableRow { is_header }, Some(r.span), |o| {
+                    for c in &r.cells {
+                        let tag = Tag::TableCell {
+                            colspan: c.colspan,
+                            rowspan: c.rowspan,
+                        };
+                        element(o, tag, Some(c.span), |o| project_blocks(&c.children, o));
+                    }
+                });
+            }
+        }),
+        Block::HorizontalRule { marker, .. } => {
+            out.push((EventKind::HorizontalRule { marker: *marker }, span));
+        }
+        Block::LiteralBlock { kind, content, .. } => {
+            let content = content.as_ref().into();
+            let kind = *kind;
+            out.push((EventKind::LiteralBlock { kind, content }, span));
+        }
+        Block::LiteralDirective {
+            head: h, content, ..
+        } => {
+            let event = EventKind::LiteralDirective {
+                head: head(h),
+                content: content.as_ref().into(),
+            };
+            out.push((event, span));
+        }
+        Block::Target(t) => {
+            let event = EventKind::Target {
+                name: t.name.as_ref().into(),
+                url: t.url.as_ref().into(),
+                indirect: t.indirect,
+            };
+            out.push((event, span));
+        }
+        Block::Comment { content, .. } => {
+            out.push((EventKind::Comment(content.as_ref().into()), span));
         }
     }
 }
 
-fn inline_events<'a>(inlines: &[rst_fmt::Inline<'a>], out: &mut Vec<rst_fmt::events::Event<'a>>) {
-    use rst_fmt::Inline;
-    use rst_fmt::events::Event;
+fn project_inlines<'a>(inlines: &'a [Inline<'_>], out: &mut Expected<'a>) {
     for i in inlines {
-        match i {
-            Inline::Text(t) => out.push(Event::Text(t.clone())),
-            Inline::Emphasis(c) => {
-                out.push(Event::StartEmphasis);
-                inline_events(c, out);
-                out.push(Event::EndEmphasis);
+        let span = Some(i.span());
+        let leaf = match i {
+            Inline::Emphasis(c, _) => {
+                element(out, Tag::Emphasis, span, |o| project_inlines(c, o));
+                continue;
             }
-            Inline::Strong(c) => {
-                out.push(Event::StartStrong);
-                inline_events(c, out);
-                out.push(Event::EndStrong);
+            Inline::Strong(c, _) => {
+                element(out, Tag::Strong, span, |o| project_inlines(c, o));
+                continue;
             }
-            Inline::Strikeout(c) => {
-                out.push(Event::StartStrikeout);
-                inline_events(c, out);
-                out.push(Event::EndStrikeout);
-            }
-            Inline::Underline(c) => {
-                out.push(Event::StartUnderline);
-                inline_events(c, out);
-                out.push(Event::EndUnderline);
-            }
-            Inline::Subscript(c) => {
-                out.push(Event::StartSubscript);
-                inline_events(c, out);
-                out.push(Event::EndSubscript);
-            }
-            Inline::Superscript(c) => {
-                out.push(Event::StartSuperscript);
-                inline_events(c, out);
-                out.push(Event::EndSuperscript);
-            }
-            Inline::Code(c) => out.push(Event::Code(c.clone())),
-            Inline::Link { url, children } => {
-                out.push(Event::StartLink { url: url.clone() });
-                inline_events(children, out);
-                out.push(Event::EndLink);
-            }
-            Inline::Image { url, alt } => out.push(Event::InlineImage {
-                url: url.clone(),
-                alt: alt.clone(),
-            }),
-            Inline::LineBreak => out.push(Event::LineBreak),
-            Inline::SoftBreak => out.push(Event::SoftBreak),
-            Inline::FootnoteRef { label } => out.push(Event::FootnoteRef {
-                label: label.clone(),
-            }),
-            Inline::FootnoteDef { label, children } => {
-                out.push(Event::StartFootnoteDefInline {
-                    label: label.clone(),
+            Inline::Role { role, children, .. } => {
+                let role = role.as_ref().into();
+                element(out, Tag::Role { role }, span, |o| {
+                    project_inlines(children, o);
                 });
-                inline_events(children, out);
-                out.push(Event::EndFootnoteDefInline);
+                continue;
             }
-            Inline::SmallCaps(c) => {
-                out.push(Event::StartSmallCaps);
-                inline_events(c, out);
-                out.push(Event::EndSmallCaps);
-            }
-            Inline::Quoted {
-                quote_type,
+            Inline::Link {
+                url,
+                kind,
                 children,
+                ..
             } => {
-                out.push(Event::StartQuoted {
-                    quote_type: quote_type.clone(),
+                let url = url.as_ref().into();
+                element(out, Tag::Link { url, kind: *kind }, span, |o| {
+                    project_inlines(children, o);
                 });
-                inline_events(children, out);
-                out.push(Event::EndQuoted);
+                continue;
             }
-            Inline::MathInline { source } => out.push(Event::MathInline {
-                source: source.clone(),
-            }),
-            Inline::RstSpan { role, children } => {
-                out.push(Event::StartRstSpan { role: role.clone() });
-                inline_events(children, out);
-                out.push(Event::EndRstSpan);
+            Inline::Reference {
+                name,
+                kind,
+                children,
+                ..
+            } => {
+                let name = name.as_ref().into();
+                element(out, Tag::Reference { name, kind: *kind }, span, |o| {
+                    project_inlines(children, o);
+                });
+                continue;
             }
-        }
+            Inline::Text(s, _) => EventKind::Text(s.as_ref().into()),
+            Inline::SoftBreak(_) => EventKind::SoftBreak,
+            Inline::Code(s, _) => EventKind::Code(s.as_ref().into()),
+            Inline::RawRole { role, content, .. } => EventKind::RawRole {
+                role: role.as_ref().into(),
+                content: content.as_ref().into(),
+            },
+            Inline::FootnoteRef { label, .. } => EventKind::FootnoteRef {
+                label: label.as_ref().into(),
+            },
+            Inline::CitationRef { label, .. } => EventKind::CitationRef {
+                label: label.as_ref().into(),
+            },
+            Inline::SubstitutionRef {
+                name, reference, ..
+            } => EventKind::SubstitutionRef {
+                name: name.as_ref().into(),
+                reference: *reference,
+            },
+            Inline::InlineTarget(name, _) => EventKind::InlineTarget(name.as_ref().into()),
+        };
+        out.push((leaf, span));
     }
+}
+
+/// Names and contents of the rst fixtures.
+fn fixtures() -> Vec<(String, String)> {
+    let root = fixtures_root().join("rst");
+    let fixtures: Vec<_> = std::fs::read_dir(&root)
+        .expect("fixtures/rst dir")
+        .map(|entry| entry.expect("fixture entry").path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| {
+            let input = std::fs::read_to_string(find_input(&path)?).expect("read fixture input");
+            Some((path.file_name()?.to_string_lossy().into_owned(), input))
+        })
+        .collect();
+    assert!(fixtures.len() > 50, "found {} fixtures", fixtures.len());
+    fixtures
+}
+
+fn parse(input: &str) -> RstDoc<'_> {
+    let Ok(doc) = rst_fmt::parse(input);
+    doc
 }
 
 #[test]
 fn rst_events_equals_ast_projection_over_all_fixtures() {
-    let root = fixtures_root().join("rst");
-    let mut checked = 0;
-    for entry in std::fs::read_dir(&root).expect("fixtures/rst dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let Ok(doc) = rst_fmt::parse(&input) else {
-            continue; // adversarial fixtures that fail to parse: not this check's concern
-        };
-        let expected = ast_to_events(&doc);
+    for (name, input) in fixtures() {
+        let doc = parse(&input);
+        let mut expected = Vec::new();
+        project_blocks(&doc.blocks, &mut expected);
         let actual: Vec<_> = rst_fmt::events(&input).collect();
-        assert_eq!(
-            expected,
-            actual,
-            "events() diverged from the AST projection for fixture {}",
-            path.display()
-        );
-        checked += 1;
+        for ((kind, span), event) in expected.iter().zip(&actual) {
+            assert_eq!(*kind, event.kind, "fixture {name}");
+            assert!(
+                span.is_none_or(|s| s == event.span),
+                "fixture {name}: {event:?} should be at {span:?}"
+            );
+        }
+        assert_eq!(expected.len(), actual.len(), "fixture {name}");
     }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of rst fixtures, got {checked}"
-    );
 }
 
-/// Equivalence check: `StreamingParser` fed `input` under an adversarial
-/// chunking must deliver the same event sequence `events()` delivers over
-/// the whole input at once, with one documented, sanctioned exception class:
-/// forward/cross-block-declared RST link targets and substitutions, which
-/// `StreamingParser` does not resolve (each flushed block is re-parsed via a
-/// fresh `EventIter`, so `link_targets`/`substitutions` collected in one
-/// block aren't visible to a later block — see `crates/formats/rst-fmt/src/
-/// batch.rs` module docs) while `events()`/`parse()` pre-scan the whole
-/// input for them — fixtures exercising that are excluded rather than
-/// flagged as a bug.
-///
-/// Wiring this check (previously nothing drove `StreamingParser` against
-/// more than rst-fmt's own hand-picked 6 chunk-splitting cases) surfaced a
-/// real bug, since fixed: multi-item RST definition lists got closed and
-/// reopened as separate `StartDefinitionList`/`EndDefinitionList` pairs per
-/// item in `StreamingParser`, instead of one list spanning all items the way
-/// `events()` produces (`feed_line` now defers the blank-line flush with a
-/// one-line lookahead mirroring `parse_definition_list`'s own `peek_line()`
-/// check). Fixing it surfaced a second bug it had been masking (this check
-/// only reports the first divergence per run): re-parsing each block in
-/// isolation reset heading-level numbering per block instead of carrying it
-/// across the whole document — also fixed, via
-/// `EventIter::with_heading_levels`.
-///
-/// Fixing both surfaced a third bug of the same root cause (`emit_block()`'s
-/// blank-line flush granularity), since also fixed: ordinary bullet/numbered
-/// lists spanning blank lines, including blank-line-separated nested
-/// sub-lists, also got split into multiple `StartList`/`EndList` pairs
-/// instead of one. `feed_line` now defers the flush the same way for a
-/// blank line following any bullet/numbered list-item marker (at any
-/// indentation), confirming continuation from the next line rather than
-/// replicating `parse_bullet_list`/`parse_numbered_list`'s full continuation
-/// grammar — see the `rst` `CAPABILITIES` entry in `streaming_harness.rs`
-/// for the mechanism and why the more permissive check is still correct.
-/// Confirmed on the `nested-list` and `path-deep-list` fixtures. No longer
-/// tracked in `KNOWN_FAILURES`; `streaming_parser` is `ApiState::Wired`.
 #[test]
 fn rst_streaming_parser_matches_events_under_adversarial_chunking() {
-    let root = fixtures_root().join("rst");
-    // anonymous-link/citation/link-target-url/rare-link-named: forward-declared
-    // link targets. substitution/path-substitutions: forward/cross-block-declared
-    // substitutions. All are the same sanctioned cross-block-resolution
-    // limitation described above, not bugs.
-    const SKIP: &[&str] = &[
-        "anonymous-link",
-        "citation",
-        "link-target-url",
-        "rare-link-named",
-        "substitution",
-        "path-substitutions",
-    ];
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/rst dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if SKIP.contains(&name.as_str()) || name.starts_with("adv-") {
-            continue;
-        }
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read(&input_path).expect("read fixture input");
-        let Ok(input_str) = std::str::from_utf8(&input) else {
-            continue;
-        };
-        let bulk: Vec<rst_fmt::OwnedEvent> =
-            rst_fmt::events(input_str).map(|e| e.into_owned()).collect();
-        // Count this fixture as checked as soon as we've computed its `events()`
-        // baseline, not only when it passes: the `checked > N` assert below is a
-        // sanity floor on how many fixtures were exercised, not a pass counter.
-        // Incrementing it only on the non-break path made the floor dependent on
-        // `read_dir` iteration order — whichever fixture the known-failure bug
-        // (see the KnownFailure below) happens to land on first, `checked` would
-        // freeze there, so the assert's pass/fail flipped with filesystem order
-        // alone rather than test content.
-        checked += 1;
-
-        for (chunking_name, chunks) in adversarial_chunkings(&input) {
+    let mut result = Ok(());
+    for (name, input) in fixtures() {
+        let whole: Vec<_> = rst_fmt::events(&input).map(|e| e.into_owned()).collect();
+        for (chunking, chunks) in adversarial_chunkings(input.as_bytes()) {
             let mut streamed = Vec::new();
-            let mut parser =
-                rst_fmt::batch::StreamingParser::new(|e: rst_fmt::OwnedEvent| streamed.push(e));
+            let mut parser = rst_fmt::StreamingParser::new(|e: OwnedEvent| streamed.push(e));
             for chunk in chunks {
                 parser.feed(&chunk);
             }
             parser.finish();
-            if bulk != streamed {
-                // Record only the first divergence (further chunkings/fixtures may
-                // hit the same known bug repeatedly and would just add noise), but
-                // keep iterating the remaining fixtures so `checked` reflects the
-                // true number exercised regardless of which fixture the divergence
-                // landed on — see the comment above `checked += 1`.
-                if result.is_ok() {
-                    result = Err(format!(
-                        "StreamingParser diverged from events() for fixture {name} under \
-                         chunking {chunking_name}:\n  events():         {bulk:?}\n  \
-                         StreamingParser: {streamed:?}"
-                    ));
-                }
-                break;
+            if whole != streamed && result.is_ok() {
+                result = Err(format!(
+                    "fixture {name}, chunking {chunking}:\n  events():        {whole:?}\n  \
+                     StreamingParser: {streamed:?}"
+                ));
             }
         }
     }
-    assert!(
-        checked > 5,
-        "expected to check several rst fixtures, got {checked}"
-    );
     assert_or_known_failure("rst", "streaming_parser", result);
 }
 
 #[test]
-fn rst_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
-    let root = fixtures_root().join("rst");
-    let mut checked = 0;
-    for entry in std::fs::read_dir(&root).expect("fixtures/rst dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let Ok(doc) = rst_fmt::parse(&input) else {
-            continue;
-        };
-        let built = String::from_utf8(doc.emit()).expect("rst-fmt emits valid UTF-8");
-
-        let mut w = rst_fmt::Writer::new(Vec::<u8>::new());
-        for e in rst_fmt::events(&input) {
-            w.write_event(e);
-        }
-        let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
-
-        assert_eq!(
-            built,
-            streamed,
-            "streaming Writer diverged from build() for fixture {}",
-            path.display()
-        );
-        checked += 1;
+fn rst_streaming_parser_delivers_events_before_finish() {
+    let delivered = Rc::new(RefCell::new(0));
+    let count = delivered.clone();
+    let mut parser = rst_fmt::StreamingParser::new(move |_: OwnedEvent| *count.borrow_mut() += 1);
+    parser.feed(b"Title\n=====\n\nA paragraph.\n\nAn unfinished *para");
+    let before = *delivered.borrow();
+    if let Err(e) = assert_streaming_parser_is_incremental("rst", before > 0) {
+        panic!("{e}");
     }
-    assert!(
-        checked > 10,
-        "expected to check a substantial number of rst fixtures, got {checked}"
-    );
+    parser.finish();
+    assert!(*delivered.borrow() > before);
+}
+
+#[test]
+fn rst_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
+    for (name, input) in fixtures() {
+        let built = rst_fmt::emit(&parse(&input));
+        let mut writer = rst_fmt::Writer::new(Vec::new());
+        for event in rst_fmt::events(&input) {
+            writer.write_event(event);
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&built),
+            String::from_utf8_lossy(&writer.finish()),
+            "fixture {name}"
+        );
+    }
+}
+
+#[test]
+fn rst_streaming_writer_writes_before_finish() {
+    let written = Rc::new(RefCell::new(Vec::new()));
+    let mut writer = rst_fmt::Writer::new(ObservableSink(written.clone()));
+    let input = "Title\n=====\n\nA paragraph.\n\n- item\n\nLast.\n";
+    for event in rst_fmt::events(input) {
+        writer.write_event(event);
+    }
+    let before = written.borrow().len();
+    assert!(before > 0, "nothing was written before finish()");
+    writer.finish();
+    assert_eq!(*written.borrow(), rst_fmt::emit(&parse(input)));
 }

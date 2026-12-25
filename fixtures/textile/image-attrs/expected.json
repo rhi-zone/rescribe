@@ -1,0 +1,8 @@
+{
+  "description": "Image with alignment, class and link: !>(class)src(alt)!:url",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://x.org/" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "a.png", "alt": "Alt", "align": "right", "classes": "photo" } }
+  ]
+}

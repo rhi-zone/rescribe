@@ -1,0 +1,9 @@
+{
+  "description": "What comes before <opml> is kept as XML in metadata",
+  "category": "rare",
+  "metadata": { "opml:prolog": "<?xml-stylesheet href=\"opml.xsl\" type=\"text/xsl\"?><!DOCTYPE opml SYSTEM \"opml.dtd\">" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Item" } }
+  ]
+}

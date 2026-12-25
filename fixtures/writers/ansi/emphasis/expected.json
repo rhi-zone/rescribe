@@ -1,4 +1,4 @@
 {
-  "description": "Emphasis text emits the literal text wrapped in SGR italic codes",
-  "output_contains": ["italic"]
+  "description": "Emphasis emits in italic (SGR 3), reset afterwards",
+  "output_contains": ["\u001b[3mitalic\u001b[0m"]
 }

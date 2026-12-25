@@ -1,331 +1,367 @@
-//! Markua emitter — converts [`MarkuaDoc`] to Markua text.
+//! Writes a tree by walking it into a [`Writer`].
 
 use crate::ast::{Block, Inline, MarkuaDoc};
+use crate::events::MarkuaEvent as E;
+use crate::writer::Writer;
 
-/// Emit a [`MarkuaDoc`] as a Markua-formatted string.
-///
-/// Used by [`rescribe_format_api::Emit::emit`]'s `MarkuaDoc` impl, which
-/// converts the `String` this returns to `Vec<u8>`. Not `pub`: the old
-/// crate-root `markua::emit`/`markua::build` (a redundant `#[inline]` alias
-/// of `emit`) free functions duplicated the trait method with no material
-/// contract difference, so both are gone — callers use
-/// `<MarkuaDoc as Emit>::emit`.
-pub(crate) fn emit(doc: &MarkuaDoc) -> String {
-    let mut out = String::new();
-    for block in &doc.blocks {
-        emit_block(block, &mut out);
-    }
-    out
+pub(crate) fn emit(doc: &MarkuaDoc) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    blocks(&doc.blocks, &mut writer);
+    writer.finish()
 }
 
-// ── Block emitter ─────────────────────────────────────────────────────────────
+fn blocks(blocks: &[Block], out: &mut Writer<Vec<u8>>) {
+    for child in blocks {
+        block(child, out);
+    }
+}
 
-fn emit_block(block: &Block, out: &mut String) {
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            emit_inlines(inlines, out);
-            out.push_str("\n\n");
+fn block(node: &Block, out: &mut Writer<Vec<u8>>) {
+    match node {
+        Block::Paragraph { inlines: text, .. } => {
+            out.write_event(E::StartParagraph);
+            inlines(text, out);
+            out.write_event(E::EndParagraph);
         }
-
-        Block::Heading { level, inlines, .. } => {
-            for _ in 0..*level {
-                out.push('#');
-            }
-            out.push(' ');
-            emit_inlines(inlines, out);
-            out.push_str("\n\n");
-        }
-
-        Block::CodeBlock {
-            content, language, ..
+        Block::Heading {
+            level,
+            setext,
+            inlines: text,
+            ..
         } => {
-            out.push_str("```");
-            if let Some(lang) = language {
-                out.push_str(lang);
-            }
-            out.push('\n');
-            out.push_str(content);
-            if !content.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str("```\n\n");
+            out.write_event(E::StartHeading {
+                level: *level,
+                setext: *setext,
+            });
+            inlines(text, out);
+            out.write_event(E::EndHeading);
         }
-
-        Block::Blockquote { children, .. } => {
-            for child in children {
-                match child {
-                    Block::Paragraph { inlines, .. } => {
-                        out.push_str("> ");
-                        emit_inlines(inlines, out);
-                        out.push('\n');
-                    }
-                    other => {
-                        // Prefix each line with "> "
-                        let mut inner = String::new();
-                        emit_block(other, &mut inner);
-                        for line in inner.lines() {
-                            out.push_str("> ");
-                            out.push_str(line);
-                            out.push('\n');
-                        }
-                    }
-                }
-            }
-            out.push('\n');
-        }
-
-        Block::List { ordered, items, .. } => {
-            let mut num = 1u32;
-            for item_blocks in items {
-                if *ordered {
-                    out.push_str(&format!("{}. ", num));
-                    num += 1;
-                } else {
-                    out.push_str("- ");
-                }
-
-                for block in item_blocks {
-                    match block {
-                        Block::Paragraph { inlines, .. } => emit_inlines(inlines, out),
-                        other => emit_block(other, out),
-                    }
-                }
-                out.push('\n');
-            }
-            out.push('\n');
-        }
-
-        Block::Table { rows, .. } => {
-            for (row_idx, row) in rows.iter().enumerate() {
-                out.push('|');
-                for cell in &row.cells {
-                    out.push(' ');
-                    emit_inlines(cell, out);
-                    out.push_str(" |");
-                }
-                out.push('\n');
-
-                if row_idx == 0 {
-                    out.push('|');
-                    for _ in &row.cells {
-                        out.push_str(" --- |");
-                    }
-                    out.push('\n');
-                }
-            }
-            out.push('\n');
-        }
-
-        Block::HorizontalRule { .. } => {
-            out.push_str("* * *\n\n");
-        }
-
-        Block::SpecialBlock {
-            block_type,
+        Block::CodeBlock {
+            content,
+            language,
+            meta,
+            fence,
+            ..
+        } => out.write_event(E::CodeBlock {
+            language: language.clone(),
+            meta: meta.clone(),
+            fence: *fence,
+            content: content.into(),
+        }),
+        Block::HtmlBlock { content, .. } => out.write_event(E::HtmlBlock(content.into())),
+        Block::Blockquote {
+            form,
+            attributes,
             children,
             ..
         } => {
-            let prefix = match block_type.as_str() {
-                "aside" => "A> ",
-                "blurb" => "B> ",
-                "warning" => "W> ",
-                "tip" => "T> ",
-                "error" => "E> ",
-                "discussion" => "D> ",
-                "question" => "Q> ",
-                "information" => "I> ",
-                "exercise" => "X> ",
-                _ => "",
-            };
-
-            if !prefix.is_empty() {
-                for child in children {
-                    let mut inner = String::new();
-                    emit_block(child, &mut inner);
-                    for line in inner.trim_end().lines() {
-                        out.push_str(prefix);
-                        out.push_str(line);
-                        out.push('\n');
-                    }
-                }
-                out.push('\n');
-            }
+            out.write_event(E::StartBlockquote {
+                form: *form,
+                attributes: attributes.clone(),
+            });
+            blocks(children, out);
+            out.write_event(E::EndBlockquote);
         }
-
+        Block::SpecialBlock {
+            block_type,
+            form,
+            attributes,
+            children,
+            ..
+        } => {
+            out.write_event(E::StartSpecialBlock {
+                kind: block_type.clone(),
+                form: *form,
+                attributes: attributes.clone(),
+            });
+            blocks(children, out);
+            out.write_event(E::EndSpecialBlock);
+        }
+        Block::List {
+            ordered,
+            marker,
+            items,
+            ..
+        } => {
+            out.write_event(E::StartList {
+                ordered: *ordered,
+                marker: *marker,
+            });
+            for item in items {
+                if item.preceded_by_blank {
+                    out.write_event(E::BlankLine);
+                }
+                out.write_event(E::StartListItem {
+                    number: item.number,
+                });
+                let mut gaps = item.gaps.iter().peekable();
+                for (i, child) in item.children.iter().enumerate() {
+                    if gaps.next_if(|&&gap| gap <= i).is_some() {
+                        out.write_event(E::BlankLine);
+                    }
+                    block(child, out);
+                }
+                out.write_event(E::EndListItem);
+            }
+            out.write_event(E::EndList);
+        }
         Block::DefinitionList { items, .. } => {
-            for (term, def_blocks) in items {
-                emit_inlines(term, out);
-                out.push('\n');
-                for def_block in def_blocks {
-                    match def_block {
-                        Block::Paragraph { inlines, .. } => {
-                            out.push_str(": ");
-                            emit_inlines(inlines, out);
-                            out.push('\n');
-                        }
-                        other => {
-                            let mut inner = String::new();
-                            emit_block(other, &mut inner);
-                            for line in inner.trim_end().lines() {
-                                out.push_str(": ");
-                                out.push_str(line);
-                                out.push('\n');
-                            }
-                        }
-                    }
+            out.write_event(E::StartDefinitionList);
+            for item in items {
+                out.write_event(E::StartDefinitionTerm);
+                inlines(&item.term, out);
+                out.write_event(E::EndDefinitionTerm);
+                for definition in &item.definitions {
+                    out.write_event(E::StartDefinitionDesc);
+                    blocks(&definition.children, out);
+                    out.write_event(E::EndDefinitionDesc);
                 }
             }
-            out.push('\n');
+            out.write_event(E::EndDefinitionList);
         }
-
-        Block::PageBreak { .. } => {
-            out.push_str("{pagebreak}\n\n");
+        Block::FootnoteDefinition {
+            label,
+            endnote,
+            children,
+            ..
+        } => {
+            out.write_event(E::StartFootnoteDefinition {
+                label: label.clone(),
+                endnote: *endnote,
+            });
+            blocks(children, out);
+            out.write_event(E::EndFootnoteDefinition);
         }
-
-        Block::Figure { caption, body, .. } => {
-            emit_block(body, out);
-            if !caption.is_empty() {
-                out.push_str("Figure: ");
-                emit_inlines(caption, out);
-                out.push_str("\n\n");
+        Block::LinkDefinition {
+            label, url, title, ..
+        } => out.write_event(E::LinkDefinition {
+            label: label.clone(),
+            url: url.clone(),
+            title: title.clone(),
+        }),
+        Block::Table {
+            alignments, rows, ..
+        } => {
+            out.write_event(E::StartTable {
+                alignments: alignments.clone(),
+            });
+            for (i, row) in rows.iter().enumerate() {
+                out.write_event(E::StartTableRow { header: i == 0 });
+                for cell in &row.cells {
+                    out.write_event(E::StartTableCell);
+                    inlines(&cell.inlines, out);
+                    out.write_event(E::EndTableCell);
+                }
+                out.write_event(E::EndTableRow);
             }
+            out.write_event(E::EndTable);
         }
+        Block::HorizontalRule { marker, .. } => {
+            out.write_event(E::HorizontalRule { marker: *marker });
+        }
+        Block::PageBreak { .. } => out.write_event(E::PageBreak),
+        Block::Directive {
+            keyword, argument, ..
+        } => out.write_event(E::Directive {
+            keyword: keyword.clone(),
+            argument: argument.clone(),
+        }),
+        Block::AttributeList {
+            attributes,
+            attached,
+            ..
+        } => out.write_event(E::BlockAttributes {
+            attributes: attributes.clone(),
+            attached: *attached,
+        }),
+        Block::Settings { content, .. } => out.write_event(E::Settings {
+            content: content.clone(),
+        }),
+        Block::QuizItem {
+            kind,
+            inlines: text,
+            ..
+        } => {
+            out.write_event(E::StartQuizItem { kind: kind.clone() });
+            inlines(text, out);
+            out.write_event(E::EndQuizItem);
+        }
+        Block::QuizHint { children, .. } => {
+            out.write_event(E::StartQuizHint);
+            blocks(children, out);
+            out.write_event(E::EndQuizHint);
+        }
+        Block::WrittenAnswer { children, .. } => {
+            out.write_event(E::StartWrittenAnswer);
+            blocks(children, out);
+            out.write_event(E::EndWrittenAnswer);
+        }
+        Block::MalformedBraces { content, .. } => out.write_event(E::MalformedBraces {
+            content: content.clone(),
+        }),
+        Block::QuizAnswer {
+            points, content, ..
+        } => out.write_event(E::QuizAnswer {
+            points: points.clone(),
+            content: content.clone(),
+        }),
     }
 }
 
-// ── Inline emitter ────────────────────────────────────────────────────────────
-
-fn emit_inlines(inlines: &[Inline], out: &mut String) {
-    for inline in inlines {
-        emit_inline(inline, out);
+fn inlines(inlines: &[Inline], out: &mut Writer<Vec<u8>>) {
+    for child in inlines {
+        inline(child, out);
     }
 }
 
-fn emit_inline(inline: &Inline, out: &mut String) {
-    match inline {
-        Inline::Text(s, _) => out.push_str(s),
-
-        Inline::Strong(children, _) => {
-            out.push_str("**");
-            emit_inlines(children, out);
-            out.push_str("**");
-        }
-
-        Inline::Emphasis(children, _) => {
-            out.push('*');
-            emit_inlines(children, out);
-            out.push('*');
-        }
-
+fn inline(inline: &Inline, out: &mut Writer<Vec<u8>>) {
+    let (start, children, end) = match inline {
+        Inline::Strong {
+            delimiter,
+            children,
+            ..
+        } => (
+            E::StartStrong {
+                delimiter: *delimiter,
+            },
+            children,
+            E::EndStrong,
+        ),
+        Inline::Emphasis {
+            delimiter,
+            children,
+            ..
+        } => (
+            E::StartEmphasis {
+                delimiter: *delimiter,
+            },
+            children,
+            E::EndEmphasis,
+        ),
+        Inline::Underline(children, _) => (E::StartUnderline, children, E::EndUnderline),
         Inline::Strikethrough(children, _) => {
-            out.push_str("~~");
-            emit_inlines(children, out);
-            out.push_str("~~");
+            (E::StartStrikethrough, children, E::EndStrikethrough)
         }
-
-        Inline::Subscript(children, _) => {
-            out.push('~');
-            emit_inlines(children, out);
-            out.push('~');
+        Inline::Subscript(children, _) => (E::StartSubscript, children, E::EndSubscript),
+        Inline::Superscript(children, _) => (E::StartSuperscript, children, E::EndSuperscript),
+        Inline::Span(children, _) => (E::StartSpan, children, E::EndSpan),
+        Inline::Link {
+            url,
+            title,
+            children,
+            ..
+        } => (
+            E::StartLink {
+                url: url.clone(),
+                title: title.clone(),
+            },
+            children,
+            E::EndLink,
+        ),
+        Inline::Image {
+            url, title, alt, ..
+        } => (
+            E::StartImage {
+                url: url.clone(),
+                title: title.clone(),
+            },
+            alt,
+            E::EndImage,
+        ),
+        Inline::Reference {
+            label,
+            form,
+            image,
+            children,
+            ..
+        } => (
+            E::StartReference {
+                label: label.clone(),
+                form: *form,
+                image: *image,
+            },
+            children,
+            E::EndReference,
+        ),
+        Inline::Text(text, _) => return out.write_event(E::Text(text.into())),
+        Inline::Code(code, _) => return out.write_event(E::InlineCode(code.into())),
+        Inline::Html(html, _) => return out.write_event(E::InlineHtml(html.into())),
+        Inline::Math {
+            content, format, ..
+        } => {
+            return out.write_event(E::Math {
+                content: content.clone(),
+                format: *format,
+            });
         }
-
-        Inline::Superscript(children, _) => {
-            out.push('^');
-            emit_inlines(children, out);
-            out.push('^');
+        Inline::Autolink { url, email, .. } => {
+            return out.write_event(E::Autolink {
+                url: url.clone(),
+                email: *email,
+            });
         }
-
-        Inline::Underline(children, _) => {
-            out.push_str("[underline]#");
-            emit_inlines(children, out);
-            out.push('#');
+        Inline::FootnoteRef { label, endnote, .. } => {
+            return out.write_event(E::FootnoteRef {
+                label: label.clone(),
+                endnote: *endnote,
+            });
         }
-
-        Inline::SmallCaps(children, _) => {
-            out.push_str("[smallcaps]#");
-            emit_inlines(children, out);
-            out.push('#');
+        Inline::AttributeList { attributes, .. } => {
+            return out.write_event(E::InlineAttributes {
+                attributes: attributes.clone(),
+            });
         }
-
-        Inline::Code(s, _) => {
-            if s.contains('`') {
-                out.push_str("`` ");
-                out.push_str(s);
-                out.push_str(" ``");
-            } else {
-                out.push('`');
-                out.push_str(s);
-                out.push('`');
-            }
+        Inline::Emoji(name, _) => return out.write_event(E::Emoji { name: name.clone() }),
+        Inline::Blank { length, .. } => return out.write_event(E::Blank { length: *length }),
+        Inline::Substitution(substitution, _) => {
+            return out.write_event(E::Substitution(*substitution));
         }
-
-        Inline::Link { url, children, .. } => {
-            out.push('[');
-            if children.is_empty() {
-                out.push_str(url);
-            } else {
-                emit_inlines(children, out);
-            }
-            out.push_str("](");
-            out.push_str(url);
-            out.push(')');
+        Inline::LineBreak { backslash, .. } => {
+            return out.write_event(E::LineBreak {
+                backslash: *backslash,
+            });
         }
-
-        Inline::Image { url, alt, .. } => {
-            out.push_str("![");
-            out.push_str(alt);
-            out.push_str("](");
-            out.push_str(url);
-            out.push(')');
-        }
-
-        Inline::LineBreak(_) => out.push_str("\\\n"),
-
-        Inline::SoftBreak(_) => out.push(' '),
-
-        Inline::FootnoteRef { content, .. } => {
-            out.push_str("^[");
-            emit_inlines(content, out);
-            out.push(']');
-        }
-
-        Inline::IndexTerm { term, .. } => {
-            out.push_str("i[");
-            out.push_str(term);
-            out.push(']');
-        }
-
-        Inline::MathInline { content, .. } => {
-            out.push('$');
-            out.push_str(content);
-            out.push('$');
-        }
-    }
+        Inline::SoftBreak(_) => return out.write_event(E::SoftBreak),
+    };
+    out.write_event(start);
+    inlines(children, out);
+    out.write_event(end);
 }
 
-/// Collect plain text from inline nodes (used by table width calculation etc.).
+/// The text of inlines without their markup. What has none, such as raw HTML
+/// and footnote references, is left out.
 pub fn collect_inline_text(inlines: &[Inline]) -> String {
-    let mut text = String::new();
+    let mut out = String::new();
+    collect(inlines, &mut out);
+    out
+}
+
+fn collect(inlines: &[Inline], out: &mut String) {
     for inline in inlines {
         match inline {
-            Inline::Text(s, _) | Inline::Code(s, _) => text.push_str(s),
-            Inline::Strong(ch, _)
-            | Inline::Emphasis(ch, _)
-            | Inline::Strikethrough(ch, _)
-            | Inline::Subscript(ch, _)
-            | Inline::Superscript(ch, _)
-            | Inline::Underline(ch, _)
-            | Inline::SmallCaps(ch, _) => {
-                text.push_str(&collect_inline_text(ch));
+            Inline::Text(text, _) | Inline::Code(text, _) => out.push_str(text),
+            Inline::Strong { children, .. }
+            | Inline::Emphasis { children, .. }
+            | Inline::Link { children, .. }
+            | Inline::Image { alt: children, .. }
+            | Inline::Reference { children, .. }
+            | Inline::Underline(children, _)
+            | Inline::Strikethrough(children, _)
+            | Inline::Subscript(children, _)
+            | Inline::Superscript(children, _)
+            | Inline::Span(children, _) => collect(children, out),
+            Inline::Math { content, .. } => out.push_str(content),
+            Inline::Autolink { url, .. } => out.push_str(url),
+            Inline::Substitution(substitution, _) => out.push_str(substitution.rendered()),
+            Inline::Emoji(name, _) => {
+                out.push(':');
+                out.push_str(name);
+                out.push(':');
             }
-            Inline::Link { children, .. } => text.push_str(&collect_inline_text(children)),
-            Inline::FootnoteRef { content, .. } => text.push_str(&collect_inline_text(content)),
-            Inline::Image { alt, .. } => text.push_str(alt),
-            Inline::IndexTerm { term, .. } => text.push_str(term),
-            Inline::MathInline { content, .. } => text.push_str(content),
-            Inline::LineBreak(_) => text.push('\n'),
-            Inline::SoftBreak(_) => text.push(' '),
+            Inline::Blank { length, .. } => out.extend(std::iter::repeat_n('_', *length)),
+            Inline::LineBreak { .. } => out.push('\n'),
+            Inline::SoftBreak(_) => out.push(' '),
+            Inline::FootnoteRef { .. } | Inline::AttributeList { .. } | Inline::Html(..) => {}
         }
     }
-    text
 }

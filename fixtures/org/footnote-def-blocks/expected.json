@@ -1,0 +1,10 @@
+{
+  "description": "A footnote definition holds several elements and ends at two blank lines",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "footnote_def", "props": { "label": "note" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "list" },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

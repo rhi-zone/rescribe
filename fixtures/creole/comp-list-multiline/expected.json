@@ -1,0 +1,10 @@
+{
+  "description": "A list item continues until the next block element",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "First" } },
+    { "path": "/0/0/0/1", "kind": "soft_break" },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "line two" } }
+  ]
+}

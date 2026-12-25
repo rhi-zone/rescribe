@@ -1,0 +1,8 @@
+{
+  "description": ".br breaks the line within a paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "line_break" }
+  ]
+}

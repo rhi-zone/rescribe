@@ -1,0 +1,10 @@
+{
+  "description": "Typographic replacements of the default configuration",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "text", "props": { "content": "→", "dokuwiki:source": "->" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "—", "dokuwiki:source": "---" } },
+    { "path": "/0/5", "kind": "text", "props": { "content": "640×480", "dokuwiki:source": "640x480" } },
+    { "path": "/0/7", "kind": "text", "props": { "content": "©", "dokuwiki:source": "(c)" } }
+  ]
+}

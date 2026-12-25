@@ -2,6 +2,9 @@
   "description": "Nested table-like syntax handled gracefully (no panic)",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "table" }
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/1", "kind": "table_row", "children_count": 4 },
+    { "path": "/0/1/1", "kind": "table_header" },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "Inner" } }
   ]
 }

@@ -1,0 +1,8 @@
+{
+  "description": "Save cursor position via CSI s",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "ansi:type": "save-cursor" } }
+  ]
+}

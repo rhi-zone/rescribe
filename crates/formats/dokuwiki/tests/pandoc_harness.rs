@@ -1,119 +1,49 @@
-/// Smoke test: parse a representative DokuWiki sample without panicking.
-#[test]
-fn parse_sample_no_panic() {
-    let sample = r#"
-====== Main Title ======
+//! Compares the text this crate and pandoc read from the same input.
 
-A paragraph with **bold**, //italic//, __underline__, and ''code''.
+use std::io::Write;
+use std::process::{Command, Stdio};
 
-===== Sub Heading =====
-
-  * Unordered item 1
-  * Unordered item 2
-    * Nested item
-
-  - Ordered item 1
-  - Ordered item 2
-
-^ Name ^ Age ^
-| Alice | 30 |
-| Bob | 25 |
-
-<code rust>
-fn main() {
-    println!("hello");
-}
-</code>
-
-> A blockquote
-
-----
-
-This has a footnote((footnote content)).
-
-<del>struck</del> and <sup>super</sup> and <sub>sub</sub>.
-
-[[https://example.com|Link]]
-
-{{image.png|Alt text}}
-
-%%**not bold**%%
-
-<file>
-file content
-</file>
-
-<html>
-<p>raw html</p>
-</html>
-
-~~NOTOC~~
-
-; Term
-: Definition
-"#;
-    let (doc, _diags) = dokuwiki::parse(sample);
-    assert!(!doc.blocks.is_empty());
-
-    // Roundtrip: build back and re-parse
-    use rescribe_format_api::Emit as _;
-    let emitted = doc.emit();
-    let emitted = String::from_utf8(emitted).unwrap();
-    let (doc2, _) = dokuwiki::parse(&emitted);
-    assert!(!doc2.blocks.is_empty());
-}
-
-/// Oracle test: compare dokuwiki parser output against pandoc (when available).
-/// Marked #[ignore] because pandoc may not be on PATH in CI.
-#[test]
-#[ignore]
-fn pandoc_oracle() {
-    let input = "====== Hello ======\n\nA **bold** paragraph.\n";
-
-    // Check pandoc is available
-    let status = std::process::Command::new("pandoc")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    if status.is_err() || !status.unwrap().success() {
-        eprintln!("pandoc not available, skipping oracle test");
-        return;
-    }
-
-    // Run pandoc: dokuwiki -> json
-    let output = std::process::Command::new("pandoc")
-        .args(["--from", "dokuwiki", "--to", "json"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+/// Pandoc's plain text of `input`, or `None` if pandoc isn't installed.
+fn pandoc_plain(input: &str) -> Option<String> {
+    let mut child = Command::new("pandoc")
+        .args(["--from", "dokuwiki", "--to", "plain", "--wrap", "none"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()
-        .and_then(|mut child| {
-            use std::io::Write;
-            child
-                .stdin
-                .as_mut()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .unwrap();
-            child.wait_with_output()
-        });
+        .ok()?;
+    child.stdin.take()?.write_all(input.as_bytes()).ok()?;
+    let output = child.wait_with_output().ok()?;
+    assert!(output.status.success(), "pandoc failed on {input:?}");
+    String::from_utf8(output.stdout).ok()
+}
 
-    match output {
-        Ok(out) if out.status.success() => {
-            let json = String::from_utf8_lossy(&out.stdout);
-            // Sanity: pandoc JSON output should contain "Header" for a heading
+#[test]
+#[ignore = "needs pandoc"]
+fn same_words_as_pandoc() {
+    for input in [
+        "====== Title ======\n\nOne **two** //three//.\n",
+        "  * a\n    * b\n  - c\n",
+        "; Term\n: Definition\n",
+        "| one | two |\n| three | four |\n",
+        "> one\n>> two\n",
+        "%%**literal**%%\n",
+    ] {
+        let Some(expected) = pandoc_plain(input) else {
+            return;
+        };
+        let mut actual = String::new();
+        for event in dokuwiki::events(input) {
+            match event {
+                dokuwiki::Event::Text(s) => actual.push_str(&s),
+                dokuwiki::Event::Nowiki { content, .. } => actual.push_str(&content),
+                _ => actual.push(' '),
+            }
+        }
+        for word in actual.split_whitespace() {
             assert!(
-                json.contains("Header"),
-                "pandoc output should contain Header: {}",
-                json
+                expected.contains(word),
+                "{word:?} missing from {expected:?}"
             );
-        }
-        Ok(out) => {
-            eprintln!("pandoc failed: {}", String::from_utf8_lossy(&out.stderr));
-        }
-        Err(e) => {
-            eprintln!("pandoc not available: {e}");
         }
     }
 }

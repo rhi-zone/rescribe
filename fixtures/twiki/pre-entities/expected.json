@@ -1,0 +1,7 @@
+{
+  "description": "<pre> is HTML: character references are decoded and tags are not text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a < b *c*", "html:attrs": " class=\"c\"" } }
+  ]
+}

@@ -9,6 +9,16 @@ description = "Markdown writer for rescribe"
 [dependencies]
 rescribe-core.workspace = true
 rescribe-std.workspace = true
+rescribe-format-api.workspace = true
+commonmark-fmt = { workspace = true, features = [
+    "frontmatter",
+    "tables",
+    "task-lists",
+    "strikethrough",
+    "footnotes",
+    "definition-lists",
+    "math",
+] }
 
 [features]
 pulldown = ["rescribe-read-markdown/pulldown"]

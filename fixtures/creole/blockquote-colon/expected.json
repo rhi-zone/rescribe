@@ -1,0 +1,10 @@
+{
+  "description": "Indented paragraphs with colons",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "creole:marker": ":" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Indented" } },
+    { "path": "/0/1", "kind": "blockquote" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "More indented." } }
+  ]
+}

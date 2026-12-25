@@ -1,0 +1,9 @@
+{
+  "description": "Three apostrophes with an unbalanced count are an apostrophe and italic",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0/0","kind":"text","props":{"content":"l'"}},
+    {"path":"/0/1","kind":"emphasis"},
+    {"path":"/0/1/0","kind":"text","props":{"content":"amour"}}
+  ]
+}

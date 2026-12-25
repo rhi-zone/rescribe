@@ -1,0 +1,13 @@
+{
+  "description": "a <sub-article> is a tagged div after the main body; its own front matter stays inside it and doesn't replace the article's metadata",
+  "category": "integration",
+  "metadata": { "title": "Main" },
+  "assertions": [
+    { "path": "/0",           "kind": "div", "children_count": 2 },
+    { "path": "/0/1",         "kind": "div", "props": { "jats:tag": "sub-article", "id": "s1", "jats:attr:article-type": "reviewer-report" } },
+    { "path": "/0/1/0",       "kind": "div", "props": { "jats:tag": "front-stub" } },
+    { "path": "/0/1/0/0/0",   "kind": "heading", "props": { "jats:tag": "article-title" } },
+    { "path": "/0/1/1",       "kind": "div", "props": { "jats:tag": "body" } },
+    { "path": "/0/1/1/0",     "kind": "paragraph" }
+  ]
+}

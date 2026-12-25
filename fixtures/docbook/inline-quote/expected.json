@@ -1,0 +1,8 @@
+{
+  "description": "<quote> maps to the standard quoted node; DocBook leaves the quotation marks to the renderer",
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/1", "kind": "quoted", "props": { "quote_type": "double" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "hello" } }
+  ]
+}

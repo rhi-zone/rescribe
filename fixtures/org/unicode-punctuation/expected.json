@@ -1,0 +1,9 @@
+{
+  "description": "Punctuation outside ASCII ends $...$ math and is not part of a plain link",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "x" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "https://a.example/b" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "。" } }
+  ]
+}

@@ -1,10 +1,8 @@
 //! Coverage gap check: what JATS defines, minus what the `rescribe` feature's
-//! reader (`crate::rescribe::read`) mentions.
+//! adapter mentions.
 //!
 //! This is the consumer that justifies the registry's existence. A hand-written
-//! `COVERAGE.md` checklist can only report a ratio against *itself* — the
-//! 2026-07-28 audit found JATS's checklist was missing 216 element names, so
-//! "108/109 covered" was measuring the list, not the format. Here the
+//! `COVERAGE.md` checklist can only report a ratio against *itself*. Here the
 //! denominator comes from the JATS DTD Suite's own RELAX NG schema, so the
 //! ratio cannot drift from what JATS actually defines.
 //!
@@ -14,8 +12,7 @@
 //! reader mentions at all." There is no runtime way to enumerate a `match`'s
 //! arms, so the numerator is extracted from the source text. That is a
 //! deliberately *loose* numerator — a name counts as handled if it appears as
-//! a string literal anywhere in the reader, whether in `convert_element`, in
-//! `is_block_element`, or in a comment. So this test **understates** the gap:
+//! a string literal anywhere in the reader, whether in a `match` or in a comment. So this test **understates** the gap:
 //! everything it reports is definitely unhandled, but a name it considers
 //! handled might only be mentioned in passing.
 //!
@@ -31,7 +28,11 @@ use std::collections::BTreeSet;
 
 use jats_fmt::registry::registry;
 
-const READER_SRC: &str = include_str!("../src/rescribe.rs");
+const READER_SRC: &str = concat!(
+    include_str!("../src/rescribe/read.rs"),
+    include_str!("../src/rescribe/bibliography.rs"),
+    include_str!("../src/rescribe/header.rs"),
+);
 
 /// Slices whose constructs are not JATS's own vocabulary. JATS embeds MathML
 /// and XHTML tables by reference, so their elements are legitimately in the
@@ -150,17 +151,11 @@ fn report_unmentioned_elements() {
     }
 }
 
-/// Regression guard for the audit that motivated the registry.
-///
-/// The 2026-07-28 COVERAGE.md audit named specific elements JATS defines that
-/// the checklist had never enumerated. Those names must be in the registry —
-/// if a future derivation stops producing them, the registry has silently
-/// regressed to the failure mode it was built to prevent.
+/// The registry must have the elements that a list written by hand is likely to miss.
 #[test]
-fn registry_contains_the_elements_the_hand_written_checklist_missed() {
+fn registry_contains_easily_missed_elements() {
     let r = registry();
-    // From TODO.md's "DocBook and JATS COVERAGE.md audited" entry.
-    let audit_findings = [
+    let easily_missed = [
         "hr",
         "sub-article",
         "response",
@@ -174,14 +169,11 @@ fn registry_contains_the_elements_the_hand_written_checklist_missed() {
         "media",
         "alt-text",
     ];
-    let missing: Vec<_> = audit_findings
+    let missing: Vec<_> = easily_missed
         .iter()
         .filter(|n| !r.contains_element(n))
         .collect();
-    assert!(
-        missing.is_empty(),
-        "registry no longer knows elements the 2026-07-28 audit found by hand: {missing:?}"
-    );
+    assert!(missing.is_empty(), "the registry lacks {missing:?}");
 }
 
 /// Normative slices must be usable as a work-decomposition axis: a

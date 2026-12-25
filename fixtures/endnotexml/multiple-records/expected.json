@@ -1,0 +1,10 @@
+{
+  "description": "Records stay in order; a comment between them is a raw block; a record without a ref-type has an empty type",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "bibliography", "children_count": 3 },
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "endnote:rec-number": "1", "endnote:type": "6" } },
+    { "path": "/0/1", "kind": "raw_block", "props": { "format": "endnotexml", "content": "<!-- between -->" } },
+    { "path": "/0/2", "kind": "bibliography_entry", "props": { "endnote:rec-number": "2", "endnote:type": "" } }
+  ]
+}

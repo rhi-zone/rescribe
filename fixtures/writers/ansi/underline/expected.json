@@ -1,4 +1,4 @@
 {
-  "description": "Underline text emits the literal text wrapped in SGR underline codes",
-  "output_contains": ["under"]
+  "description": "Underlined text emits with SGR 4, reset afterwards",
+  "output_contains": ["\u001b[4munder\u001b[0m"]
 }

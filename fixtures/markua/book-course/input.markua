@@ -1,0 +1,11 @@
+{book}
+In the book.
+{/book}
+
+{course}
+In the course.
+
+- item
+{/course}
+
+This applies [to both formats]{only: book, course}.

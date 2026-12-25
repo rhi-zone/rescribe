@@ -1,0 +1,12 @@
+{
+  "description": "comments and processing instructions are kept where they are, those around the root element as metadata",
+  "metadata": {
+    "jats:epilog": "<!-- f -->",
+    "jats:prolog": "<!-- a -->\n<?style b?>"
+  },
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/0", "kind": "raw_block", "props": {"content": "<!-- c -->","format": "jats"} },
+    { "path": "/0/1/1", "kind": "raw_inline", "props": {"content": "<?break?>","format": "jats"} }
+  ]
+}

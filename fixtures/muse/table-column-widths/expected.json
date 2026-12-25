@@ -1,0 +1,10 @@
+{
+  "description": "Column widths in percent",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_header" },
+    { "path": "/0/1", "kind": "table_row", "props": { "muse:alignment": "30,70" } },
+    { "path": "/0/1/0", "kind": "table_cell" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

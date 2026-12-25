@@ -1,0 +1,10 @@
+{
+  "description": "#+TODO: replaces the default TODO keywords",
+  "metadata": { "todo": "WAIT(w) | GONE" },
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "org:todo": "WAIT" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/1", "kind": "heading", "props": { "org:todo": null } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "TODO b" } }
+  ]
+}

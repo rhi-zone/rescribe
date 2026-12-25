@@ -1,0 +1,9 @@
+{
+  "description": "Smileys must not touch a word",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "text", "props": { "content": ":-)", "dokuwiki:smiley": true } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " a:-)" } }
+  ]
+}

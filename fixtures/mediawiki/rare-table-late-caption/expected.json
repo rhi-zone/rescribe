@@ -1,0 +1,10 @@
+{
+  "description": "A |+ line after a row is still a caption",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"table","children_count":2},
+    {"path":"/0/0","kind":"table_row","children_count":1},
+    {"path":"/0/1","kind":"caption"},
+    {"path":"/0/1/0","kind":"text","props":{"content":"b"}}
+  ]
+}

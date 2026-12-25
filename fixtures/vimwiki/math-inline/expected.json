@@ -1,0 +1,8 @@
+{
+  "description": "Inline formula between dollar signs is not scanned for markup",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": " \\sum_i a_i^2 = 1 " } }
+  ]
+}

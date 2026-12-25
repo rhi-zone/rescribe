@@ -1,0 +1,8 @@
+#+NAME: fig
+#+CAPTION[Short]: Long /one/
+#+ATTR_HTML: :width 100
+[[file:a.png]]
+
+#+NAME: orphan
+
+Text

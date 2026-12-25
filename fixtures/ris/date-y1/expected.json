@@ -1,0 +1,7 @@
+{
+  "description": "Y1 is an older name for PY",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:date-tag": "Y1", "ris:date": "1999/12/31/", "date": { "year": 1999, "month": 12, "day": 31 } }, "children_count": 0 }
+  ]
+}

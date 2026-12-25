@@ -1,0 +1,9 @@
+{
+  "description": "Five spaced asterisks, indented",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "div", "props": { "layout:page_break": true } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

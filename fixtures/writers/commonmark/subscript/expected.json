@@ -1,0 +1,4 @@
+{
+  "description": "Subscript is written as HTML",
+  "output_contains": ["H<sub>2</sub>O"]
+}

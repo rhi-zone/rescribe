@@ -1,17 +1,7 @@
-//! Stable node identifiers for the incremental HTML5 tree-builder sink.
-//!
-//! html5ever's `TreeSink::Handle` must be `Clone`; we use `NodeId` (a plain
-//! `u64` counter) as the handle type for [`crate::sink::IncrementalSink`].
-//! Every node html5ever's tree builder creates (element, comment, processing
-//! instruction, doctype, or merged text run) gets one, assigned the moment
-//! the sink creates the node object — before it is necessarily attached
-//! anywhere in the tree. IDs are never reused and never change: they are
-//! what the correction events (see [`crate::events::Event`]) use to refer
-//! back to a node that was already emitted.
-
+//! Stable node identifiers.
 use std::fmt;
 
-/// Stable identity for a node produced by the incremental HTML5 sink.
+/// Stable identity of a node in an event stream. Never reused.
 ///
 /// `NodeId(0)` is reserved for the (never emitted) document root — the
 /// implicit parent of top-level nodes such as the doctype and the `<html>`
@@ -25,11 +15,7 @@ impl NodeId {
     pub const DOCUMENT: NodeId = NodeId(0);
 
     /// Construct an arbitrary `NodeId` for tests and doctests external to
-    /// this crate. Real event streams only ever get ids from
-    /// [`crate::events::events_from_doc`] or the incremental reader
-    /// (`events()`/`StreamingParser`) — this exists so callers building a
-    /// synthetic event stream by hand (as in doctests) don't need crate-
-    /// internal access to the `u64`.
+    /// this crate, which build event streams by hand.
     pub fn for_doctest(n: u64) -> NodeId {
         NodeId(n)
     }

@@ -1,295 +1,318 @@
-//! MediaWiki emitter -- renders a [`MediawikiDoc`] back to MediaWiki markup.
+//! AST writer: walks the tree into a [`Writer`].
 
-use crate::ast::{Block, Inline, MediawikiDoc};
+use std::borrow::Cow;
 
-/// Emit a [`MediawikiDoc`] as a MediaWiki string.
+use crate::ast::{Block, DefinitionKind, HtmlTag, Inline, MediawikiDoc};
+use crate::events::Event;
+use crate::writer::Writer;
+
+/// Write `doc` as MediaWiki markup.
 ///
-/// Wrapped by `Emit::emit` (which returns `Vec<u8>`, per the shared trait
-/// contract); this string-returning function is the crate-internal builder,
-/// same pattern as `rst-fmt`'s `pub(crate) fn build`.
-pub(crate) fn emit(doc: &MediawikiDoc) -> String {
-    let mut ctx = BuildContext::new();
-    for block in &doc.blocks {
-        build_block(block, &mut ctx);
-    }
-    ctx.output.trim_end().to_string() + "\n"
+/// Recurses over the tree. Parsed trees are at most
+/// [`MAX_DEPTH`](crate::ast::MAX_DEPTH) deep.
+pub fn emit(doc: &MediawikiDoc) -> Vec<u8> {
+    let mut w = Writer::new(Vec::new());
+    blocks(&doc.blocks, &mut w);
+    w.finish()
 }
 
-struct BuildContext {
-    output: String,
-    list_depth: usize,
-    list_markers: Vec<char>,
+type Out = Writer<Vec<u8>>;
+
+fn s(s: &str) -> Cow<'_, str> {
+    Cow::Borrowed(s)
 }
 
-impl BuildContext {
-    fn new() -> Self {
-        Self {
-            output: String::new(),
-            list_depth: 0,
-            list_markers: Vec::new(),
-        }
-    }
-
-    fn write(&mut self, s: &str) {
-        self.output.push_str(s);
-    }
-
-    fn writeln(&mut self, s: &str) {
-        self.output.push_str(s);
-        self.output.push('\n');
-    }
-
-    fn newline(&mut self) {
-        self.output.push('\n');
-    }
+fn tag<'a>(tag: &'a Option<HtmlTag<'static>>) -> Option<HtmlTag<'a>> {
+    tag.as_ref().map(HtmlTag::borrowed)
 }
 
-fn build_block(block: &Block, ctx: &mut BuildContext) {
-    match block {
+fn blocks(list: &[Block], w: &mut Out) {
+    list.iter().for_each(|b| block(b, w));
+}
+
+fn inlines(list: &[Inline], w: &mut Out) {
+    list.iter().for_each(|i| inline(i, w));
+}
+
+fn nest(start: Event<'_>, children: &[Inline], end: Event<'_>, w: &mut Out) {
+    w.write_event(start);
+    inlines(children, w);
+    w.write_event(end);
+}
+
+fn block(b: &Block, w: &mut Out) {
+    match b {
         Block::Paragraph { inlines, .. } => {
-            build_inlines(inlines, ctx);
-            ctx.newline();
-            ctx.newline();
+            nest(Event::StartParagraph, inlines, Event::EndParagraph, w);
         }
-
         Block::Heading { level, inlines, .. } => {
-            let markers = "=".repeat(*level as usize);
-            ctx.write(&markers);
-            ctx.write(" ");
-            build_inlines(inlines, ctx);
-            ctx.write(" ");
-            ctx.writeln(&markers);
-            ctx.newline();
+            let start = Event::StartHeading { level: *level };
+            nest(start, inlines, Event::EndHeading, w);
         }
-
+        Block::Preformatted { inlines, .. } => {
+            nest(Event::StartPreformatted, inlines, Event::EndPreformatted, w);
+        }
         Block::CodeBlock {
-            language, content, ..
-        } => {
-            if let Some(lang) = language {
-                ctx.writeln(&format!("<syntaxhighlight lang=\"{}\">", lang));
-            } else {
-                // Indented code block
-                for line in content.lines() {
-                    ctx.write(" ");
-                    ctx.writeln(line);
-                }
-                ctx.newline();
-                return;
-            }
-            ctx.writeln(content);
-            ctx.writeln("</syntaxhighlight>");
-            ctx.newline();
-        }
-
+            tag,
+            language,
+            attrs,
+            content,
+            ..
+        } => w.write_event(Event::CodeBlock {
+            tag: s(tag),
+            language: language.as_deref().map(s),
+            attrs: s(attrs),
+            content: s(content),
+        }),
+        Block::PreBlock { attrs, content, .. } => w.write_event(Event::PreBlock {
+            attrs: s(attrs),
+            content: s(content),
+        }),
         Block::List { ordered, items, .. } => {
-            let marker = if *ordered { '#' } else { '*' };
-            ctx.list_markers.push(marker);
-            ctx.list_depth += 1;
-
-            for item_blocks in items {
-                for block in item_blocks {
-                    match block {
-                        Block::Paragraph { inlines, .. } => {
-                            let markers: String = ctx.list_markers.iter().collect();
-                            ctx.write(&markers);
-                            ctx.write(" ");
-                            build_inlines(inlines, ctx);
-                            ctx.newline();
-                        }
-                        other => build_block(other, ctx),
-                    }
-                }
-            }
-
-            ctx.list_depth -= 1;
-            ctx.list_markers.pop();
-
-            if ctx.list_depth == 0 {
-                ctx.newline();
-            }
-        }
-
-        Block::DefinitionList { items, .. } => {
+            w.write_event(Event::StartList { ordered: *ordered });
             for item in items {
-                ctx.write("; ");
-                build_inlines(&item.term, ctx);
-                ctx.newline();
-                if !item.desc.is_empty() {
-                    ctx.write(": ");
-                    build_inlines(&item.desc, ctx);
-                    ctx.newline();
+                w.write_event(Event::StartListItem);
+                blocks(&item.blocks, w);
+                w.write_event(Event::EndListItem);
+            }
+            w.write_event(Event::EndList);
+        }
+        Block::DefinitionList { items, .. } => {
+            w.write_event(Event::StartDefinitionList);
+            for item in items {
+                let (start, end) = match item.kind {
+                    DefinitionKind::Term => (Event::StartDefinitionTerm, Event::EndDefinitionTerm),
+                    DefinitionKind::Description { same_line } => (
+                        Event::StartDefinitionDesc { same_line },
+                        Event::EndDefinitionDesc,
+                    ),
+                };
+                w.write_event(start);
+                blocks(&item.blocks, w);
+                w.write_event(end);
+            }
+            w.write_event(Event::EndDefinitionList);
+        }
+        Block::HorizontalRule { tag: t, .. } => {
+            w.write_event(Event::HorizontalRule { tag: tag(t) });
+        }
+        Block::Table {
+            attrs,
+            captions,
+            rows,
+            ..
+        } => {
+            w.write_event(Event::StartTable { attrs: s(attrs) });
+            let mut captions = captions.iter().peekable();
+            let mut captions_before = |row: usize, w: &mut Out| {
+                while let Some(c) = captions.next_if(|c| c.row <= row) {
+                    let start = Event::StartTableCaption { attrs: s(&c.attrs) };
+                    nest(start, &c.inlines, Event::EndTableCaption, w);
                 }
-            }
-            ctx.newline();
-        }
-
-        Block::HorizontalRule => {
-            ctx.writeln("----");
-            ctx.newline();
-        }
-
-        Block::Table { rows, caption, .. } => {
-            ctx.writeln("{|");
-            if let Some(cap) = caption {
-                ctx.write("|+ ");
-                build_inlines(cap, ctx);
-                ctx.newline();
-            }
+            };
             for (i, row) in rows.iter().enumerate() {
-                if i > 0 {
-                    ctx.writeln("|-");
-                }
+                captions_before(i, w);
+                w.write_event(Event::StartTableRow {
+                    marker: row.marker,
+                    attrs: s(&row.attrs),
+                });
                 for cell in &row.cells {
-                    let marker = if cell.is_header { "!" } else { "|" };
-                    ctx.write(marker);
-                    ctx.write(" ");
-                    build_inlines(&cell.inlines, ctx);
-                    ctx.newline();
+                    w.write_event(Event::StartTableCell {
+                        is_header: cell.is_header,
+                        same_line: cell.same_line,
+                        attrs: s(&cell.attrs),
+                    });
+                    blocks(&cell.blocks, w);
+                    w.write_event(Event::EndTableCell);
                 }
+                w.write_event(Event::EndTableRow);
             }
-            ctx.writeln("|}");
-            ctx.newline();
+            captions_before(usize::MAX, w);
+            w.write_event(Event::EndTable);
         }
-
-        Block::Blockquote { children, .. } => {
-            ctx.writeln("<blockquote>");
-            for child in children {
-                build_block(child, ctx);
-            }
-            // Remove trailing blank line inside blockquote
-            if ctx.output.ends_with("\n\n") {
-                ctx.output.pop();
-            }
-            ctx.writeln("</blockquote>");
-            ctx.newline();
+        Block::Blockquote {
+            attrs, children, ..
+        } => {
+            w.write_event(Event::StartBlockquote { attrs: s(attrs) });
+            blocks(children, w);
+            w.write_event(Event::EndBlockquote);
         }
-
-        Block::PreBlock { content, .. } => {
-            ctx.write("<pre>");
-            ctx.write(content);
-            ctx.writeln("</pre>");
-            ctx.newline();
+        Block::HtmlBlock { tag, children, .. } => {
+            w.write_event(Event::StartHtmlBlock {
+                tag: tag.borrowed(),
+            });
+            blocks(children, w);
+            w.write_event(Event::EndHtmlBlock);
         }
-
-        Block::RawBlock { content, .. } => {
-            ctx.writeln(content);
-            ctx.newline();
-        }
+        Block::Comment { content, .. } => w.write_event(Event::BlockComment {
+            content: s(content),
+        }),
+        Block::Redirect { target, .. } => w.write_event(Event::Redirect { target: s(target) }),
+        Block::RawBlock { content, .. } => w.write_event(Event::RawBlock {
+            content: s(content),
+        }),
     }
 }
 
-fn build_inlines(inlines: &[Inline], ctx: &mut BuildContext) {
-    for inline in inlines {
-        build_inline(inline, ctx);
+fn inline(i: &Inline, w: &mut Out) {
+    match i {
+        Inline::Text { text, .. } => w.write_event(Event::Text(s(text))),
+        Inline::Bold {
+            tag: t, children, ..
+        } => nest(
+            Event::StartBold { tag: tag(t) },
+            children,
+            Event::EndBold,
+            w,
+        ),
+        Inline::Italic {
+            tag: t, children, ..
+        } => nest(
+            Event::StartItalic { tag: tag(t) },
+            children,
+            Event::EndItalic,
+            w,
+        ),
+        Inline::Strikeout { tag, children, .. } => {
+            let tag = tag.borrowed();
+            nest(
+                Event::StartStrikethrough { tag },
+                children,
+                Event::EndStrikethrough,
+                w,
+            );
+        }
+        Inline::Underline {
+            attrs, children, ..
+        } => {
+            let attrs = s(attrs);
+            nest(
+                Event::StartUnderline { attrs },
+                children,
+                Event::EndUnderline,
+                w,
+            );
+        }
+        Inline::Subscript {
+            attrs, children, ..
+        } => {
+            let attrs = s(attrs);
+            nest(
+                Event::StartSubscript { attrs },
+                children,
+                Event::EndSubscript,
+                w,
+            );
+        }
+        Inline::Superscript {
+            attrs, children, ..
+        } => {
+            let attrs = s(attrs);
+            nest(
+                Event::StartSuperscript { attrs },
+                children,
+                Event::EndSuperscript,
+                w,
+            );
+        }
+        Inline::Code { tag, children, .. } => {
+            let tag = tag.borrowed();
+            nest(Event::StartCode { tag }, children, Event::EndCode, w);
+        }
+        Inline::Html { tag, children, .. } => {
+            let tag = tag.borrowed();
+            nest(Event::StartHtml { tag }, children, Event::EndHtml, w);
+        }
+        Inline::Link {
+            kind,
+            target,
+            children,
+            trail,
+            ..
+        } => {
+            let start = Event::StartLink {
+                kind: *kind,
+                target: s(target),
+            };
+            nest(start, children, Event::EndLink { trail: s(trail) }, w);
+        }
+        Inline::Image {
+            namespace,
+            target,
+            options,
+            caption,
+            ..
+        } => {
+            let start = Event::StartImage {
+                namespace: s(namespace),
+                target: s(target),
+                options: options.iter().map(|o| s(o)).collect(),
+            };
+            nest(start, caption, Event::EndImage, w);
+        }
+        Inline::LineBreak { attrs, .. } => w.write_event(Event::LineBreak { attrs: s(attrs) }),
+        Inline::SoftBreak { .. } => w.write_event(Event::SoftBreak),
+        Inline::FootnoteRef {
+            label,
+            attrs,
+            content,
+            ..
+        } => {
+            let (label, attrs) = (s(label), s(attrs));
+            match content {
+                Some(content) => nest(
+                    Event::StartFootnote { label, attrs },
+                    content,
+                    Event::EndFootnote,
+                    w,
+                ),
+                None => w.write_event(Event::FootnoteRef { label, attrs }),
+            }
+        }
+        Inline::MathInline { attrs, source, .. } => w.write_event(Event::MathInline {
+            attrs: s(attrs),
+            source: s(source),
+        }),
+        Inline::Template { content, .. } => w.write_event(Event::Template {
+            content: s(content),
+        }),
+        Inline::Nowiki { content, .. } => w.write_event(Event::Nowiki {
+            content: s(content),
+        }),
+        Inline::MagicWord { word, .. } => w.write_event(Event::MagicWord { word: s(word) }),
+        Inline::Comment { content, .. } => w.write_event(Event::InlineComment {
+            content: s(content),
+        }),
+        Inline::Extension { tag, content, .. } => w.write_event(Event::Extension {
+            tag: tag.borrowed(),
+            content: content.as_deref().map(s),
+        }),
+        Inline::RawInline { content, .. } => w.write_event(Event::RawInline {
+            content: s(content),
+        }),
     }
 }
 
-fn build_inline(inline: &Inline, ctx: &mut BuildContext) {
-    match inline {
-        Inline::Text(s) => ctx.write(s),
+/// The markup of a single node, for callers that keep it verbatim.
+#[cfg(feature = "rescribe")]
+pub(crate) fn inline_markup(i: &Inline) -> String {
+    let mut w = Writer::new(Vec::new());
+    inline(i, &mut w);
+    markup(w)
+}
 
-        Inline::Bold(children) => {
-            ctx.write("'''");
-            build_inlines(children, ctx);
-            ctx.write("'''");
-        }
+#[cfg(feature = "rescribe")]
+pub(crate) fn block_markup(b: &Block) -> String {
+    let mut w = Writer::new(Vec::new());
+    block(b, &mut w);
+    markup(w)
+}
 
-        Inline::Italic(children) => {
-            ctx.write("''");
-            build_inlines(children, ctx);
-            ctx.write("''");
-        }
-
-        Inline::Code(s) => {
-            ctx.write("<code>");
-            ctx.write(s);
-            ctx.write("</code>");
-        }
-
-        Inline::Link { url, text } => {
-            if url.starts_with("http://") || url.starts_with("https://") {
-                // External link
-                if text == url {
-                    ctx.write(&format!("[{}]", url));
-                } else {
-                    ctx.write(&format!("[{} {}]", url, text));
-                }
-            } else {
-                // Internal link
-                if text == url {
-                    ctx.write(&format!("[[{}]]", url));
-                } else {
-                    ctx.write(&format!("[[{}|{}]]", url, text));
-                }
-            }
-        }
-
-        Inline::Image { url, alt } => {
-            if alt.is_empty() {
-                ctx.write(&format!("[[File:{}]]", url));
-            } else {
-                ctx.write(&format!("[[File:{}|{}]]", url, alt));
-            }
-        }
-
-        Inline::LineBreak => {
-            ctx.write("<br/>");
-        }
-
-        Inline::Strikeout(children) => {
-            ctx.write("<s>");
-            build_inlines(children, ctx);
-            ctx.write("</s>");
-        }
-
-        Inline::Underline(children) => {
-            ctx.write("<u>");
-            build_inlines(children, ctx);
-            ctx.write("</u>");
-        }
-
-        Inline::Subscript(children) => {
-            ctx.write("<sub>");
-            build_inlines(children, ctx);
-            ctx.write("</sub>");
-        }
-
-        Inline::Superscript(children) => {
-            ctx.write("<sup>");
-            build_inlines(children, ctx);
-            ctx.write("</sup>");
-        }
-
-        Inline::FootnoteRef { label, content } => {
-            if label.is_empty() {
-                if let Some(c) = content {
-                    ctx.write(&format!("<ref>{}</ref>", c));
-                } else {
-                    ctx.write("<ref/>");
-                }
-            } else if let Some(c) = content {
-                ctx.write(&format!("<ref name=\"{}\">{}</ref>", label, c));
-            } else {
-                ctx.write(&format!("<ref name=\"{}\" />", label));
-            }
-        }
-
-        Inline::MathInline { source } => {
-            ctx.write("<math>");
-            ctx.write(source);
-            ctx.write("</math>");
-        }
-
-        Inline::Template { content } => {
-            ctx.write("{{");
-            ctx.write(content);
-            ctx.write("}}");
-        }
-
-        Inline::Nowiki { content } => {
-            ctx.write("<nowiki>");
-            ctx.write(content);
-            ctx.write("</nowiki>");
-        }
+#[cfg(feature = "rescribe")]
+fn markup(w: Out) -> String {
+    let mut s = String::from_utf8_lossy(&w.finish()).into_owned();
+    if s.ends_with('\n') {
+        s.pop();
     }
+    s
 }

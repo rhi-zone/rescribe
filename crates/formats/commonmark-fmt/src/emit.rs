@@ -1,159 +1,232 @@
-//! CommonMark emitter: converts a [`CmDoc`] back to CommonMark bytes.
+//! CommonMark emitter: walks a [`CmDoc`] and writes it with [`Writer`].
+
+use std::iter::Peekable;
+use std::slice::Iter;
 
 use crate::ast::*;
+use crate::events::Event;
+use crate::writer::Writer;
 
-/// Emit a [`CmDoc`] as CommonMark bytes.
+/// Emit a document as CommonMark.
 ///
-/// Round-trip guarantee: `parse(emit(ast)).0.strip_spans() == ast.strip_spans()`
-/// for any valid [`CmDoc`].
+/// Parsing the result gives back `doc`, spans aside, unless it has something
+/// that CommonMark can't express. The parser makes no such documents, as long as
+/// spans still say where the link definitions go. In others, these change:
+///
+/// - Code spans side by side, strikethrough side by side, and spans with nothing
+///   in them.
+/// - Emphasis for which neither marker works, such as three spans of one kind
+///   inside each other with only punctuation between their delimiters.
+/// - A paragraph that starts with a comment or the tag of a block (`<div>x`),
+///   which becomes an HTML block. So does one that starts with a line of only an
+///   inline tag (`<b>`), unless a link definition is right before it.
+/// - Line breaks in an ATX heading or table cell, which become spaces.
+/// - A loose list of one item with one block, which becomes tight, unless a link
+///   definition is in the item. A tight list becomes loose if only a blank line
+///   keeps two of its blocks apart, such as two paragraphs.
+/// - The marker of a list right after one of the same kind, and of emphasis next
+///   to or directly inside emphasis of the same kind.
+/// - An item's `number` of `None`, which becomes the number written.
 pub(crate) fn emit(doc: &CmDoc) -> Vec<u8> {
-    let mut out = Emitter::new();
+    let mut walker = Walker {
+        writer: Writer::new(Vec::new()),
+        stack: vec![Pending::Blocks(doc.blocks.iter())],
+        defs: doc.link_defs.iter().peekable(),
+    };
     #[cfg(feature = "frontmatter")]
-    out.emit_frontmatter(&doc.frontmatter);
-    out.emit_blocks(&doc.blocks, false);
-    out.finish().into_bytes()
+    if let Some(fm) = &doc.frontmatter {
+        walker.writer.write_event(Event::FrontMatter {
+            kind: fm.kind,
+            content: fm.content.as_str().into(),
+        });
+    }
+    walker.walk();
+    walker.link_defs(None);
+    // Writing to a Vec doesn't fail.
+    walker.writer.finish().unwrap_or_default()
 }
 
-// ── Emitter ──────────────────────────────────────────────────────────────────
-
-struct Emitter {
-    buf: String,
+/// What is left to write: siblings, or the end of their parent. A stack of these
+/// stands in for recursion, which deep nesting would overflow.
+enum Pending<'a> {
+    Blocks(Iter<'a, Block>),
+    Inlines(Iter<'a, Inline>),
+    Items(Iter<'a, ListItem>),
+    #[cfg(feature = "tables")]
+    Rows(Iter<'a, TableRow>),
+    #[cfg(feature = "tables")]
+    Cells(Iter<'a, TableCell>),
+    #[cfg(feature = "definition-lists")]
+    Groups(Iter<'a, DefinitionListItem>),
+    #[cfg(feature = "definition-lists")]
+    Definitions(Iter<'a, Vec<Block>>),
+    /// The end of a leaf, span or list.
+    End(Event<'a>),
+    /// The end of a container, with that of its span.
+    EndContainer(Event<'a>, usize),
 }
 
-impl Emitter {
-    fn new() -> Self {
-        Emitter { buf: String::new() }
-    }
+struct Walker<'a> {
+    writer: Writer<Vec<u8>>,
+    stack: Vec<Pending<'a>>,
+    defs: Peekable<Iter<'a, LinkDef>>,
+}
 
-    fn finish(self) -> String {
-        self.buf
-    }
-
-    fn push(&mut self, s: &str) {
-        self.buf.push_str(s);
-    }
-
-    fn push_char(&mut self, c: char) {
-        self.buf.push(c);
-    }
-
-    fn newline(&mut self) {
-        self.buf.push('\n');
-    }
-
-    #[cfg(feature = "frontmatter")]
-    fn emit_frontmatter(&mut self, fm: &Option<FrontMatter>) {
-        let Some(fm) = fm else { return };
-        let delim = match fm.kind {
-            FrontMatterKind::Yaml => "---",
-            FrontMatterKind::Toml => "+++",
-        };
-        self.push(delim);
-        self.newline();
-        self.push(&fm.content);
-        if !fm.content.ends_with('\n') {
-            self.newline();
-        }
-        self.push(delim);
-        self.newline();
-        self.newline();
-    }
-
-    /// Emit a sequence of blocks.
-    ///
-    /// `tight` controls whether list items suppress the trailing blank line.
-    /// When false (top-level or blockquote or loose list), blocks are separated
-    /// by blank lines.  When true (tight list item), paragraphs have no trailing
-    /// blank line.
-    fn emit_blocks(&mut self, blocks: &[Block], tight: bool) {
-        for (i, block) in blocks.iter().enumerate() {
-            if i > 0 && !tight {
-                self.newline(); // blank line separator
-            }
-            self.emit_block(block, tight);
+impl<'a> Walker<'a> {
+    /// Write the link definitions that come before an offset, or all.
+    fn link_defs(&mut self, before: Option<usize>) {
+        while let Some(def) = self.defs.next_if(|def| {
+            before.is_none_or(|before| def.span != Span::NONE && def.span.start < before)
+        }) {
+            self.writer.write_event(Event::LinkDef {
+                label: def.label.as_str().into(),
+                url: def.url.as_str().into(),
+                title: def.title.as_deref().map(Into::into),
+            });
         }
     }
 
-    fn emit_block(&mut self, block: &Block, tight: bool) {
-        match block {
-            Block::Paragraph { inlines, .. } => {
-                self.emit_inlines(inlines);
-                self.newline();
-                if !tight {
-                    // top-level paragraphs end with a blank line; the blank line
-                    // is emitted as the separator in emit_blocks, so just ensure
-                    // we end with exactly one newline here (already done above).
-                    // The inter-block blank line is added by emit_blocks.
-                }
-            }
-            Block::Heading { level, inlines, .. } => {
-                for _ in 0..*level {
-                    self.push_char('#');
-                }
-                self.push_char(' ');
-                self.emit_inlines(inlines);
-                self.newline();
-            }
-            Block::CodeBlock {
-                language, content, ..
-            } => {
-                // Choose fence style: use ~~~ if content contains ```
-                let (fence_open, fence_close) = if content.contains("```") {
-                    ("~~~", "~~~")
-                } else {
-                    ("```", "```")
+    fn walk(&mut self) {
+        while let Some(mut top) = self.stack.pop() {
+            // Each arm takes one sibling, if there is one left, and puts the rest
+            // back beneath its children.
+            macro_rules! next {
+                ($iter:expr) => {
+                    match $iter.next() {
+                        Some(node) => {
+                            self.stack.push(top);
+                            node
+                        }
+                        None => continue,
+                    }
                 };
-                self.push(fence_open);
-                if let Some(lang) = language {
-                    self.push(lang);
-                }
-                self.newline();
-                self.push(content);
-                // pulldown-cmark always includes a trailing newline in content
-                if !content.ends_with('\n') {
-                    self.newline();
-                }
-                self.push(fence_close);
-                self.newline();
             }
-            Block::HtmlBlock { content, .. } => {
-                self.push(content);
-                if !content.ends_with('\n') {
-                    self.newline();
+            match &mut top {
+                Pending::End(_) => {
+                    if let Pending::End(event) = top {
+                        self.writer.write_event(event);
+                    }
+                }
+                Pending::EndContainer(_, end) => {
+                    self.link_defs(Some(*end));
+                    if let Pending::EndContainer(event, _) = top {
+                        self.writer.write_event(event);
+                    }
+                }
+                Pending::Blocks(iter) => {
+                    let block = next!(iter);
+                    self.link_defs(Some(block.span().start));
+                    self.start_block(block);
+                }
+                Pending::Inlines(iter) => {
+                    let inline = next!(iter);
+                    self.start_inline(inline);
+                }
+                Pending::Items(iter) => {
+                    let item = next!(iter);
+                    self.writer.write_event(Event::StartItem {
+                        number: item.number,
+                        #[cfg(feature = "task-lists")]
+                        checked: item.checked,
+                    });
+                    self.stack
+                        .push(Pending::EndContainer(Event::EndItem, item.span.end));
+                    self.stack.push(Pending::Blocks(item.blocks.iter()));
+                }
+                #[cfg(feature = "tables")]
+                Pending::Rows(iter) => {
+                    let row = next!(iter);
+                    self.writer.write_event(Event::StartTableRow);
+                    self.stack.push(Pending::End(Event::EndTableRow));
+                    self.stack.push(Pending::Cells(row.cells.iter()));
+                }
+                #[cfg(feature = "tables")]
+                Pending::Cells(iter) => {
+                    let cell = next!(iter);
+                    self.writer.write_event(Event::StartTableCell);
+                    self.stack.push(Pending::End(Event::EndTableCell));
+                    self.stack.push(Pending::Inlines(cell.inlines.iter()));
+                }
+                #[cfg(feature = "definition-lists")]
+                Pending::Groups(iter) => {
+                    let group = next!(iter);
+                    self.writer.write_event(Event::StartDefinitionListTitle);
+                    self.stack
+                        .push(Pending::Definitions(group.definitions.iter()));
+                    self.stack.push(Pending::End(Event::EndDefinitionListTitle));
+                    self.stack.push(Pending::Inlines(group.term.iter()));
+                }
+                #[cfg(feature = "definition-lists")]
+                Pending::Definitions(iter) => {
+                    let blocks = next!(iter);
+                    self.writer
+                        .write_event(Event::StartDefinitionListDefinition);
+                    self.stack
+                        .push(Pending::End(Event::EndDefinitionListDefinition));
+                    self.stack.push(Pending::Blocks(blocks.iter()));
                 }
             }
-            Block::Blockquote { blocks, .. } => {
-                // Emit inner blocks to a buffer, then prefix each line with `> `.
-                let inner = {
-                    let mut inner_emitter = Emitter::new();
-                    inner_emitter.emit_blocks(blocks, false);
-                    inner_emitter.finish()
-                };
-                for line in inner.lines() {
-                    self.push("> ");
-                    self.push(line);
-                    self.newline();
-                }
-                // If inner was empty or ended without a newline, ensure we have one.
-                if inner.is_empty() {
-                    self.push(">\n");
-                }
+        }
+    }
+
+    fn start_block(&mut self, block: &'a Block) {
+        let (start, end, children) = match block {
+            Block::Paragraph { inlines, .. } => (
+                Event::StartParagraph,
+                Event::EndParagraph,
+                Pending::Inlines(inlines.iter()),
+            ),
+            Block::Heading {
+                level,
+                style,
+                inlines,
+                ..
+            } => (
+                Event::StartHeading {
+                    level: *level,
+                    style: *style,
+                },
+                Event::EndHeading { level: *level },
+                Pending::Inlines(inlines.iter()),
+            ),
+            Block::Blockquote { blocks, span } => {
+                self.writer.write_event(Event::StartBlockquote);
+                let end = Pending::EndContainer(Event::EndBlockquote, span.end);
+                self.stack.push(end);
+                self.stack.push(Pending::Blocks(blocks.iter()));
+                return;
             }
             Block::List {
-                kind,
-                items,
-                tight: is_tight,
+                kind, items, tight, ..
+            } => (
+                Event::StartList {
+                    kind: *kind,
+                    tight: *tight,
+                },
+                Event::EndList,
+                Pending::Items(items.iter()),
+            ),
+            Block::CodeBlock {
+                language,
+                content,
+                style,
                 ..
             } => {
-                self.emit_list(kind, items, *is_tight);
-                // No extra newline here — each item already ends with '\n', and
-                // inter-block blank lines are added by emit_blocks when !tight.
-                // An extra '\n' here would create a blank continuation line when
-                // this list is inside a tight parent list item (roundtrip bug).
+                return self.writer.write_event(Event::CodeBlock {
+                    language: language.as_deref().map(Into::into),
+                    content: content.as_str().into(),
+                    style: *style,
+                });
             }
-            Block::ThematicBreak { .. } => {
-                self.push("---");
-                self.newline();
+            Block::HtmlBlock { content, .. } => {
+                return self
+                    .writer
+                    .write_event(Event::HtmlBlock(content.as_str().into()));
+            }
+            Block::ThematicBreak { marker, .. } => {
+                return self
+                    .writer
+                    .write_event(Event::ThematicBreak { marker: *marker });
             }
             #[cfg(feature = "tables")]
             Block::Table {
@@ -162,408 +235,140 @@ impl Emitter {
                 rows,
                 ..
             } => {
-                self.emit_table(alignments, head, rows);
+                self.writer.write_event(Event::StartTable {
+                    alignments: alignments.clone(),
+                });
+                self.writer.write_event(Event::StartTableHead);
+                self.stack.push(Pending::End(Event::EndTable));
+                self.stack.push(Pending::Rows(rows.iter()));
+                self.stack.push(Pending::End(Event::EndTableHead));
+                self.stack
+                    .push(Pending::Rows(std::slice::from_ref(head).iter()));
+                return;
             }
             #[cfg(feature = "footnotes")]
-            Block::FootnoteDefinition { label, blocks, .. } => {
-                self.emit_footnote_definition(label, blocks);
+            Block::FootnoteDefinition {
+                label,
+                blocks,
+                span,
+            } => {
+                self.writer.write_event(Event::StartFootnoteDefinition {
+                    label: label.as_str().into(),
+                });
+                let end = Pending::EndContainer(Event::EndFootnoteDefinition, span.end);
+                self.stack.push(end);
+                self.stack.push(Pending::Blocks(blocks.iter()));
+                return;
             }
             #[cfg(feature = "definition-lists")]
-            Block::DefinitionList { items, tight, .. } => {
-                self.emit_definition_list(items, *tight);
-            }
-        }
-    }
-
-    /// Emit a footnote definition (`[^label]: content`).
-    ///
-    /// GFM footnote continuation lines require a *fixed* 4-space indent
-    /// (`pulldown_cmark::firstpass::scan_containers`'s
-    /// `ItemBody::FootnoteDefinition(..) if has_gfm_footnotes() =>
-    /// line_start.scan_space(4)`) — unlike list items, this does not scale
-    /// with the marker's own width.
-    #[cfg(feature = "footnotes")]
-    fn emit_footnote_definition(&mut self, label: &str, blocks: &[Block]) {
-        let inner = {
-            let mut e = Emitter::new();
-            e.emit_blocks(blocks, false);
-            e.finish()
+            Block::DefinitionList { items, tight, .. } => (
+                Event::StartDefinitionList { tight: *tight },
+                Event::EndDefinitionList,
+                Pending::Groups(items.iter()),
+            ),
         };
-        let marker = format!("[^{label}]: ");
-        let mut lines = inner.lines().peekable();
-        if lines.peek().is_none() {
-            self.push(&marker);
-            self.newline();
-        } else {
-            let mut first = true;
-            for line in lines {
-                if first {
-                    self.push(&marker);
-                    self.push(line);
-                    self.newline();
-                    first = false;
-                } else if line.is_empty() {
-                    self.newline();
-                } else {
-                    self.push("    ");
-                    self.push(line);
-                    self.newline();
-                }
-            }
-        }
+        self.writer.write_event(start);
+        self.stack.push(Pending::End(end));
+        self.stack.push(children);
     }
 
-    /// Emit a definition list (`term\n:   definition`).
-    ///
-    /// Item groups are always blank-line separated (matches pulldown-cmark's
-    /// own examples — this holds even for a tight list; see
-    /// `parse.rs`'s definition-list roundtrip tests). Within a group,
-    /// `tight` controls whether the term/first-definition and
-    /// definition/definition boundaries get a blank line too, mirroring
-    /// `emit_list`'s `tight` handling for list items.
-    #[cfg(feature = "definition-lists")]
-    fn emit_definition_list(&mut self, items: &[DefinitionListItem], tight: bool) {
-        for (idx, item) in items.iter().enumerate() {
-            if idx > 0 {
-                self.newline();
-            }
-            self.emit_inlines(&item.term);
-            self.newline();
-            if !tight {
-                self.newline();
-            }
-            for (didx, def_blocks) in item.definitions.iter().enumerate() {
-                if didx > 0 && !tight {
-                    self.newline();
-                }
-                self.emit_definition(def_blocks, tight);
-            }
-        }
-    }
-
-    /// Emit a single `:   definition` body, indenting continuation lines by
-    /// 4 spaces (matching the marker `":   "`'s width — see
-    /// `pd::scanners::scan_definition_list_definition_marker_with_indent`,
-    /// which computes the continuation indent from however many spaces
-    /// follow `:`, up to 4).
-    #[cfg(feature = "definition-lists")]
-    fn emit_definition(&mut self, blocks: &[Block], tight: bool) {
-        let inner = {
-            let mut e = Emitter::new();
-            e.emit_blocks(blocks, tight);
-            e.finish()
-        };
-        let mut lines = inner.lines().peekable();
-        if lines.peek().is_none() {
-            self.push(":\n");
-        } else {
-            let mut first = true;
-            for line in lines {
-                if first {
-                    self.push(":   ");
-                    self.push(line);
-                    self.newline();
-                    first = false;
-                } else if line.is_empty() {
-                    self.newline();
-                } else {
-                    self.push("    ");
-                    self.push(line);
-                    self.newline();
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "tables")]
-    fn emit_table_row(&mut self, row: &TableRow) {
-        self.push_char('|');
-        for cell in &row.cells {
-            self.push_char(' ');
-            self.emit_inlines(&cell.inlines);
-            self.push(" |");
-        }
-        self.newline();
-    }
-
-    #[cfg(feature = "tables")]
-    fn emit_table(&mut self, alignments: &[ColumnAlignment], head: &TableRow, rows: &[TableRow]) {
-        self.emit_table_row(head);
-        self.push_char('|');
-        for a in alignments {
-            let cell = match a {
-                ColumnAlignment::None => "---",
-                ColumnAlignment::Left => ":--",
-                ColumnAlignment::Center => ":-:",
-                ColumnAlignment::Right => "--:",
-            };
-            self.push_char(' ');
-            self.push(cell);
-            self.push(" |");
-        }
-        self.newline();
-        for row in rows {
-            self.emit_table_row(row);
-        }
-    }
-
-    fn emit_list(&mut self, kind: &ListKind, items: &[ListItem], tight: bool) {
-        for (idx, item) in items.iter().enumerate() {
-            if !tight && idx > 0 {
-                self.newline(); // blank line between loose items
-            }
-            #[allow(unused_mut)]
-            let (mut marker, mut indent) = list_item_marker(kind, idx);
-            #[cfg(feature = "task-lists")]
-            if let Some(checked) = item.checked {
-                let checkbox = if checked { "[x] " } else { "[ ] " };
-                marker.push_str(checkbox);
-                indent += checkbox.len();
-            }
-            // Emit item blocks into a buffer.
-            let inner = {
-                let mut e = Emitter::new();
-                e.emit_blocks(&item.blocks, tight);
-                e.finish()
-            };
-
-            // First line gets the marker; subsequent lines get spaces to align.
-            let indent_str = " ".repeat(indent);
-            let mut lines = inner.lines().peekable();
-            if lines.peek().is_none() {
-                // Empty item — emit just the marker so the item is preserved.
-                self.push(&marker);
-                self.newline();
-            } else {
-                let mut first = true;
-                for line in lines {
-                    if first {
-                        self.push(&marker);
-                        self.push(line);
-                        self.newline();
-                        first = false;
-                    } else if line.is_empty() {
-                        // blank continuation line — don't add trailing spaces
-                        self.newline();
-                    } else {
-                        self.push(&indent_str);
-                        self.push(line);
-                        self.newline();
-                    }
-                }
-            }
-        }
-    }
-
-    fn emit_inlines(&mut self, inlines: &[Inline]) {
-        for inline in inlines {
-            self.emit_inline(inline);
-        }
-    }
-
-    fn emit_inline(&mut self, inline: &Inline) {
-        match inline {
+    fn start_inline(&mut self, inline: &'a Inline) {
+        let (start, end, children) = match inline {
             Inline::Text { content, .. } => {
-                self.push(&escape_text(content));
+                return self
+                    .writer
+                    .write_event(Event::Text(content.as_str().into()));
             }
-            Inline::SoftBreak { .. } => {
-                self.newline();
-            }
-            Inline::HardBreak { .. } => {
-                self.push("  \n");
-            }
-            Inline::Emphasis { inlines, .. } => {
-                self.push_char('*');
-                self.emit_inlines(inlines);
-                self.push_char('*');
-            }
-            Inline::Strong { inlines, .. } => {
-                self.push("**");
-                self.emit_inlines(inlines);
-                self.push("**");
-            }
-            #[cfg(feature = "strikethrough")]
-            Inline::Strikethrough { inlines, .. } => {
-                self.push("~~");
-                self.emit_inlines(inlines);
-                self.push("~~");
+            Inline::SoftBreak { .. } => return self.writer.write_event(Event::SoftBreak),
+            Inline::HardBreak { style, .. } => {
+                return self.writer.write_event(Event::HardBreak { style: *style });
             }
             Inline::Code { content, .. } => {
-                // If content contains a backtick, wrap in double backticks and
-                // pad with spaces.
-                if content.contains('`') {
-                    self.push("`` ");
-                    self.push(content);
-                    self.push(" ``");
-                } else {
-                    self.push_char('`');
-                    self.push(content);
-                    self.push_char('`');
-                }
+                return self
+                    .writer
+                    .write_event(Event::Code(content.as_str().into()));
             }
             Inline::HtmlInline { content, .. } => {
-                self.push(content);
+                return self
+                    .writer
+                    .write_event(Event::HtmlInline(content.as_str().into()));
             }
+            #[cfg(feature = "footnotes")]
+            Inline::FootnoteReference { label, .. } => {
+                return self.writer.write_event(Event::FootnoteReference {
+                    label: label.as_str().into(),
+                });
+            }
+            #[cfg(feature = "math")]
+            Inline::InlineMath { source, .. } => {
+                return self
+                    .writer
+                    .write_event(Event::InlineMath(source.as_str().into()));
+            }
+            #[cfg(feature = "math")]
+            Inline::DisplayMath { source, .. } => {
+                return self
+                    .writer
+                    .write_event(Event::DisplayMath(source.as_str().into()));
+            }
+            Inline::Emphasis {
+                marker, inlines, ..
+            } => (
+                Event::StartEmphasis { marker: *marker },
+                Event::EndEmphasis,
+                inlines,
+            ),
+            Inline::Strong {
+                marker, inlines, ..
+            } => (
+                Event::StartStrong { marker: *marker },
+                Event::EndStrong,
+                inlines,
+            ),
+            #[cfg(feature = "strikethrough")]
+            Inline::Strikethrough {
+                marker, inlines, ..
+            } => (
+                Event::StartStrikethrough { marker: *marker },
+                Event::EndStrikethrough,
+                inlines,
+            ),
             Inline::Link {
                 inlines,
                 url,
                 title,
+                kind,
                 ..
-            } => {
-                self.push_char('[');
-                self.emit_inlines(inlines);
-                self.push("](");
-                self.push(&escape_url(url));
-                if let Some(t) = title {
-                    self.push(" \"");
-                    self.push(&escape_title(t));
-                    self.push_char('"');
-                }
-                self.push_char(')');
-            }
+            } => (
+                Event::StartLink {
+                    url: url.as_str().into(),
+                    title: title.as_deref().map(Into::into),
+                    kind: kind.as_ref().map(|l| l.as_str().into()),
+                },
+                Event::EndLink,
+                inlines,
+            ),
             Inline::Image {
-                alt, url, title, ..
-            } => {
-                self.push("![");
-                self.push(&escape_text(alt));
-                self.push("](");
-                self.push(&escape_url(url));
-                if let Some(t) = title {
-                    self.push(" \"");
-                    self.push(&escape_title(t));
-                    self.push_char('"');
-                }
-                self.push_char(')');
-            }
-            #[cfg(feature = "footnotes")]
-            Inline::FootnoteReference { label, .. } => {
-                self.push("[^");
-                self.push(label);
-                self.push_char(']');
-            }
-            #[cfg(feature = "math")]
-            Inline::InlineMath { source, .. } => {
-                self.push_char('$');
-                self.push(&escape_math(source));
-                self.push_char('$');
-            }
-            #[cfg(feature = "math")]
-            Inline::DisplayMath { source, .. } => {
-                self.push("$$");
-                self.push(&escape_math(source));
-                self.push("$$");
-            }
-        }
+                inlines,
+                url,
+                title,
+                kind,
+                ..
+            } => (
+                Event::StartImage {
+                    url: url.as_str().into(),
+                    title: title.as_deref().map(Into::into),
+                    kind: kind.as_ref().map(|l| l.as_str().into()),
+                },
+                Event::EndImage,
+                inlines,
+            ),
+        };
+        self.writer.write_event(start);
+        self.stack.push(Pending::End(end));
+        self.stack.push(Pending::Inlines(children.iter()));
     }
 }
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-/// Return the marker string and the indent width for a list item.
-///
-/// The indent width is the number of spaces needed to align continuation lines
-/// with the content after the marker.
-pub(crate) fn list_item_marker(kind: &ListKind, idx: usize) -> (String, usize) {
-    match kind {
-        ListKind::Unordered { marker } => {
-            let m = format!("{marker} ");
-            let indent = m.len();
-            (m, indent)
-        }
-        ListKind::Ordered { start, marker } => {
-            let n = start + idx as u64;
-            let suffix = match marker {
-                OrderedMarker::Period => '.',
-                OrderedMarker::Paren => ')',
-            };
-            let m = format!("{n}{suffix} ");
-            let indent = m.len();
-            (m, indent)
-        }
-    }
-}
-
-/// Escape text content so it round-trips through CommonMark.
-///
-/// We only escape characters that pulldown-cmark will actually reinterpret as
-/// syntax. The key ones are delimiters for inline constructs:
-/// - `\` — the escape character itself
-/// - `*` — emphasis/strong
-/// - `_` — emphasis/strong
-/// - `` ` `` — code span
-/// - `[` — link/image open
-/// - `~` — strikethrough (GFM)
-/// - `<` — autolink or raw HTML tag
-///
-/// We deliberately do NOT escape `.`, `!`, `(`, `)`, `#`, `-`, `+`, `>`, `&`
-/// etc. Those characters are only special in specific positional contexts
-/// (start of line, or adjacent to certain other chars) that won't arise when
-/// the text is emitted inline. Over-escaping causes pulldown-cmark to split a
-/// single Text event into two (e.g. "text\." → ["text", "."]) which breaks
-/// the roundtrip equality check.
-pub(crate) fn escape_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 4);
-    for c in s.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | '~' | '<') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Escape a URL for use inside `(…)` destination.
-///
-/// CommonMark destinations don't need heavy escaping — only literal `)` and
-/// spaces need special treatment. We wrap in angle brackets if the URL contains
-/// spaces or parentheses, which is the safest approach.
-pub(crate) fn escape_url(url: &str) -> String {
-    if url.contains(' ')
-        || url.contains('(')
-        || url.contains(')')
-        || url.contains('<')
-        || url.contains('>')
-    {
-        // Wrap in angle brackets; escape any `>` inside.
-        let inner = url.replace('>', "%3E").replace('<', "%3C");
-        format!("<{inner}>")
-    } else {
-        url.to_string()
-    }
-}
-
-/// Escape a title string for use inside `"…"` delimiters.
-pub(crate) fn escape_title(t: &str) -> String {
-    t.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Escape a literal `$` inside math source so it doesn't prematurely close
-/// the `$…$`/`$$…$$` span.
-///
-/// **Known limitation, not fixable within CommonMark's dollar-math grammar:**
-/// unlike backtick code spans (where a run of N backticks can always be
-/// escaped by wrapping in N+1 backticks — the delimiter length carries no
-/// other meaning), a `$`/`$$` delimiter's *length* is itself semantic (one
-/// `$` means inline math, two mean display math), so there is no
-/// "use more delimiters" escape hatch. The only in-band way to stop a `$`
-/// from closing the span early is a preceding backslash — but pulldown-cmark
-/// captures the span's raw source verbatim, backslash included (confirmed
-/// against `pulldown-cmark`'s own `math_test_9`: `$\$$` round-trips through
-/// HTML as literal `\$`, not `$` — the backslash is not stripped). This means
-/// math source containing a literal, unescaped `$` cannot round-trip
-/// byte-for-byte through `emit`/`parse` — the reparsed source will contain
-/// the backslash this function had to insert. Tracked in TODO.md; this is a
-/// property of the format's grammar, not an implementation gap.
-#[cfg(feature = "math")]
-pub(crate) fn escape_math(s: &str) -> String {
-    if s.contains('$') {
-        s.replace('$', "\\$")
-    } else {
-        s.to_string()
-    }
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

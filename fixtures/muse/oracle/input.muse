@@ -28,14 +28,14 @@ def hello():
     return 42
 </src>
 
-<blockquote>
+<quote>
 This is a blockquote paragraph.
-</blockquote>
+</quote>
 
  term :: definition of the term
  another :: a longer definition
 
-;; This is a comment line
+; This is a comment line
 
 || Header A || Header B ||
 | Cell 1    | Cell 2    |
@@ -43,6 +43,6 @@ This is a blockquote paragraph.
 
 [1] This is a footnote definition.
 
-See [1] for more details. x^2^ and H<sub>2</sub>O. ~~struck~~
+See [1] for more details. x<sup>2</sup> and H<sub>2</sub>O. <del>struck</del>
 
 ----

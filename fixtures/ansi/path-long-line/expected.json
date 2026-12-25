@@ -2,6 +2,6 @@
   "description": "Very long line (>64 KB) with no escape sequences",
   "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 }
   ]
 }

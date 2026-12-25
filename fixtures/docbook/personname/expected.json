@@ -1,9 +1,13 @@
 {
-  "description": "<personname>/<firstname>/<surname> outside <info> have no dedicated node of their own - they pass their text through in place, matching plain running text",
+  "description": "<personname> and its parts outside <info> are tagged spans",
   "assertions": [
-    { "path": "/0",   "kind": "div" },
+    { "path": "/0", "kind": "div" },
     { "path": "/0/0", "kind": "paragraph" },
-    { "path": "/0/0/1", "kind": "text", "props": { "content": "Ada" } },
-    { "path": "/0/0/2", "kind": "text", "props": { "content": "Lovelace" } }
+    { "path": "/0/0/1", "kind": "span", "props": { "docbook:tag": "personname" }, "children_count": 3 },
+    { "path": "/0/0/1/0", "kind": "span", "props": { "docbook:tag": "firstname" } },
+    { "path": "/0/0/1/0/0", "kind": "text", "props": { "content": "Ada" } },
+    { "path": "/0/0/1/1", "kind": "text", "props": { "content": " " } },
+    { "path": "/0/0/1/2", "kind": "span", "props": { "docbook:tag": "surname" } },
+    { "path": "/0/0/1/2/0", "kind": "text", "props": { "content": "Lovelace" } }
   ]
 }

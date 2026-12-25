@@ -1,0 +1,7 @@
+{
+  "description": "Four spaces of indentation make a code block, whose brackets are not references",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"code_block","props":{"content":"let x = [1];\n"}}
+  ]
+}

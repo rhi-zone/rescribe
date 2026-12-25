@@ -1,0 +1,11 @@
+{
+  "description": "8-bit text is in the code page of its font, not of the document",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u00e9" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:font": "Arial Cyr" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "\u041f" } },
+    { "path": "/0/2", "kind": "span", "props": { "style:font": "Wingdings" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "\uf0fc" } }
+  ]
+}

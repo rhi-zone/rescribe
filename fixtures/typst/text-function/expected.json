@@ -1,0 +1,9 @@
+{
+  "description": "Styled text keeps its content",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "span", "children_count": 3, "props": { "typst:args": "fill: red" } },
+    { "path": "/0/0/1", "kind": "strong" }
+  ]
+}

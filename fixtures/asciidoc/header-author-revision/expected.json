@@ -1,0 +1,11 @@
+{
+  "description": "Author and revision lines belong to the document header, not to its body",
+  "category": "happy",
+  "metadata": { "asciidoc:author-line": "Jane Doe <jane@example.org>", "asciidoc:revision-line": "v1.0, 2024-01-01" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Body." } }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Inline content of a list item stays in one piece",
+  "output_contains": ["a <hi rend=\"italic\">b</hi>"]
+}

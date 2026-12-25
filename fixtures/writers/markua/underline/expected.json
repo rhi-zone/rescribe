@@ -1,0 +1,4 @@
+{
+  "description": "Underlined text needs a document setting",
+  "output_contains": ["{\nitalicize-underlines: false\n}\n\n_x_"]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "The text of an item continues on the next line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0/2", "kind": "text", "props": { "content": "two" } }
+  ]
+}

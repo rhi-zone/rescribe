@@ -1,0 +1,8 @@
+{
+  "description": "Image size and other attributes given by name",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "https://example.com/a.png", "bbcode:width": 10, "bbcode:height": 20 } },
+    { "path": "/0/1", "kind": "image", "props": { "url": "https://example.com/b.png", "alt": "x" } }
+  ]
+}

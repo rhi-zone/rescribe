@@ -1,0 +1,7 @@
+{
+  "description": "<hr> is a horizontal_rule",
+  "assertions": [
+    { "path": "/0",   "kind": "div", "children_count": 3 },
+    { "path": "/0/1", "kind": "horizontal_rule" }
+  ]
+}

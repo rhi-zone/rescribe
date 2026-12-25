@@ -1,8 +1,9 @@
 {
-  "description": "Link inside bold markup is parsed correctly",
+  "description": "A link inside bold markup is parsed",
+  "category": "integration",
   "assertions": [
-    { "path": "/0",       "kind": "paragraph" },
-    { "path": "/0/0",     "kind": "strong" },
-    { "path": "/0/0/0",   "kind": "link", "props": { "url": "https://example.com" } }
+    { "path": "/0/0", "kind": "strong", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "\"click\"" } },
+    { "path": "/0/0/1", "kind": "link", "props": { "url": "https://example.com" } }
   ]
 }

@@ -1,329 +1,330 @@
 //! Org-mode AST types.
+//!
+//! Names follow the [Org Syntax](https://orgmode.org/worg/org-syntax.html)
+//! document. Every node carries the byte range of the whole construct,
+//! delimiters included, in the original input.
 
-// ── Span / Diagnostic ─────────────────────────────────────────────────────────
+pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-/// Byte range in the original source input.
-pub use rescribe_format_api::Span;
-
-/// Severity of a [`Diagnostic`], and the diagnostic type itself.
-///
-/// Org-mode parsing is always infallible — malformed constructs are silently
-/// tolerated and produce diagnostics instead of hard errors.
-pub use rescribe_format_api::{Diagnostic, Severity};
-
-// ── Error ─────────────────────────────────────────────────────────────────────
-
-#[derive(Debug)]
-pub struct OrgError(pub String);
-
-impl std::fmt::Display for OrgError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Org error: {}", self.0)
-    }
-}
-
-impl std::error::Error for OrgError {}
-
-// ── Document ──────────────────────────────────────────────────────────────────
-
-/// A parsed Org-mode document.
-#[derive(Debug, Clone, Default)]
+/// A parsed Org-mode document: headings and the elements between them, flat
+/// and in source order.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OrgDoc {
     pub blocks: Vec<Block>,
-    /// Document-level metadata (e.g. title, author from #+TITLE: etc.)
-    pub metadata: Vec<(String, String)>,
 }
 
 impl OrgDoc {
+    /// The `#+KEY: value` lines about the whole document: any key before the
+    /// first content, and further down those that [`is_document_keyword`].
+    pub fn metadata(&self) -> impl Iterator<Item = (&str, &str)> {
+        let mut in_head = true;
+        self.blocks.iter().filter_map(move |block| {
+            in_head &= block.may_precede_metadata();
+            match block {
+                Block::Keyword { key, value, .. } if in_head || is_document_keyword(key) => {
+                    Some((key.as_str(), value.as_str()))
+                }
+                _ => None,
+            }
+        })
+    }
+
     /// Return a copy of this document with all spans zeroed.
     pub fn strip_spans(&self) -> Self {
         OrgDoc {
             blocks: self.blocks.iter().map(Block::strip_spans).collect(),
-            metadata: self.metadata.clone(),
         }
     }
 }
 
-// ── Block ─────────────────────────────────────────────────────────────────────
+/// Whether Org reads `#+KEY:` as being about the document wherever it is, as it
+/// does its export options (`org-export-options-alist` and the back ends').
+/// Other keywords, such as `#+TOC:`, mean something where they are.
+pub fn is_document_keyword(key: &str) -> bool {
+    [
+        "TITLE",
+        "AUTHOR",
+        "DATE",
+        "EMAIL",
+        "LANGUAGE",
+        "SUBTITLE",
+        "DESCRIPTION",
+        "KEYWORDS",
+        "OPTIONS",
+        "CREATOR",
+        "SELECT_TAGS",
+        "EXCLUDE_TAGS",
+        "EXPORT_FILE_NAME",
+        "BIBLIOGRAPHY",
+        "CITE_EXPORT",
+        "FILETAGS",
+    ]
+    .iter()
+    .any(|k| key.eq_ignore_ascii_case(k))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    Ordered,
+    Unordered,
+    Descriptive,
+}
+
+/// Checkbox state for a list item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckboxState {
+    /// `[ ]`
+    Unchecked,
+    /// `[X]`
+    Checked,
+    /// `[-]`
+    Partial,
+}
+
+/// How a math fragment is delimited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathDelimiter {
+    /// `$x$`
+    Dollar,
+    /// `$$x$$`
+    DoubleDollar,
+    /// `\(x\)`
+    Paren,
+    /// `\[x\]`
+    Bracket,
+}
+
+impl MathDelimiter {
+    pub fn is_display(self) -> bool {
+        matches!(self, MathDelimiter::DoubleDollar | MathDelimiter::Bracket)
+    }
+}
+
+/// Which of Org's link syntaxes was used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkForm {
+    /// `[[url]]` or `[[url][description]]`
+    Bracket,
+    /// `https://example.com`
+    Plain,
+    /// `<https://example.com>`
+    Angle,
+    /// Text that repeats a radio target; `url` is the target's text. The parsers
+    /// leave these as text, see [`OrgDoc::resolve_radio_links`].
+    Radio,
+}
 
 /// Block-level element.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Block {
     Paragraph {
         inlines: Vec<Inline>,
         span: Span,
     },
+    /// The heading line only; its planning line and property drawer are the
+    /// blocks that follow.
     Heading {
         level: usize,
-        /// Optional TODO/DONE keyword (e.g. "TODO", "DONE")
         todo: Option<String>,
-        /// Optional priority cookie (e.g. "A", "B", "C")
         priority: Option<String>,
-        /// Tags extracted from heading (e.g. ["tag1", "work"])
+        /// Has the `COMMENT` marker.
+        commented: bool,
         tags: Vec<String>,
-        /// Key-value pairs from `:PROPERTIES:` drawer immediately following this heading.
-        properties: Vec<(String, String)>,
-        /// `SCHEDULED:` timestamp string (raw value inside `<...>` or `[...]`).
-        scheduled: Option<String>,
-        /// `DEADLINE:` timestamp string.
-        deadline: Option<String>,
         inlines: Vec<Inline>,
         span: Span,
     },
-    CodeBlock {
-        language: Option<String>,
-        /// Header arguments after language (e.g. ":results output")
-        header_args: Option<String>,
-        /// Optional `#+NAME:` affiliated keyword value.
-        name: Option<String>,
-        content: String,
+    /// `SCHEDULED: <…> DEADLINE: <…> CLOSED: […]`, as `(keyword, timestamp)`.
+    Planning {
+        entries: Vec<(String, String)>,
         span: Span,
     },
-    Blockquote {
+    PropertyDrawer {
+        properties: Vec<(String, String)>,
+        span: Span,
+    },
+    /// `:NAME:` … `:END:`
+    Drawer {
+        name: String,
         children: Vec<Block>,
         span: Span,
     },
-    List {
-        ordered: bool,
-        /// Optional counter start value from `[@N]` cookie on the first ordered list item.
-        start: Option<u64>,
-        items: Vec<ListItem>,
+    /// `#+begin_NAME` … `#+end_NAME` holding elements: quote, center, and any
+    /// special block.
+    GreaterBlock {
+        name: String,
+        parameters: Option<String>,
+        children: Vec<Block>,
         span: Span,
     },
-    Table {
-        rows: Vec<TableRow>,
+    /// `#+begin: ARGUMENTS` … `#+end:`
+    DynamicBlock {
+        arguments: String,
+        children: Vec<Block>,
+        span: Span,
+    },
+    /// `#+begin_src`
+    CodeBlock {
+        language: Option<String>,
+        /// Switches and header arguments, verbatim.
+        header_args: Option<String>,
+        content: String,
+        span: Span,
+    },
+    /// `#+begin_example`
+    Example {
+        parameters: Option<String>,
+        content: String,
+        span: Span,
+    },
+    /// `#+begin_export FORMAT`
+    RawBlock {
+        format: String,
+        /// Anything after the format, which Org ignores.
+        parameters: Option<String>,
+        content: String,
+        span: Span,
+    },
+    /// `#+begin_comment`
+    CommentBlock {
+        parameters: Option<String>,
+        content: String,
+        span: Span,
+    },
+    /// `#+begin_verse`
+    Verse {
+        parameters: Option<String>,
+        inlines: Vec<Inline>,
+        span: Span,
+    },
+    /// Consecutive `: text` lines.
+    FixedWidth {
+        content: String,
+        span: Span,
+    },
+    /// Consecutive `# text` lines.
+    Comment {
+        content: String,
+        span: Span,
+    },
+    /// `\begin{NAME}` … `\end{NAME}`, both lines included.
+    LatexEnvironment {
+        source: String,
         span: Span,
     },
     HorizontalRule {
         span: Span,
     },
-    DefinitionList {
-        items: Vec<DefinitionItem>,
+    /// `#+KEY: value`, with the key as written.
+    Keyword {
+        key: String,
+        value: String,
         span: Span,
     },
-    Div {
-        inlines: Vec<Inline>,
+    /// `#+CALL: value`, a Babel call.
+    CallLine {
+        value: String,
         span: Span,
     },
-    /// Raw block (format, content)
-    RawBlock {
-        format: String,
-        content: String,
+    /// `CLOCK: value`
+    Clock {
+        value: String,
         span: Span,
     },
-    Figure {
-        /// Optional `#+NAME:` label for cross-references.
-        name: Option<String>,
+    /// `%%(sexp)`, verbatim.
+    DiarySexp {
+        value: String,
+        span: Span,
+    },
+    List {
+        /// Decided by the first item, as in Org.
+        kind: ListKind,
+        /// Columns from the start of what the list is directly in: the bullet
+        /// of a list item, the opening line of a block, or the margin. At least
+        /// 1 in a list item and for `*` bullets. Of two lists next to each
+        /// other in an item or footnote, the second must have less, since that
+        /// is all that separates them.
+        indent: usize,
+        items: Vec<ListItem>,
+        span: Span,
+    },
+    Table {
+        rows: Vec<TableRow>,
+        /// `#+TBLFM:` values.
+        formulas: Vec<String>,
+        span: Span,
+    },
+    /// A table.el table, verbatim.
+    TableEl {
+        source: String,
+        span: Span,
+    },
+    /// `[fn:label] …` at the start of a line.
+    FootnoteDef {
+        label: String,
         children: Vec<Block>,
         span: Span,
     },
+    /// An element with affiliated keywords (`#+CAPTION:`, `#+NAME:`,
+    /// `#+ATTR_X:`, …) directly above it.
+    Affiliated {
+        keywords: Vec<AffiliatedKeyword>,
+        block: Box<Block>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AffiliatedKeyword {
+    /// `#+CAPTION[short]: inlines`
     Caption {
+        short: Option<String>,
         inlines: Vec<Inline>,
         span: Span,
     },
-    /// Block-level footnote definition: `[fn:label] content`
-    FootnoteDef {
-        label: String,
-        content: Vec<Inline>,
-        span: Span,
-    },
-    /// Unknown block type logged as diagnostic
-    Unknown {
-        kind: String,
+    /// `#+KEY[option]: value`
+    Keyword {
+        key: String,
+        option: Option<String>,
+        value: String,
         span: Span,
     },
 }
 
-impl Block {
-    pub fn strip_spans(&self) -> Self {
-        match self {
-            Block::Paragraph { inlines, .. } => Block::Paragraph {
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Heading {
-                level,
-                todo,
-                priority,
-                tags,
-                properties,
-                scheduled,
-                deadline,
-                inlines,
-                ..
-            } => Block::Heading {
-                level: *level,
-                todo: todo.clone(),
-                priority: priority.clone(),
-                tags: tags.clone(),
-                properties: properties.clone(),
-                scheduled: scheduled.clone(),
-                deadline: deadline.clone(),
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::CodeBlock {
-                language,
-                header_args,
-                name,
-                content,
-                ..
-            } => Block::CodeBlock {
-                language: language.clone(),
-                header_args: header_args.clone(),
-                name: name.clone(),
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Block::Blockquote { children, .. } => Block::Blockquote {
-                children: children.iter().map(Block::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::List {
-                ordered,
-                start,
-                items,
-                ..
-            } => Block::List {
-                ordered: *ordered,
-                start: *start,
-                items: items.iter().map(ListItem::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Table { rows, .. } => Block::Table {
-                rows: rows.iter().map(TableRow::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::HorizontalRule { .. } => Block::HorizontalRule { span: Span::NONE },
-            Block::DefinitionList { items, .. } => Block::DefinitionList {
-                items: items.iter().map(DefinitionItem::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Div { inlines, .. } => Block::Div {
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::RawBlock {
-                format, content, ..
-            } => Block::RawBlock {
-                format: format.clone(),
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Block::Figure { name, children, .. } => Block::Figure {
-                name: name.clone(),
-                children: children.iter().map(Block::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Caption { inlines, .. } => Block::Caption {
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::FootnoteDef { label, content, .. } => Block::FootnoteDef {
-                label: label.clone(),
-                content: content.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::Unknown { kind, .. } => Block::Unknown {
-                kind: kind.clone(),
-                span: Span::NONE,
-            },
-        }
-    }
-}
-
-// ── List / Table ──────────────────────────────────────────────────────────────
-
-/// Checkbox state for a list item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckboxState {
-    /// `[ ]` — not yet done.
-    Unchecked,
-    /// `[X]` — completed.
-    Checked,
-    /// `[-]` — partially done / in progress.
-    Partial,
-}
-
-/// A list item (may contain inline or block content).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ListItem {
-    pub children: Vec<ListItemContent>,
-    /// Optional checkbox marker (`[ ]`, `[X]`, `[-]`).
+    /// `-`, `+`, `*`, `1.` or `1)`.
+    pub bullet: String,
+    /// The `N` of a `[@N]` cookie.
+    pub counter: Option<String>,
     pub checkbox: Option<CheckboxState>,
+    /// The part before ` :: `.
+    pub tag: Option<Vec<Inline>>,
+    pub children: Vec<Block>,
+    pub span: Span,
 }
 
-impl ListItem {
-    pub fn strip_spans(&self) -> Self {
-        ListItem {
-            children: self
-                .children
-                .iter()
-                .map(ListItemContent::strip_spans)
-                .collect(),
-            checkbox: self.checkbox,
-        }
-    }
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableRow {
+    Cells {
+        cells: Vec<TableCell>,
+        span: Span,
+    },
+    /// `|---+---|`. `text` holds the row when it has anything but rule
+    /// characters in it.
+    Rule {
+        text: Option<String>,
+        span: Span,
+    },
 }
 
-/// Content within a list item.
-#[derive(Debug, Clone)]
-pub enum ListItemContent {
-    Inline(Vec<Inline>),
-    Block(Block),
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCell {
+    pub inlines: Vec<Inline>,
+    pub span: Span,
 }
 
-impl ListItemContent {
-    pub fn strip_spans(&self) -> Self {
-        match self {
-            ListItemContent::Inline(inlines) => {
-                ListItemContent::Inline(inlines.iter().map(Inline::strip_spans).collect())
-            }
-            ListItemContent::Block(block) => ListItemContent::Block(block.strip_spans()),
-        }
-    }
-}
-
-/// A definition list item with term and description.
-#[derive(Debug, Clone)]
-pub struct DefinitionItem {
-    pub term: Vec<Inline>,
-    pub desc: Vec<Inline>,
-}
-
-impl DefinitionItem {
-    pub fn strip_spans(&self) -> Self {
-        DefinitionItem {
-            term: self.term.iter().map(Inline::strip_spans).collect(),
-            desc: self.desc.iter().map(Inline::strip_spans).collect(),
-        }
-    }
-}
-
-/// A table row.
-#[derive(Debug, Clone)]
-pub struct TableRow {
-    pub cells: Vec<Vec<Inline>>,
-    pub is_header: bool,
-}
-
-impl TableRow {
-    pub fn strip_spans(&self) -> Self {
-        TableRow {
-            cells: self
-                .cells
-                .iter()
-                .map(|cell| cell.iter().map(Inline::strip_spans).collect())
-                .collect(),
-            is_header: self.is_header,
-        }
-    }
-}
-
-// ── Inline ────────────────────────────────────────────────────────────────────
-
-/// Inline element.
-#[derive(Debug, Clone)]
+/// Inline object.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Inline {
     Text {
         text: String,
@@ -333,14 +334,17 @@ pub enum Inline {
     Italic(Vec<Inline>, Span),
     Underline(Vec<Inline>, Span),
     Strikethrough(Vec<Inline>, Span),
-    Code(String, Span),
-    Link {
-        url: String,
-        children: Vec<Inline>,
+    /// `~code~`, or `=verbatim=` when `verbatim` is set.
+    Code {
+        content: String,
+        verbatim: bool,
         span: Span,
     },
-    Image {
+    /// `children` is empty when the link has no description.
+    Link {
         url: String,
+        form: LinkForm,
+        children: Vec<Inline>,
         span: Span,
     },
     LineBreak {
@@ -349,12 +353,23 @@ pub enum Inline {
     SoftBreak {
         span: Span,
     },
-    Superscript(Vec<Inline>, Span),
-    Subscript(Vec<Inline>, Span),
+    /// `^{…}`, or `^…` when not `braced`.
+    Superscript {
+        children: Vec<Inline>,
+        braced: bool,
+        span: Span,
+    },
+    /// `_{…}`, or `_…` when not `braced`.
+    Subscript {
+        children: Vec<Inline>,
+        braced: bool,
+        span: Span,
+    },
     FootnoteRef {
         label: String,
         span: Span,
     },
+    /// `[fn:label:…]`, or `[fn::…]` with an empty label.
     FootnoteDefinition {
         label: String,
         children: Vec<Inline>,
@@ -362,106 +377,308 @@ pub enum Inline {
     },
     MathInline {
         source: String,
+        delimiter: MathDelimiter,
         span: Span,
     },
-    /// Org timestamp: `<YYYY-MM-DD Day>` (active) or `[YYYY-MM-DD Day]` (inactive)
+    /// A LaTeX command that is not an Org entity: `\name[…]{…}`, verbatim.
+    LatexMacro {
+        source: String,
+        span: Span,
+    },
+    /// `\name`, or `\name{}` when `braces` is set.
+    Entity {
+        name: String,
+        braces: bool,
+        span: Span,
+    },
+    /// `<value>` or `[value]`; `end` is the second half of a `--` range.
+    /// [`TimestampParts`](crate::TimestampParts) takes a value apart.
     Timestamp {
         active: bool,
         value: String,
+        end: Option<String>,
         span: Span,
     },
-    /// Export snippet: `@@backend:content@@`
+    /// `@@backend:value@@`
     ExportSnippet {
         backend: String,
         value: String,
         span: Span,
     },
+    /// `{{{name(arguments)}}}`
+    Macro {
+        name: String,
+        arguments: Option<String>,
+        span: Span,
+    },
+    /// `[1/2]` or `[50%]`, without the brackets.
+    StatisticsCookie {
+        value: String,
+        span: Span,
+    },
+    /// `<<value>>`
+    Target {
+        value: String,
+        span: Span,
+    },
+    /// `<<<value>>>`
+    RadioTarget {
+        children: Vec<Inline>,
+        span: Span,
+    },
+    /// `[cite/style:body]`, with the body verbatim.
+    /// [`CitationParts`](crate::CitationParts) takes it apart.
+    Citation {
+        style: Option<String>,
+        body: String,
+        span: Span,
+    },
+    /// `src_lang[header_args]{source}`
+    SourceInline {
+        language: String,
+        header_args: Option<String>,
+        source: String,
+        span: Span,
+    },
+    /// `call_name[…](…)[…]`, verbatim.
+    BabelCall {
+        source: String,
+        span: Span,
+    },
+}
+
+fn strip_inlines(inlines: &[Inline]) -> Vec<Inline> {
+    inlines.iter().map(Inline::strip_spans).collect()
+}
+
+fn strip_blocks(blocks: &[Block]) -> Vec<Block> {
+    blocks.iter().map(Block::strip_spans).collect()
+}
+
+impl Block {
+    /// Whether keywords after this can still be the head of the document.
+    pub(crate) fn may_precede_metadata(&self) -> bool {
+        matches!(
+            self,
+            Block::Keyword { .. } | Block::PropertyDrawer { .. } | Block::Comment { .. }
+        )
+    }
+
+    /// The blocks directly inside, for blocks that hold any.
+    pub(crate) fn children_mut(&mut self) -> Option<&mut Vec<Block>> {
+        match self {
+            Block::Drawer { children, .. }
+            | Block::GreaterBlock { children, .. }
+            | Block::DynamicBlock { children, .. }
+            | Block::FootnoteDef { children, .. } => Some(children),
+            _ => None,
+        }
+    }
+
+    /// The inline objects directly inside, for blocks that hold any.
+    pub(crate) fn inlines_mut(&mut self) -> Option<&mut Vec<Inline>> {
+        match self {
+            Block::Paragraph { inlines, .. }
+            | Block::Heading { inlines, .. }
+            | Block::Verse { inlines, .. } => Some(inlines),
+            _ => None,
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            Block::Paragraph { span, .. }
+            | Block::Heading { span, .. }
+            | Block::Planning { span, .. }
+            | Block::PropertyDrawer { span, .. }
+            | Block::Drawer { span, .. }
+            | Block::GreaterBlock { span, .. }
+            | Block::DynamicBlock { span, .. }
+            | Block::CodeBlock { span, .. }
+            | Block::Example { span, .. }
+            | Block::RawBlock { span, .. }
+            | Block::CommentBlock { span, .. }
+            | Block::Verse { span, .. }
+            | Block::FixedWidth { span, .. }
+            | Block::Comment { span, .. }
+            | Block::LatexEnvironment { span, .. }
+            | Block::HorizontalRule { span }
+            | Block::Keyword { span, .. }
+            | Block::CallLine { span, .. }
+            | Block::Clock { span, .. }
+            | Block::DiarySexp { span, .. }
+            | Block::List { span, .. }
+            | Block::Table { span, .. }
+            | Block::TableEl { span, .. }
+            | Block::FootnoteDef { span, .. }
+            | Block::Affiliated { span, .. } => *span,
+        }
+    }
+
+    pub(crate) fn span_mut(&mut self) -> &mut Span {
+        match self {
+            Block::Paragraph { span, .. }
+            | Block::Heading { span, .. }
+            | Block::Planning { span, .. }
+            | Block::PropertyDrawer { span, .. }
+            | Block::Drawer { span, .. }
+            | Block::GreaterBlock { span, .. }
+            | Block::DynamicBlock { span, .. }
+            | Block::CodeBlock { span, .. }
+            | Block::Example { span, .. }
+            | Block::RawBlock { span, .. }
+            | Block::CommentBlock { span, .. }
+            | Block::Verse { span, .. }
+            | Block::FixedWidth { span, .. }
+            | Block::Comment { span, .. }
+            | Block::LatexEnvironment { span, .. }
+            | Block::HorizontalRule { span }
+            | Block::Keyword { span, .. }
+            | Block::CallLine { span, .. }
+            | Block::Clock { span, .. }
+            | Block::DiarySexp { span, .. }
+            | Block::List { span, .. }
+            | Block::Table { span, .. }
+            | Block::TableEl { span, .. }
+            | Block::FootnoteDef { span, .. }
+            | Block::Affiliated { span, .. } => span,
+        }
+    }
+
+    pub fn strip_spans(&self) -> Self {
+        let mut block = self.clone();
+        *block.span_mut() = Span::NONE;
+        if let Some(inlines) = block.inlines_mut() {
+            *inlines = strip_inlines(inlines);
+        }
+        if let Some(children) = block.children_mut() {
+            *children = strip_blocks(children);
+        }
+        match &mut block {
+            Block::List { items, .. } => {
+                for item in items {
+                    item.span = Span::NONE;
+                    item.tag = item.tag.as_deref().map(strip_inlines);
+                    item.children = strip_blocks(&item.children);
+                }
+            }
+            Block::Table { rows, .. } => {
+                for row in rows {
+                    match row {
+                        TableRow::Rule { span, .. } => *span = Span::NONE,
+                        TableRow::Cells { cells, span } => {
+                            *span = Span::NONE;
+                            for cell in cells {
+                                cell.span = Span::NONE;
+                                cell.inlines = strip_inlines(&cell.inlines);
+                            }
+                        }
+                    }
+                }
+            }
+            Block::Affiliated {
+                keywords, block, ..
+            } => {
+                for keyword in keywords {
+                    match keyword {
+                        AffiliatedKeyword::Caption { inlines, span, .. } => {
+                            *span = Span::NONE;
+                            *inlines = strip_inlines(inlines);
+                        }
+                        AffiliatedKeyword::Keyword { span, .. } => *span = Span::NONE,
+                    }
+                }
+                **block = block.strip_spans();
+            }
+            _ => {}
+        }
+        block
+    }
 }
 
 impl Inline {
-    pub fn strip_spans(&self) -> Self {
+    pub fn span(&self) -> Span {
         match self {
-            Inline::Text { text, .. } => Inline::Text {
-                text: text.clone(),
-                span: Span::NONE,
-            },
-            Inline::Bold(c, _) => {
-                Inline::Bold(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::Italic(c, _) => {
-                Inline::Italic(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::Underline(c, _) => {
-                Inline::Underline(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::Strikethrough(c, _) => {
-                Inline::Strikethrough(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::Code(s, _) => Inline::Code(s.clone(), Span::NONE),
-            Inline::Link { url, children, .. } => Inline::Link {
-                url: url.clone(),
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Image { url, .. } => Inline::Image {
-                url: url.clone(),
-                span: Span::NONE,
-            },
-            Inline::LineBreak { .. } => Inline::LineBreak { span: Span::NONE },
-            Inline::SoftBreak { .. } => Inline::SoftBreak { span: Span::NONE },
-            Inline::Superscript(c, _) => {
-                Inline::Superscript(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::Subscript(c, _) => {
-                Inline::Subscript(c.iter().map(Inline::strip_spans).collect(), Span::NONE)
-            }
-            Inline::FootnoteRef { label, .. } => Inline::FootnoteRef {
-                label: label.clone(),
-                span: Span::NONE,
-            },
-            Inline::FootnoteDefinition {
-                label, children, ..
-            } => Inline::FootnoteDefinition {
-                label: label.clone(),
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::MathInline { source, .. } => Inline::MathInline {
-                source: source.clone(),
-                span: Span::NONE,
-            },
-            Inline::Timestamp { active, value, .. } => Inline::Timestamp {
-                active: *active,
-                value: value.clone(),
-                span: Span::NONE,
-            },
-            Inline::ExportSnippet { backend, value, .. } => Inline::ExportSnippet {
-                backend: backend.clone(),
-                value: value.clone(),
-                span: Span::NONE,
-            },
+            Inline::Bold(_, span)
+            | Inline::Italic(_, span)
+            | Inline::Underline(_, span)
+            | Inline::Strikethrough(_, span)
+            | Inline::Text { span, .. }
+            | Inline::Code { span, .. }
+            | Inline::Link { span, .. }
+            | Inline::LineBreak { span }
+            | Inline::SoftBreak { span }
+            | Inline::Superscript { span, .. }
+            | Inline::Subscript { span, .. }
+            | Inline::FootnoteRef { span, .. }
+            | Inline::FootnoteDefinition { span, .. }
+            | Inline::MathInline { span, .. }
+            | Inline::LatexMacro { span, .. }
+            | Inline::Entity { span, .. }
+            | Inline::Timestamp { span, .. }
+            | Inline::ExportSnippet { span, .. }
+            | Inline::Macro { span, .. }
+            | Inline::StatisticsCookie { span, .. }
+            | Inline::Target { span, .. }
+            | Inline::RadioTarget { span, .. }
+            | Inline::Citation { span, .. }
+            | Inline::SourceInline { span, .. }
+            | Inline::BabelCall { span, .. } => *span,
         }
     }
-}
 
-/// Merge adjacent `Inline::Text` siblings.
-pub fn merge_text_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
-    let mut result: Vec<Inline> = Vec::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text { text, span } => {
-                if let Some(Inline::Text {
-                    text: last_text, ..
-                }) = result.last_mut()
-                {
-                    last_text.push_str(&text);
-                    let _ = span; // discard span of merged text
-                } else {
-                    result.push(Inline::Text { text, span });
-                }
-            }
-            other => result.push(other),
+    pub(crate) fn span_mut(&mut self) -> &mut Span {
+        match self {
+            Inline::Bold(_, span)
+            | Inline::Italic(_, span)
+            | Inline::Underline(_, span)
+            | Inline::Strikethrough(_, span)
+            | Inline::Text { span, .. }
+            | Inline::Code { span, .. }
+            | Inline::Link { span, .. }
+            | Inline::LineBreak { span }
+            | Inline::SoftBreak { span }
+            | Inline::Superscript { span, .. }
+            | Inline::Subscript { span, .. }
+            | Inline::FootnoteRef { span, .. }
+            | Inline::FootnoteDefinition { span, .. }
+            | Inline::MathInline { span, .. }
+            | Inline::LatexMacro { span, .. }
+            | Inline::Entity { span, .. }
+            | Inline::Timestamp { span, .. }
+            | Inline::ExportSnippet { span, .. }
+            | Inline::Macro { span, .. }
+            | Inline::StatisticsCookie { span, .. }
+            | Inline::Target { span, .. }
+            | Inline::RadioTarget { span, .. }
+            | Inline::Citation { span, .. }
+            | Inline::SourceInline { span, .. }
+            | Inline::BabelCall { span, .. } => span,
         }
     }
-    result
+
+    /// The objects directly inside, for objects that hold any.
+    pub(crate) fn children_mut(&mut self) -> Option<&mut Vec<Inline>> {
+        match self {
+            Inline::Bold(children, _)
+            | Inline::Italic(children, _)
+            | Inline::Underline(children, _)
+            | Inline::Strikethrough(children, _)
+            | Inline::Link { children, .. }
+            | Inline::Superscript { children, .. }
+            | Inline::Subscript { children, .. }
+            | Inline::FootnoteDefinition { children, .. }
+            | Inline::RadioTarget { children, .. } => Some(children),
+            _ => None,
+        }
+    }
+
+    pub fn strip_spans(&self) -> Self {
+        let mut inline = self.clone();
+        *inline.span_mut() = Span::NONE;
+        if let Some(children) = inline.children_mut() {
+            *children = strip_inlines(children);
+        }
+        inline
+    }
 }

@@ -1,0 +1,7 @@
+{
+  "description": "External link without text",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/0","kind":"link","props":{"url":"https://example.com","mediawiki:implicit":true}}
+  ]
+}

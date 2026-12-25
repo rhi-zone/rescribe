@@ -1,0 +1,9 @@
+{
+  "description": "An HTML block runs to the next blank line as one raw_block, with its content verbatim",
+  "category": "rare",
+  "assertions": [
+    {"path": "/0", "kind": "raw_block", "props": {"format": "html", "content": "<div>\n*a*\n</div>\n"}},
+    {"path": "/1", "kind": "paragraph"},
+    {"path": "/1/0", "kind": "emphasis"}
+  ]
+}

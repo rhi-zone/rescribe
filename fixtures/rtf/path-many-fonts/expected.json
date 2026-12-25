@@ -1,0 +1,9 @@
+{
+  "description": "A large font table",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:font": "Font 1" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:font": "Font 499" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

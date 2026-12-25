@@ -1,0 +1,12 @@
+{
+  "description": "Table head, foot and body: |^. |~. |-.",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 3 },
+    { "path": "/0/0", "kind": "table_head", "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "table_header" },
+    { "path": "/0/1", "kind": "table_foot", "children_count": 1 },
+    { "path": "/0/2", "kind": "table_body", "children_count": 2 },
+    { "path": "/0/2/1/0/0", "kind": "text", "props": { "content": "Cake" } }
+  ]
+}

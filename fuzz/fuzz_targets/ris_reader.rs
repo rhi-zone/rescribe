@@ -4,7 +4,5 @@
 //! Feed arbitrary bytes to the RIS parser; assert it never panics.
 use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
-    if let Ok(s) = std::str::from_utf8(data) {
-        let _ = ris::parse(s);
-    }
+    let _ = ris::parse(data);
 });

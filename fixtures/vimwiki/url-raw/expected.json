@@ -1,0 +1,11 @@
+{
+  "description": "Raw URL in running text becomes a link and is not scanned for markup",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a_b_c" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "https://example.com/a_b_c" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " now" } }
+  ]
+}

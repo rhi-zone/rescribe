@@ -1,0 +1,12 @@
+{
+  "description": "Definition lists nest by the length of the marker",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 2 },
+    { "path": "/0/1", "kind": "definition_desc", "children_count": 2 },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/1", "kind": "definition_list", "children_count": 1 },
+    { "path": "/0/1/1/0", "kind": "definition_desc" },
+    { "path": "/0/1/1/0/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

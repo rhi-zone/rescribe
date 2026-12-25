@@ -1,0 +1,7 @@
+{
+  "description": "A reference in a block attribute line is kept as source, unevaluated",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "{lang}", "content": "x" } }
+  ]
+}

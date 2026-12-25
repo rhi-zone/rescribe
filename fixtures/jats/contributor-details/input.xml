@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><article-meta><contrib-group><contrib contrib-type="author" corresp="yes"><contrib-id contrib-id-type="orcid">0000-0001</contrib-id><name><surname>Lovelace</surname><given-names>Ada</given-names><prefix>Dr</prefix><suffix>II</suffix></name><degrees>PhD</degrees><role>Editor</role><email>ada@example.org</email></contrib><contrib><anonymous/></contrib><on-behalf-of>The Society</on-behalf-of></contrib-group><author-notes><corresp>Write to her.</corresp></author-notes></article-meta></front>
+  <body><p>Body.</p></body>
+</article>

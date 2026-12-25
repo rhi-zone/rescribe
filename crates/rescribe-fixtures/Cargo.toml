@@ -85,6 +85,7 @@ zip = { workspace = true }
 rescribe-write-markdown = { workspace = true }
 rescribe-write-commonmark = { workspace = true }
 rescribe-write-gfm = { workspace = true }
+rescribe-write-markdown-strict = { workspace = true }
 
 # Tier D presentation writers (tests/run.rs writer smoke tests)
 rescribe-write-beamer = { workspace = true }

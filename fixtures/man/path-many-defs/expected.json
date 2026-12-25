@@ -1,7 +1,8 @@
 {
-  "description": "Definition list with 200 entries does not panic and produces 200 definition_list items",
+  "description": "200 consecutive .TP paragraphs produce one definition list",
   "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "definition_list" }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "definition_list", "children_count": 400 }
   ]
 }

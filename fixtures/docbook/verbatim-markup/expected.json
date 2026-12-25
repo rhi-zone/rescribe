@@ -1,0 +1,21 @@
+{
+  "description": "a verbatim element's node has its text; if there is markup in it, also its source",
+  "assertions": [
+    {
+      "path": "/0/0",
+      "kind": "code_block",
+      "props": {
+        "content": "$ ls",
+        "docbook:raw": "<screen>$ <userinput>ls</userinput></screen>"
+      }
+    },
+    {
+      "path": "/0/1",
+      "kind": "code_block",
+      "props": {
+        "content": "1 Main St\nAnytown",
+        "docbook:raw": "<address><street>1 Main St</street>\n<city>Anytown</city></address>"
+      }
+    }
+  ]
+}

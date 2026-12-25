@@ -1,0 +1,9 @@
+{
+  "description": "Video, audio and table-of-contents macros are kept as raw AsciiDoc",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "content": "video::a.mp4[]" } },
+    { "path": "/1", "kind": "raw_block", "props": { "content": "audio::b.ogg[]" } },
+    { "path": "/2", "kind": "raw_block", "props": { "content": "toc::[]" } }
+  ]
+}

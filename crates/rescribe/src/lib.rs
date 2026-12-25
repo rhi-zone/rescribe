@@ -211,6 +211,8 @@ pub mod docbook {
     pub use docbook_fmt::rescribe::emit;
     #[cfg(feature = "read-docbook")]
     pub use docbook_fmt::rescribe::parse;
+    #[cfg(feature = "read-docbook")]
+    pub use docbook_fmt::rescribe::parse_bytes;
 }
 
 /// DOCX (Word) format support.
@@ -255,6 +257,8 @@ pub mod endnotexml {
     pub use endnotexml_fmt::rescribe::emit_with_options;
     #[cfg(feature = "read-endnotexml")]
     pub use endnotexml_fmt::rescribe::parse;
+    #[cfg(feature = "read-endnotexml")]
+    pub use endnotexml_fmt::rescribe::parse_bytes;
     #[cfg(feature = "read-endnotexml")]
     pub use endnotexml_fmt::rescribe::parse_with_options;
 }
@@ -364,6 +368,8 @@ pub mod jats {
     pub use jats_fmt::rescribe::emit;
     #[cfg(feature = "read-jats")]
     pub use jats_fmt::rescribe::parse;
+    #[cfg(feature = "read-jats")]
+    pub use jats_fmt::rescribe::parse_bytes;
 }
 
 /// Jira/Confluence markup format support.
@@ -519,6 +525,8 @@ pub mod opml {
     pub use opml_fmt::rescribe::emit;
     #[cfg(feature = "read-opml")]
     pub use opml_fmt::rescribe::parse;
+    #[cfg(feature = "read-opml")]
+    pub use opml_fmt::rescribe::parse_bytes;
 }
 
 /// Org-mode format support.
@@ -676,6 +684,8 @@ pub mod tei {
     pub use tei_fmt::rescribe::emit;
     #[cfg(feature = "read-tei")]
     pub use tei_fmt::rescribe::parse;
+    #[cfg(feature = "read-tei")]
+    pub use tei_fmt::rescribe::parse_bytes;
 }
 
 /// Texinfo (GNU documentation) format support.

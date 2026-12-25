@@ -1,0 +1,6 @@
+{
+  "description": "an attribute with no property of its own is kept under docbook:attr:",
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph", "props": { "docbook:attr:condition": "web", "docbook:role": "intro" } }
+  ]
+}

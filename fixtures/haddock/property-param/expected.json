@@ -1,6 +1,8 @@
 {
-  "description": "@param annotation produces a property node with key 'param' and named parameter",
+  "description": "Haddock has no @param; it is text",
+  "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "property", "props": { "key": "param", "name": "x" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "@param x The input value" } }
   ]
 }

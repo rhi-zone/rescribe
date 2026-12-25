@@ -13,8 +13,7 @@ section for the full evidence; this format's `CC` status there is `U` (unverifie
 construct registry (in design, see `docs/adr/`) checks this list against the format's own
 spec.
 
-Markua is a Markdown dialect designed for writing books (Leanpub). The reference is the
-Markua spec (Peter Armstrong, 2016-2021).
+The reference is the Markua 0.30 specification (https://markua.com).
 
 ## Block constructs
 - [x] paragraph — `paragraph`
@@ -26,15 +25,42 @@ Markua spec (Peter Armstrong, 2016-2021).
 - [x] heading h6 — `heading-h6`
 - [x] unordered list — `list-unordered`
 - [x] ordered list — `list-ordered`
-- [x] nested list — `nested-list`
+- [x] nested list — `list-nested`, `path-nested-lists`
+- [x] several bullet items — `nested-list`
+- [x] loose list — `list-loose`
+- [x] ordered list with a start number — `list-start`
 - [x] definition list — `definition-list`
+- [x] several definitions, several paragraphs in one — `definition-list-multiple`
 - [x] blockquote (> ) — `rare-blockquote`
-- [x] code block (fenced ``` or indented) — `code-block`
+- [x] code block fenced with backticks — `code-block`
+- [x] code block fenced with tildes — `code-block-tildes`
+- [x] indented code block — `code-block-indented`
+- [x] setext heading — `heading-setext`
+- [x] HTML block and comment — `html-raw`
+- [x] footnote definition — `footnote-ref`
+- [x] endnote definition with several paragraphs — `endnote`
+- [x] link definition — `link-reference`
+- [x] attribute list above a block, `{#id}` — `attributes-block`
+- [x] `^` paragraph continuation — `paragraph-continuation`
+- [x] settings block — `settings`
+- [x] directive — `directive`
+- [x] quiz: question, choice, answer, hint — `quiz`
+- [x] `{aside}`, `{blurb}`, `{blockquote}` with attributes — `special-block-braces`
+- [x] several lines of a hint — `quiz-hint-blocks`
+- [x] written answer, several answers — `quiz-written-answer`
+- [x] `{exercise}`, `{answer}` — `exercise`
+- [x] `{book}`, `{course}`, `only` — `book-course`
+- [x] LaTeX and AsciiMath figures — `math-figure`
+- [x] settings as JSON, repeated key — `settings-json`
+- [x] settings after a byte order mark — `settings-byte-order-mark`
+- [x] image, video, audio and code from files as figures — `figure`
 - [x] horizontal rule (--- or ***) — `horizontal-rule`
 - [x] image (![alt](url)) — `image`
 - [x] special block (A> / W> / T> etc.) — `rare-special-block`
 - [x] aside block (A> ) — `special-block-aside`
-- [x] blurb block (B> ) — (covered by rare-special-block)
+- [x] blurb block (B> ) — `special-block-blurb`
+- [x] center block (C> ) — `special-block-center`
+- [x] question block (Q> ) — `special-block-question`
 - [x] warning block (W> ) — `special-block-warning`
 - [x] information block (I> ) — `special-block-information`
 - [x] error block (E> ) — `special-block-error`
@@ -42,6 +68,7 @@ Markua spec (Peter Armstrong, 2016-2021).
 - [x] discussion block (D> ) — `special-block-discussion`
 - [x] exercise block (X> ) — `special-block-exercise`
 - [x] table (GFM pipe table) — `table`
+- [x] column alignment, escaped pipe — `table-alignment`
 - [x] page break ({pagebreak}) — `page-break`
 
 ## Inline constructs
@@ -52,9 +79,23 @@ Markua spec (Peter Armstrong, 2016-2021).
 - [x] link ([text](url)) — `link`
 - [x] subscript (~text~) — `subscript`
 - [x] superscript (^text^) — `superscript`
-- [x] footnote reference (^[text]) — `footnote-ref`
-- [x] index term (i[term]) — `index-term`
-- [x] math inline ($expr$) — `math-inline`
+- [x] superscript of punctuation — `superscript-punctuation`
+- [x] footnote reference ([^label]) — `footnote-ref`
+- [x] endnote reference ([^^label]) — `endnote`
+- [x] index entry (word{i: "entry"}) — `index-term`
+- [x] attribute list on a span, word or element — `attributes-inline`
+- [x] LaTeX and AsciiMath — `math-inline`
+- [x] dollar signs as text — `math-dollar-text`
+- [x] reference links, undefined reference — `link-reference`
+- [x] autolinks — `link-autolink`
+- [x] image title — `image-title`
+- [x] underline (italicize-underlines: false) — `underline`
+- [x] emoji — `emoji`
+- [x] fill-in blank — `blank`
+- [x] dashes and ellipsis — `typography`
+- [x] escapes and character references — `escapes`
+- [x] raw HTML — `html-raw`
+- [x] line break (two spaces), soft break — `line-break-spaces`
 - [x] line break (backslash-newline) — `line-break`
 
 ## Properties
@@ -67,14 +108,21 @@ Markua spec (Peter Armstrong, 2016-2021).
 - [x] link with formatted label — `comp-link-formatted`
 - [x] heading with inline code — `comp-heading-with-code`
 - [x] bullet list immediately followed by a differently-marked (ordered) list — `comp-mixed-list-markers`
+- [x] list item with several kinds of blocks — `comp-list-item-blocks`
+- [x] whole chapter — `oracle`
 
 ## Adversarial
 - [x] empty document — `adv-empty`
 - [x] unclosed special block — `adv-unclosed-special-block`
 - [x] unknown special block type — `adv-unknown-special-block`
 - [x] unmatched inline delimiter — `adv-unmatched-delimiter`
+- [x] unclosed code fence — `adv-unclosed-fence`
+- [x] unclosed brace block — `adv-unclosed-brace-block`
+- [x] malformed attribute list — `adv-malformed-attributes`
 
 ## Pathological
 - [x] document with many chapters — `path-many-chapters`
 - [x] many special blocks of different types — `path-many-special-blocks`
-- [x] deeply nested lists — `path-deeply-nested-lists`
+- [x] many list items — `path-deeply-nested-lists`
+- [x] nested lists — `path-nested-lists`
+- [x] thousands of nested blockquotes — `path-nested-quotes`

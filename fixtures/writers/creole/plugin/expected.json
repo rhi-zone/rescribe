@@ -1,0 +1,4 @@
+{
+  "description": "Raw Creole holding a plug-in is written as is",
+  "output_contains": ["<<toc>>"]
+}

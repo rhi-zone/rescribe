@@ -1,0 +1,9 @@
+{
+  "description": "URLs and email addresses in angle brackets are links",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "https://example.com" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "mailto:me@example.com" } }
+  ]
+}

@@ -1,0 +1,3 @@
+|\2. wide|
+|/2. tall|^. top|
+|~. bottom|

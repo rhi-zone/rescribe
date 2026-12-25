@@ -1,0 +1,8 @@
+{
+  "description": "The hint which preprocessors to run is a comment marked as one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "comment", "props": { "content": "t", "man:hint": true } },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "man", "content": ".TS\nl.\nx\n.TE" } }
+  ]
+}

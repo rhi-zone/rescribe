@@ -1,0 +1,11 @@
+{
+  "description": "an ampersand that starts no complete reference, and a character reference to a character XML forbids, are kept as text, and what follows is still parsed. XML leaves recovery to the parser: this asserts this suite's rule that malformed markup is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0",     "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0",   "kind": "text", "props": { "content": "AT&T &nosuch " } },
+    { "path": "/0/1",   "kind": "strong" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/2",   "kind": "text", "props": { "content": " &#0; c" } }
+  ]
+}

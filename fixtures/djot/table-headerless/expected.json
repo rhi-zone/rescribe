@@ -1,0 +1,9 @@
+{
+  "description": "A leading separator line aligns columns without making a header",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "style:align": "left" } },
+    { "path": "/0/0/1", "kind": "table_cell", "props": { "style:align": "right" } }
+  ]
+}

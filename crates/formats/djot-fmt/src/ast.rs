@@ -1,40 +1,76 @@
 //! AST types for Djot documents.
 
-// Shared with the rest of the `-fmt` crates via `rescribe-format-api` — see
-// that crate's docs for why. The local `Span` shape (`start`/`end`) already
-// matched exactly; it just gained `Copy`/`Eq`/`Hash`. `Diagnostic` gains
-// `severity`/`code` fields nothing in this crate ever populates (its
-// `diagnostics: Vec<Diagnostic>` field is never actually pushed to — parsing
-// is fully infallible here — so there is no construction site to update).
 pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
+/// Attributes from one or more stacked `{...}` specifiers.
+///
+/// `class=` and `id=` keys are folded into `classes` and `id`.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Attr {
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub kv: Vec<(String, String)>,
+    /// `% ... %` comments, with whitespace runs collapsed.
+    pub comments: Vec<String>,
 }
 
 impl Attr {
     pub fn is_empty(&self) -> bool {
-        self.id.is_none() && self.classes.is_empty() && self.kv.is_empty()
+        !self.has_attributes() && self.comments.is_empty()
+    }
+
+    /// Whether anything other than comments is present.
+    pub fn has_attributes(&self) -> bool {
+        self.id.is_some() || !self.classes.is_empty() || !self.kv.is_empty()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.kv
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub(crate) fn set(&mut self, key: String, value: String) {
+        match key.as_str() {
+            "id" => self.id = Some(value),
+            "class" => self
+                .classes
+                .extend(value.split_whitespace().map(str::to_string)),
+            _ => match self.kv.iter_mut().find(|(k, _)| *k == key) {
+                Some(entry) => entry.1 = value,
+                None => self.kv.push((key, value)),
+            },
+        }
+    }
+
+    /// Stack `later` on top: classes accumulate, everything else is overridden.
+    pub(crate) fn merge(&mut self, later: Attr) {
+        if later.id.is_some() {
+            self.id = later.id;
+        }
+        self.classes.extend(later.classes);
+        for (k, v) in later.kv {
+            self.set(k, v);
+        }
+        self.comments.extend(later.comments);
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A document: its top-level blocks in source order.
+///
+/// Footnote and link reference definitions are blocks like any other, because
+/// where they stand is part of the source. [`crate::References`] indexes them.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct DjotDoc {
     pub blocks: Vec<Block>,
-    pub footnotes: Vec<FootnoteDef>,
-    pub link_defs: Vec<LinkDef>,
 }
 
 impl DjotDoc {
     pub fn strip_spans(&self) -> DjotDoc {
-        DjotDoc {
-            blocks: self.blocks.iter().map(|b| b.strip_spans()).collect(),
-            footnotes: self.footnotes.iter().map(|f| f.strip_spans()).collect(),
-            link_defs: self.link_defs.clone(),
-        }
+        let mut doc = self.clone();
+        clear_blocks(&mut doc.blocks);
+        doc
     }
 }
 
@@ -65,28 +101,41 @@ pub enum Block {
     },
     CodeBlock {
         language: Option<String>,
+        /// Every line, including the last, ends in `\n`.
         content: String,
+        fence: Fence,
         attr: Attr,
         span: Span,
     },
     RawBlock {
         format: String,
+        /// Every line, including the last, ends in `\n`.
         content: String,
+        fence: Fence,
         attr: Attr,
         span: Span,
     },
     Div {
+        /// The class written after the fence; classes from a preceding
+        /// attribute line are in `attr`.
         class: Option<String>,
+        /// Length of the opening fence. A closing fence ends every open div
+        /// whose fence is no longer than it, so nested divs differ in this.
+        colons: usize,
         blocks: Vec<Block>,
         attr: Attr,
         span: Span,
     },
     Table {
         caption: Option<Vec<Inline>>,
+        /// Alignments from a separator line that precedes the first row.
+        alignments: Vec<Alignment>,
         rows: Vec<TableRow>,
+        attr: Attr,
         span: Span,
     },
     ThematicBreak {
+        marker: ThematicMarker,
         attr: Attr,
         span: Span,
     },
@@ -95,96 +144,42 @@ pub enum Block {
         attr: Attr,
         span: Span,
     },
+    FootnoteDef(FootnoteDef),
+    LinkDef(LinkDef),
+    /// An attribute line that no block follows directly, typically a comment.
+    Attributes {
+        attr: Attr,
+        span: Span,
+    },
 }
 
-impl Block {
-    pub fn strip_spans(&self) -> Block {
-        match self {
-            Block::Paragraph { inlines, attr, .. } => Block::Paragraph {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::Heading {
-                level,
-                inlines,
-                attr,
-                ..
-            } => Block::Heading {
-                level: *level,
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::Blockquote { blocks, attr, .. } => Block::Blockquote {
-                blocks: blocks.iter().map(|b| b.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::List {
-                kind,
-                items,
-                tight,
-                attr,
-                ..
-            } => Block::List {
-                kind: kind.clone(),
-                items: items.iter().map(|item| item.strip_spans()).collect(),
-                tight: *tight,
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::CodeBlock {
-                language,
-                content,
-                attr,
-                ..
-            } => Block::CodeBlock {
-                language: language.clone(),
-                content: content.clone(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::RawBlock {
-                format,
-                content,
-                attr,
-                ..
-            } => Block::RawBlock {
-                format: format.clone(),
-                content: content.clone(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::Div {
-                class,
-                blocks,
-                attr,
-                ..
-            } => Block::Div {
-                class: class.clone(),
-                blocks: blocks.iter().map(|b| b.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::Table { caption, rows, .. } => Block::Table {
-                caption: caption
-                    .as_ref()
-                    .map(|c| c.iter().map(|i| i.strip_spans()).collect()),
-                rows: rows.iter().map(|r| r.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            Block::ThematicBreak { attr, .. } => Block::ThematicBreak {
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Block::DefinitionList { items, attr, .. } => Block::DefinitionList {
-                items: items.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FenceMarker {
+    Backtick,
+    Tilde,
+}
+
+/// The fence of a code or raw block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fence {
+    pub marker: FenceMarker,
+    pub len: usize,
+}
+
+impl Default for Fence {
+    fn default() -> Self {
+        Fence {
+            marker: FenceMarker::Backtick,
+            len: 3,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThematicMarker {
+    #[default]
+    Star,
+    Dash,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,17 +190,17 @@ pub enum ListKind {
         delimiter: OrderedDelimiter,
         start: u32,
     },
-    Task,
+    Task(BulletStyle),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BulletStyle {
     Dash,
     Star,
     Plus,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderedStyle {
     Decimal,
     LowerAlpha,
@@ -214,7 +209,7 @@ pub enum OrderedStyle {
     UpperRoman,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderedDelimiter {
     Period,
     Paren,
@@ -225,78 +220,121 @@ pub enum OrderedDelimiter {
 pub struct ListItem {
     pub blocks: Vec<Block>,
     pub checked: Option<bool>,
+    /// The number written on the marker of an ordered item, if it is not the
+    /// list's `start` plus the item's index. It has no meaning in Djot.
+    pub number: Option<u32>,
+    /// Whether a blank line that makes the list loose precedes this item.
+    pub blank_before: bool,
+    /// Indices into `blocks` that a blank line making the list loose precedes.
+    ///
+    /// A loose list in which no item records any blank line is written with
+    /// blank lines everywhere they fit.
+    pub blank_lines: Vec<usize>,
     pub span: Span,
-}
-
-impl ListItem {
-    pub fn strip_spans(&self) -> ListItem {
-        ListItem {
-            blocks: self.blocks.iter().map(|b| b.strip_spans()).collect(),
-            checked: self.checked,
-            span: Span::NONE,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DefItem {
     pub term: Vec<Inline>,
+    pub term_attr: Attr,
     pub definitions: Vec<Block>,
     pub span: Span,
-}
-
-impl DefItem {
-    pub fn strip_spans(&self) -> DefItem {
-        DefItem {
-            term: self.term.iter().map(|i| i.strip_spans()).collect(),
-            definitions: self.definitions.iter().map(|b| b.strip_spans()).collect(),
-            span: Span::NONE,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TableRow {
     pub cells: Vec<TableCell>,
-    pub is_header: bool,
+    /// Alignments from the separator line below this row, which makes it a
+    /// header and governs the rows that follow.
+    pub separator: Option<Vec<Alignment>>,
     pub span: Span,
 }
 
 impl TableRow {
-    pub fn strip_spans(&self) -> TableRow {
-        TableRow {
-            cells: self.cells.iter().map(|c| c.strip_spans()).collect(),
-            is_header: self.is_header,
-            span: Span::NONE,
-        }
+    pub fn is_header(&self) -> bool {
+        self.separator.is_some()
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TableCell {
     pub inlines: Vec<Inline>,
+    /// Derived from the governing separator line, which is what gets written.
     pub alignment: Alignment,
     pub span: Span,
 }
 
-impl TableCell {
-    pub fn strip_spans(&self) -> TableCell {
-        TableCell {
-            inlines: self.inlines.iter().map(|i| i.strip_spans()).collect(),
-            alignment: self.alignment.clone(),
-            span: Span::NONE,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Alignment {
     Left,
     Right,
     Center,
+    #[default]
     Default,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuoteKind {
+    Single,
+    Double,
+}
+
+/// Punctuation that Djot replaces with a typographic character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmartPunct {
+    LeftSingleQuote,
+    RightSingleQuote,
+    LeftDoubleQuote,
+    RightDoubleQuote,
+    Ellipsis,
+    EnDash,
+    EmDash,
+}
+
+impl SmartPunct {
+    pub fn as_char(self) -> char {
+        match self {
+            SmartPunct::LeftSingleQuote => '\u{2018}',
+            SmartPunct::RightSingleQuote => '\u{2019}',
+            SmartPunct::LeftDoubleQuote => '\u{201c}',
+            SmartPunct::RightDoubleQuote => '\u{201d}',
+            SmartPunct::Ellipsis => '\u{2026}',
+            SmartPunct::EnDash => '\u{2013}',
+            SmartPunct::EmDash => '\u{2014}',
+        }
+    }
+
+    /// The Djot source, with `{`/`}` direction markers if `braced`.
+    pub fn source(self, braced: bool) -> &'static str {
+        match (self, braced) {
+            (SmartPunct::LeftSingleQuote, _) => "{'",
+            (SmartPunct::RightSingleQuote, false) => "'",
+            (SmartPunct::RightSingleQuote, true) => "'}",
+            (SmartPunct::LeftDoubleQuote, false) => "\"",
+            (SmartPunct::LeftDoubleQuote, true) => "{\"",
+            (SmartPunct::RightDoubleQuote, _) => "\"}",
+            (SmartPunct::Ellipsis, _) => "...",
+            (SmartPunct::EnDash, _) => "--",
+            (SmartPunct::EmDash, _) => "---",
+        }
+    }
+}
+
+/// Where a link or image points.
+///
+/// Whether a reference is defined is not a syntactic matter in Djot, so
+/// references stay as written; [`crate::References::resolve`] looks them up.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkTarget {
+    /// `[text](url)`
+    Url(String),
+    /// `[text][label]`
+    Reference(String),
+    /// `[label][]`; holds the plain text of the link content.
+    Collapsed(String),
+}
+
+/// `braced` fields record the `{_..._}` spelling of a delimiter pair.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
     Text {
@@ -309,13 +347,24 @@ pub enum Inline {
     HardBreak {
         span: Span,
     },
+    NonBreakingSpace {
+        span: Span,
+    },
+    /// Quote marks appear here only when they have no partner.
+    SmartPunct {
+        kind: SmartPunct,
+        braced: bool,
+        span: Span,
+    },
     Emphasis {
         inlines: Vec<Inline>,
+        braced: bool,
         attr: Attr,
         span: Span,
     },
     Strong {
         inlines: Vec<Inline>,
+        braced: bool,
         attr: Attr,
         span: Span,
     },
@@ -336,11 +385,20 @@ pub enum Inline {
     },
     Subscript {
         inlines: Vec<Inline>,
+        braced: bool,
         attr: Attr,
         span: Span,
     },
     Superscript {
         inlines: Vec<Inline>,
+        braced: bool,
+        attr: Attr,
+        span: Span,
+    },
+    Quoted {
+        kind: QuoteKind,
+        inlines: Vec<Inline>,
+        braced: bool,
         attr: Attr,
         span: Span,
     },
@@ -351,184 +409,163 @@ pub enum Inline {
     },
     MathInline {
         content: String,
+        attr: Attr,
         span: Span,
     },
     MathDisplay {
         content: String,
+        attr: Attr,
         span: Span,
     },
     RawInline {
         format: String,
         content: String,
+        attr: Attr,
         span: Span,
     },
     Link {
         inlines: Vec<Inline>,
-        url: String,
-        title: Option<String>,
+        target: LinkTarget,
         attr: Attr,
         span: Span,
     },
     Image {
         inlines: Vec<Inline>,
-        url: String,
-        title: Option<String>,
+        target: LinkTarget,
         attr: Attr,
         span: Span,
     },
     Span {
         inlines: Vec<Inline>,
+        /// `word{.a}` rather than `[word]{.a}`.
+        bare: bool,
         attr: Attr,
         span: Span,
     },
     FootnoteRef {
         label: String,
+        attr: Attr,
         span: Span,
     },
     Symbol {
         name: String,
+        attr: Attr,
         span: Span,
     },
     Autolink {
         url: String,
         is_email: bool,
+        attr: Attr,
         span: Span,
     },
-}
-
-impl Inline {
-    pub fn strip_spans(&self) -> Inline {
-        match self {
-            Inline::Text { content, .. } => Inline::Text {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Inline::SoftBreak { .. } => Inline::SoftBreak { span: Span::NONE },
-            Inline::HardBreak { .. } => Inline::HardBreak { span: Span::NONE },
-            Inline::Emphasis { inlines, attr, .. } => Inline::Emphasis {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Strong { inlines, attr, .. } => Inline::Strong {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Delete { inlines, attr, .. } => Inline::Delete {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Insert { inlines, attr, .. } => Inline::Insert {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Highlight { inlines, attr, .. } => Inline::Highlight {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Subscript { inlines, attr, .. } => Inline::Subscript {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Superscript { inlines, attr, .. } => Inline::Superscript {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Verbatim { content, attr, .. } => Inline::Verbatim {
-                content: content.clone(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::MathInline { content, .. } => Inline::MathInline {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Inline::MathDisplay { content, .. } => Inline::MathDisplay {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Inline::RawInline {
-                format, content, ..
-            } => Inline::RawInline {
-                format: format.clone(),
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Inline::Link {
-                inlines,
-                url,
-                title,
-                attr,
-                ..
-            } => Inline::Link {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                url: url.clone(),
-                title: title.clone(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Image {
-                inlines,
-                url,
-                title,
-                attr,
-                ..
-            } => Inline::Image {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                url: url.clone(),
-                title: title.clone(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::Span { inlines, attr, .. } => Inline::Span {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                attr: attr.clone(),
-                span: Span::NONE,
-            },
-            Inline::FootnoteRef { label, .. } => Inline::FootnoteRef {
-                label: label.clone(),
-                span: Span::NONE,
-            },
-            Inline::Symbol { name, .. } => Inline::Symbol {
-                name: name.clone(),
-                span: Span::NONE,
-            },
-            Inline::Autolink { url, is_email, .. } => Inline::Autolink {
-                url: url.clone(),
-                is_email: *is_email,
-                span: Span::NONE,
-            },
-        }
-    }
+    /// An attribute specifier attached to nothing, typically a comment.
+    Attributes {
+        attr: Attr,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FootnoteDef {
     pub label: String,
     pub blocks: Vec<Block>,
+    pub attr: Attr,
     pub span: Span,
-}
-
-impl FootnoteDef {
-    pub fn strip_spans(&self) -> FootnoteDef {
-        FootnoteDef {
-            label: self.label.clone(),
-            blocks: self.blocks.iter().map(|b| b.strip_spans()).collect(),
-            span: Span::NONE,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkDef {
     pub label: String,
     pub url: String,
-    pub title: Option<String>,
     pub attr: Attr,
+    pub span: Span,
+}
+
+fn clear_blocks(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Paragraph { inlines, span, .. } | Block::Heading { inlines, span, .. } => {
+                clear_inlines(inlines);
+                *span = Span::NONE;
+            }
+            Block::Blockquote { blocks, span, .. }
+            | Block::Div { blocks, span, .. }
+            | Block::FootnoteDef(FootnoteDef { blocks, span, .. }) => {
+                clear_blocks(blocks);
+                *span = Span::NONE;
+            }
+            Block::List { items, span, .. } => {
+                for item in items {
+                    clear_blocks(&mut item.blocks);
+                    item.span = Span::NONE;
+                }
+                *span = Span::NONE;
+            }
+            Block::Table {
+                caption,
+                rows,
+                span,
+                ..
+            } => {
+                if let Some(caption) = caption {
+                    clear_inlines(caption);
+                }
+                for row in rows {
+                    for cell in &mut row.cells {
+                        clear_inlines(&mut cell.inlines);
+                        cell.span = Span::NONE;
+                    }
+                    row.span = Span::NONE;
+                }
+                *span = Span::NONE;
+            }
+            Block::DefinitionList { items, span, .. } => {
+                for item in items {
+                    clear_inlines(&mut item.term);
+                    clear_blocks(&mut item.definitions);
+                    item.span = Span::NONE;
+                }
+                *span = Span::NONE;
+            }
+            Block::CodeBlock { span, .. }
+            | Block::RawBlock { span, .. }
+            | Block::ThematicBreak { span, .. }
+            | Block::LinkDef(LinkDef { span, .. })
+            | Block::Attributes { span, .. } => *span = Span::NONE,
+        }
+    }
+}
+
+fn clear_inlines(inlines: &mut [Inline]) {
+    for inline in inlines {
+        match inline {
+            Inline::Emphasis { inlines, span, .. }
+            | Inline::Strong { inlines, span, .. }
+            | Inline::Delete { inlines, span, .. }
+            | Inline::Insert { inlines, span, .. }
+            | Inline::Highlight { inlines, span, .. }
+            | Inline::Subscript { inlines, span, .. }
+            | Inline::Superscript { inlines, span, .. }
+            | Inline::Quoted { inlines, span, .. }
+            | Inline::Link { inlines, span, .. }
+            | Inline::Image { inlines, span, .. }
+            | Inline::Span { inlines, span, .. } => {
+                clear_inlines(inlines);
+                *span = Span::NONE;
+            }
+            Inline::Text { span, .. }
+            | Inline::SoftBreak { span }
+            | Inline::HardBreak { span }
+            | Inline::NonBreakingSpace { span }
+            | Inline::SmartPunct { span, .. }
+            | Inline::Verbatim { span, .. }
+            | Inline::MathInline { span, .. }
+            | Inline::MathDisplay { span, .. }
+            | Inline::RawInline { span, .. }
+            | Inline::FootnoteRef { span, .. }
+            | Inline::Symbol { span, .. }
+            | Inline::Autolink { span, .. }
+            | Inline::Attributes { span, .. } => *span = Span::NONE,
+        }
+    }
 }

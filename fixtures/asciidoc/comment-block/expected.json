@@ -1,5 +1,7 @@
 {
-  "description": "Comment block delimited by //// produces no output nodes",
+  "description": "A comment block becomes a comment node",
   "category": "happy",
-  "assertions": []
+  "assertions": [
+    { "path": "/0", "kind": "comment", "props": { "content": "This comment is ignored." } }
+  ]
 }

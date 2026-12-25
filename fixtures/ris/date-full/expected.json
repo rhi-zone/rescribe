@@ -1,0 +1,8 @@
+{
+  "description": "PY has the year and DA completes it to the full date",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "date": { "year": 2020, "month": 3, "day": 15 }, "ris:date": "2020", "ris:full-date": "2020/03/15" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "title", "ris:field": "TI" }, "children_count": 1 }
+  ]
+}

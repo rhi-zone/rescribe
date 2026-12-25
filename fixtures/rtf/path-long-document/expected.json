@@ -1,0 +1,8 @@
+{
+  "description": "Many paragraphs",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/", "kind": "document", "children_count": 3000 },
+    { "path": "/2999/0", "kind": "text", "props": { "content": "p3000" } }
+  ]
+}

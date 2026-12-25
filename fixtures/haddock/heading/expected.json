@@ -1,7 +1,8 @@
 {
-  "description": "= Heading = syntax becomes a heading node with level 1",
+  "description": "= starts a level 1 heading; Haddock has no closing =, so it belongs to the title",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",   "kind": "heading", "props": { "level": 1 } },
-    { "path": "/0/0", "kind": "text", "props": { "content": "Heading" } }
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Heading =" } }
   ]
 }

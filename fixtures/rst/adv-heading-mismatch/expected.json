@@ -1,5 +1,14 @@
 {
-  "description": "Overline/underline length mismatch in heading decorations is handled gracefully without panic",
+  "description": "Lines that look like a title, but whose overline and underline differ in length, are kept as text",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 4 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "Title" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Some paragraph text." } },
+    { "path": "/2/2", "kind": "text", "props": { "content": "Another" } },
+    { "path": "/3", "kind": "paragraph" },
+    { "path": "/3/0", "kind": "text", "props": { "content": "More text here." } }
+  ]
 }

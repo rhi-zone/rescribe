@@ -1,0 +1,4 @@
+{| class="wikitable"
+|- style="x"
+| colspan="2" | a
+|}

@@ -1,0 +1,1 @@
+image::a.png[A photo,100,50]

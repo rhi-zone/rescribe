@@ -1,0 +1,8 @@
+{
+  "description": "Letters that do not form a roman numeral are not a list marker",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Comment block (###.) is kept, apart from the text",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "textile:comment", "props": { "content": "Not shown." } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

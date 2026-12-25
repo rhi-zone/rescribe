@@ -1,0 +1,10 @@
+{
+  "description": "Inline parameters at the start of a line apply to the text after them",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "red", "xwiki:params": "style=\"color:red\"" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "red" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " b" } }
+  ]
+}

@@ -1,4 +1,4 @@
 {
-  "description": "Inline code emits wrapped in [code]...[/code]",
-  "output_contains": ["[code]x = 1[/code]"]
+  "description": "Inline code emits wrapped in [icode]...[/icode]; [code] is a block",
+  "output_contains": ["[icode]x = 1[/icode]"]
 }

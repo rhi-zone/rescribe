@@ -1,0 +1,10 @@
+{
+  "description": "Numbered headings, and one that restarts the numbers",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1, "tikiwiki:numbering": "numbered" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/1", "kind": "heading", "props": { "tikiwiki:numbering": "restart" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "Two" } }
+  ]
+}

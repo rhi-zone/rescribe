@@ -1,0 +1,11 @@
+{
+  "description": "Inlinetasks exist only when the org-inlinetask library is loaded; by default 15 stars are a heading of level 15",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "heading", "props": { "level": 15, "org:todo": "TODO" } },
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/2", "kind": "heading", "props": { "level": 15 } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "END" } }
+  ]
+}

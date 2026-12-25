@@ -1,0 +1,9 @@
+{
+  "description": "An indented line continues a metadata value, even if it has a colon",
+  "category": "happy",
+  "metadata": {"Note":"first\nsecond: third"},
+  "assertions": [
+    {"path":"","kind":"document","children_count":1},
+    {"path":"/0","kind":"paragraph"}
+  ]
+}

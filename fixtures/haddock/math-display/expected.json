@@ -1,0 +1,7 @@
+{
+  "description": "TeX between \\[ and \\] is display math and may have several lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "math_display", "props": { "math:source": "x\ny" } }
+  ]
+}

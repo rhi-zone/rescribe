@@ -1,0 +1,7 @@
+{
+  "description": "A table with two headers is kept as source",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "typst", "content": "#table(table.header([A]), table.header([B]), [C])" } }
+  ]
+}

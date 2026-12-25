@@ -1,0 +1,9 @@
+{
+  "description": "An equation in a heading",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "children_count": 2, "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Area " } },
+    { "path": "/0/1", "kind": "math_inline", "props": { "math:source": "r^2" } }
+  ]
+}

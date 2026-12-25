@@ -1,0 +1,4 @@
+{
+  "description": "Superscript emits as ^^text^^",
+  "output_contains": ["a^^b^^"]
+}

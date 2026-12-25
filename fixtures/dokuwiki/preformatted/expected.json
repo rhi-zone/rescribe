@@ -1,0 +1,8 @@
+{
+  "description": "Lines indented by two spaces are a code block without the indentation",
+  "category": "happy",
+  "assertions": [
+    { "path": "/", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "indented **code**\n  more", "dokuwiki:tag": "indent" } }
+  ]
+}

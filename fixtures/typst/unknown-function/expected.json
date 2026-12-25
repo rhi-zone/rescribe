@@ -1,0 +1,9 @@
+{
+  "description": "A call of an unknown function keeps its name and content",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "typst:call": "foo" } },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "bar" } }
+  ]
+}

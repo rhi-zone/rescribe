@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <urls>
+        <related-urls>
+          <url><style face="underline">https://a.example/</style><x>b</x></url>
+        </related-urls>
+      </urls>
+      <titles>
+        <title></title>
+      </titles>
+    </record>
+  </records>
+</xml>

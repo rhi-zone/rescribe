@@ -1,0 +1,7 @@
+{
+  "description": "An attribute value continues on the next line after a backslash",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "first second" } }
+  ]
+}

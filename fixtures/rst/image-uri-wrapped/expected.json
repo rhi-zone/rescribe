@@ -1,0 +1,7 @@
+{
+  "description": "Whitespace in an image URI is removed",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "image", "props": { "url": "long/path.png" } }
+  ]
+}

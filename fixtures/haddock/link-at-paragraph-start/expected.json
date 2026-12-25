@@ -1,0 +1,9 @@
+{
+  "description": "A paragraph starting with a Markdown link is not a definition list",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "url" } }
+  ]
+}

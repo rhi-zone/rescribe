@@ -1,0 +1,7 @@
+{
+  "description": "Image with alt text and a title",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "palm.jpg", "alt": "Palm trees", "title": "The caption" } }
+  ]
+}

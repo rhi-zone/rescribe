@@ -1,0 +1,8 @@
+{
+  "description": "Spacing, tab stops and borders are kept, modifiers with what they modify",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "rtf:para-props": "\\sb120\\tqr\\tldot\\tx9000\\brdrt\\brdrs\\brdrw10" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a\tb" } }
+  ]
+}

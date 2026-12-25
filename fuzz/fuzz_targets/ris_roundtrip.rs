@@ -1,82 +1,53 @@
 #![no_main]
 //! RIS roundtrip fuzz target.
 //!
-//! Generates an arbitrary RisDoc, emits it to RIS text, parses it back,
-//! strips spans, and asserts the result is equal to the original.
-//!
 //! Direction: arbitrary RisDoc → emit → parse → strip_spans → assert equal
 //!
-//! Constraints:
-//! - Tags must be exactly 2 uppercase ASCII chars (the RIS format requirement)
-//! - Values must not contain newlines (each field is one line)
-//! - Entry type must not contain newlines
+//! Values are single lines: blank lines at the end of a value and continuation
+//! lines that look like tags are not representable.
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use ris::{RisDoc, RisEntry, Span};
-use std::collections::HashMap;
+use ris::{LineEnding, RisDoc, RisEntry};
 
-/// A small set of valid 2-char RIS tags.
-static VALID_TAGS: &[&str] = &[
-    "TI", "AU", "AB", "PY", "JO", "VL", "IS", "SP", "EP", "DO", "UR", "KW", "PB", "CY",
+static TAGS: &[&str] = &[
+    "TI", "AU", "AB", "PY", "JO", "VL", "IS", "SP", "EP", "DO", "UR", "KW", "PB", "CY", "Q9",
 ];
-
-#[derive(Arbitrary, Debug)]
-struct FuzzField {
-    tag_idx: u8,
-    value: String,
-}
+static TYPES: &[&str] = &[
+    "JOUR", "BOOK", "CHAP", "CONF", "THES", "RPRT", "ELEC", "NEWS", "PAMP", "",
+];
 
 #[derive(Arbitrary, Debug)]
 struct FuzzEntry {
-    ty_idx: u8,
-    fields: Vec<FuzzField>,
+    entry_type: u8,
+    fields: Vec<(u8, String)>,
 }
 
-fn sanitise_value(s: &str) -> String {
-    // Strip newlines and null bytes; trim whitespace (parser trims values)
-    s.chars()
-        .filter(|c| !matches!(*c, '\x00' | '\n' | '\r'))
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-/// Known RIS entry types.
-static RIS_TYPES: &[&str] = &[
-    "JOUR", "BOOK", "CHAP", "CONF", "THES", "RPRT", "ELEC", "NEWS", "PAMP",
-];
-
-fuzz_target!(|entries: Vec<FuzzEntry>| {
-    let mut doc_entries = Vec::new();
-
-    for fe in &entries {
-        let entry_type = RIS_TYPES[(fe.ty_idx as usize) % RIS_TYPES.len()];
-        let mut entry = RisEntry::new(entry_type);
-        let mut fields: HashMap<String, Vec<String>> = HashMap::new();
-
-        for ff in &fe.fields {
-            let tag = VALID_TAGS[(ff.tag_idx as usize) % VALID_TAGS.len()];
-            let value = sanitise_value(&ff.value);
-            if value.is_empty() {
-                continue;
-            }
-            fields.entry(tag.to_string()).or_default().push(value);
+fuzz_target!(|input: (bool, u8, Vec<FuzzEntry>)| {
+    let (bom, line_ending, entries) = input;
+    let mut doc = RisDoc {
+        bom,
+        line_ending: match line_ending % 3 {
+            0 => LineEnding::Lf,
+            1 => LineEnding::CrLf,
+            _ => LineEnding::Cr,
+        },
+        ..RisDoc::default()
+    };
+    for fuzz_entry in entries {
+        let mut entry = RisEntry::new(TYPES[usize::from(fuzz_entry.entry_type) % TYPES.len()]);
+        for (tag, value) in fuzz_entry.fields {
+            let tag = TAGS[usize::from(tag) % TAGS.len()];
+            entry.add_field(tag, &value.replace(['\r', '\n'], " "));
         }
-        entry.fields = fields;
-        doc_entries.push(entry);
+        doc.entries.push(entry);
     }
-
-    let mut doc = RisDoc { entries: doc_entries, span: Span::NONE };
-    let ris_text = ris::emit(&doc);
-
-    let (mut parsed, _diags) = ris::parse(&ris_text);
-    parsed.strip_spans();
-    doc.strip_spans();
-
-    assert_eq!(
-        doc,
-        parsed,
-        "RIS roundtrip mismatch\n  emitted:\n{ris_text}"
-    );
+    // The line ending is taken from the first line, which an empty document
+    // does not have.
+    if doc.entries.is_empty() {
+        doc.line_ending = LineEnding::Lf;
+    }
+    let text = ris::emit(&doc);
+    let parsed = ris::parse(&text).0.strip_spans();
+    assert_eq!(doc, parsed, "emitted: {text:?}");
 });

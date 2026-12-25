@@ -1,0 +1,4 @@
+{
+  "description": "A list in a footnote stays a list",
+  "output_contains": ["a((x\n  * one\n))"]
+}

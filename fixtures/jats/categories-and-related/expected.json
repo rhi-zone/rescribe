@@ -1,0 +1,12 @@
+{
+  "description": "categories and links to related work, as flat metadata",
+  "metadata": {
+    "article-categories": "Biology Cells Growth",
+    "product": "A Book",
+    "related-article": "Part B",
+    "related-object": "Data",
+    "self-uri": "HTML",
+    "supplement": "S1"
+  },
+  "assertions": []
+}

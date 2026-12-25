@@ -1,0 +1,7 @@
+{
+  "description": "An image keeps its path, alternative text and other arguments",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "image", "props": { "url": "img/a b.png", "alt": "A cat", "typst:args": "width: 50%" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Options can start with a plus sign",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "props": { "rst:option-list": true }, "children_count": 4 },
+    { "path": "/0/0/0", "kind": "code", "props": { "content": "+a" } },
+    { "path": "/0/2/0", "kind": "code", "props": { "content": "-b" } }
+  ]
+}

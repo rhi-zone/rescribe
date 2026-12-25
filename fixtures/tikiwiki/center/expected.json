@@ -1,0 +1,8 @@
+{
+  "description": "Centered text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:align": "center" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

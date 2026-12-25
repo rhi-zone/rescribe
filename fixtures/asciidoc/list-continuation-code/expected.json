@@ -1,0 +1,8 @@
+{
+  "description": "A listing attached to a list item",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "code" } }
+  ]
+}

@@ -1,5 +1,8 @@
 {
-  "description": "Unclosed {code} block does not crash the parser",
+  "description": "An unclosed {code} runs to the end of the input. Implementations differ; this is the choice of this suite, which loses no text and does not read code as markup",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "content": "This code block is never closed." } }
+  ]
 }

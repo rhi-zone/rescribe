@@ -1,41 +1,52 @@
-//! Streaming event iterator over a parsed `JiraDoc`.
+//! Events, and the pull iterator over them.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 use crate::ast::*;
+use crate::batch::Feeder;
+use crate::block::{self, Machine, Window};
+use crate::inline::Phrase;
+use crate::sink::{Construct, Sink};
 
-/// A streaming event from a Jira wiki markup document.
-#[derive(Debug, PartialEq)]
+/// An event of a Jira document. `Start*`/`End*` pairs nest properly. Paragraphs, headings and
+/// quote lines contain inline events; items, cells, quotes and panels contain block events.
+///
+/// The variants mirror [`Block`] and [`Inline`]; see those for what each stands for.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
     StartParagraph,
     EndParagraph,
     StartHeading {
         level: u8,
     },
     EndHeading,
-    StartBlockquote,
+    StartQuoteLine,
+    EndQuoteLine,
+    StartBlockquote {
+        params: Vec<Param>,
+    },
     EndBlockquote,
     StartPanel {
         title: Option<String>,
+        params: Vec<Param>,
     },
     EndPanel,
     StartList {
-        ordered: bool,
+        marker: ListMarker,
     },
     EndList,
     StartListItem,
     EndListItem,
-    /// Leaf: a fenced code block.
     CodeBlock {
         language: Option<String>,
+        params: Vec<Param>,
         content: Cow<'a, str>,
     },
-    /// Leaf: a noformat/preformatted block.
     Noformat {
+        params: Vec<Param>,
         content: Cow<'a, str>,
     },
-    /// Leaf: a horizontal rule (`----`).
     HorizontalRule,
     StartTable,
     EndTable,
@@ -46,7 +57,6 @@ pub enum Event<'a> {
     },
     EndTableCell,
 
-    // ── Inline events ─────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
     StartBold,
     EndBold,
@@ -60,55 +70,71 @@ pub enum Event<'a> {
     EndSuperscript,
     StartSubscript,
     EndSubscript,
-    /// Leaf: inline code span.
+    StartCitation,
+    EndCitation,
     InlineCode(Cow<'a, str>),
     StartLink {
-        url: String,
+        url: Cow<'a, str>,
+        title: Option<Cow<'a, str>>,
+        form: LinkForm,
     },
     EndLink,
-    /// Leaf: standalone image.
-    InlineImage {
-        url: String,
-        alt: Option<String>,
-    },
     StartColorSpan {
-        color: String,
+        color: Cow<'a, str>,
     },
     EndColorSpan,
-    /// Leaf: @mention.
+    InlineImage {
+        url: Cow<'a, str>,
+        attributes: Vec<Param>,
+    },
     Mention(Cow<'a, str>),
+    Anchor(Cow<'a, str>),
+    LineBreak,
+    Newline,
+    EnDash,
+    EmDash,
+    Emoticon(Cow<'a, str>),
+    Entity(Cow<'a, str>),
+    Macro(Cow<'a, str>),
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that borrows nothing.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event.
+fn own(c: Cow<'_, str>) -> Cow<'static, str> {
+    Cow::Owned(c.into_owned())
+}
+
+impl Event<'_> {
     pub fn into_owned(self) -> OwnedEvent {
         match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
-            Event::CodeBlock { language, content } => Event::CodeBlock {
-                language,
-                content: Cow::Owned(content.into_owned()),
-            },
-            Event::Noformat { content } => Event::Noformat {
-                content: Cow::Owned(content.into_owned()),
-            },
-            Event::Mention(cow) => Event::Mention(Cow::Owned(cow.into_owned())),
-            // All other variants contain only owned fields or no data.
             Event::StartParagraph => Event::StartParagraph,
             Event::EndParagraph => Event::EndParagraph,
             Event::StartHeading { level } => Event::StartHeading { level },
             Event::EndHeading => Event::EndHeading,
-            Event::StartBlockquote => Event::StartBlockquote,
+            Event::StartQuoteLine => Event::StartQuoteLine,
+            Event::EndQuoteLine => Event::EndQuoteLine,
+            Event::StartBlockquote { params } => Event::StartBlockquote { params },
             Event::EndBlockquote => Event::EndBlockquote,
-            Event::StartPanel { title } => Event::StartPanel { title },
+            Event::StartPanel { title, params } => Event::StartPanel { title, params },
             Event::EndPanel => Event::EndPanel,
-            Event::StartList { ordered } => Event::StartList { ordered },
+            Event::StartList { marker } => Event::StartList { marker },
             Event::EndList => Event::EndList,
             Event::StartListItem => Event::StartListItem,
             Event::EndListItem => Event::EndListItem,
+            Event::CodeBlock {
+                language,
+                params,
+                content,
+            } => Event::CodeBlock {
+                language,
+                params,
+                content: own(content),
+            },
+            Event::Noformat { params, content } => Event::Noformat {
+                params,
+                content: own(content),
+            },
             Event::HorizontalRule => Event::HorizontalRule,
             Event::StartTable => Event::StartTable,
             Event::EndTable => Event::EndTable,
@@ -116,6 +142,7 @@ impl<'a> Event<'a> {
             Event::EndTableRow => Event::EndTableRow,
             Event::StartTableCell { is_header } => Event::StartTableCell { is_header },
             Event::EndTableCell => Event::EndTableCell,
+            Event::Text(s) => Event::Text(own(s)),
             Event::StartBold => Event::StartBold,
             Event::EndBold => Event::EndBold,
             Event::StartItalic => Event::StartItalic,
@@ -128,298 +155,327 @@ impl<'a> Event<'a> {
             Event::EndSuperscript => Event::EndSuperscript,
             Event::StartSubscript => Event::StartSubscript,
             Event::EndSubscript => Event::EndSubscript,
-            Event::StartLink { url } => Event::StartLink { url },
+            Event::StartCitation => Event::StartCitation,
+            Event::EndCitation => Event::EndCitation,
+            Event::InlineCode(s) => Event::InlineCode(own(s)),
+            Event::StartLink { url, title, form } => Event::StartLink {
+                url: own(url),
+                title: title.map(own),
+                form,
+            },
             Event::EndLink => Event::EndLink,
-            Event::InlineImage { url, alt } => Event::InlineImage { url, alt },
-            Event::StartColorSpan { color } => Event::StartColorSpan { color },
+            Event::StartColorSpan { color } => Event::StartColorSpan { color: own(color) },
             Event::EndColorSpan => Event::EndColorSpan,
+            Event::InlineImage { url, attributes } => Event::InlineImage {
+                url: own(url),
+                attributes,
+            },
+            Event::Mention(s) => Event::Mention(own(s)),
+            Event::Anchor(s) => Event::Anchor(own(s)),
+            Event::LineBreak => Event::LineBreak,
+            Event::Newline => Event::Newline,
+            Event::EnDash => Event::EnDash,
+            Event::EmDash => Event::EmDash,
+            Event::Emoticon(s) => Event::Emoticon(own(s)),
+            Event::Entity(s) => Event::Entity(own(s)),
+            Event::Macro(s) => Event::Macro(own(s)),
         }
     }
 }
 
-/// Parse `input` and return a streaming iterator of events.
-pub fn events_str(input: &str) -> EagerEventIter {
-    let (doc, _) = crate::parse::parse_str(input);
-    let mut evs = Vec::new();
-    emit_doc_events(&doc, &mut evs);
-    EagerEventIter {
-        events: evs,
-        pos: 0,
+/// Receives events with their spans. That of an `End*` event covers the whole construct; that of
+/// a `Start*` event is empty, since the end isn't known yet.
+pub(crate) trait EventSink<'s> {
+    fn event(&mut self, event: Event<'s>, span: Span);
+}
+
+/// Turns what the parser reports into events.
+pub(crate) struct ToEvents<S>(pub S);
+
+impl<'s, S: EventSink<'s>> ToEvents<S> {
+    fn start(&mut self, event: Event<'s>, at: usize) {
+        self.0.event(event, Span::new(at, at));
     }
 }
 
-/// Eager event iterator (events pre-computed from AST).
-pub struct EagerEventIter {
-    events: Vec<OwnedEvent>,
-    pos: usize,
+impl<'s, S: EventSink<'s>> Sink<'s> for ToEvents<S> {
+    fn start_paragraph(&mut self, at: usize) {
+        self.start(Event::StartParagraph, at);
+    }
+
+    fn start_heading(&mut self, level: u8, at: usize) {
+        self.start(Event::StartHeading { level }, at);
+    }
+
+    fn start_quote_line(&mut self, at: usize) {
+        self.start(Event::StartQuoteLine, at);
+    }
+
+    fn start_quote(&mut self, params: Vec<Param>, at: usize) {
+        self.start(Event::StartBlockquote { params }, at);
+    }
+
+    fn start_panel(&mut self, title: Option<String>, params: Vec<Param>, at: usize) {
+        self.start(Event::StartPanel { title, params }, at);
+    }
+
+    fn start_list(&mut self, marker: ListMarker, at: usize) {
+        self.start(Event::StartList { marker }, at);
+    }
+
+    fn start_item(&mut self, at: usize) {
+        self.start(Event::StartListItem, at);
+    }
+
+    fn start_table(&mut self, at: usize) {
+        self.start(Event::StartTable, at);
+    }
+
+    fn start_row(&mut self, at: usize) {
+        self.start(Event::StartTableRow, at);
+    }
+
+    fn start_cell(&mut self, is_header: bool, at: usize) {
+        self.start(Event::StartTableCell { is_header }, at);
+    }
+
+    fn start_phrase(&mut self, phrase: Phrase, at: usize) {
+        let event = match phrase {
+            Phrase::Bold => Event::StartBold,
+            Phrase::Italic => Event::StartItalic,
+            Phrase::Underline => Event::StartUnderline,
+            Phrase::Strikethrough => Event::StartStrikethrough,
+            Phrase::Superscript => Event::StartSuperscript,
+            Phrase::Subscript => Event::StartSubscript,
+            Phrase::Citation => Event::StartCitation,
+        };
+        self.start(event, at);
+    }
+
+    fn start_link(
+        &mut self,
+        url: Cow<'s, str>,
+        title: Option<Cow<'s, str>>,
+        form: LinkForm,
+        at: usize,
+    ) {
+        self.start(Event::StartLink { url, title, form }, at);
+    }
+
+    fn start_color(&mut self, color: Cow<'s, str>, at: usize) {
+        self.start(Event::StartColorSpan { color }, at);
+    }
+
+    fn end(&mut self, construct: Construct, span: Span) {
+        let event = match construct {
+            Construct::Paragraph => Event::EndParagraph,
+            Construct::Heading => Event::EndHeading,
+            Construct::QuoteLine => Event::EndQuoteLine,
+            Construct::Quote => Event::EndBlockquote,
+            Construct::Panel => Event::EndPanel,
+            Construct::List => Event::EndList,
+            Construct::Item => Event::EndListItem,
+            Construct::Table => Event::EndTable,
+            Construct::Row => Event::EndTableRow,
+            Construct::Cell => Event::EndTableCell,
+            Construct::Phrase(Phrase::Bold) => Event::EndBold,
+            Construct::Phrase(Phrase::Italic) => Event::EndItalic,
+            Construct::Phrase(Phrase::Underline) => Event::EndUnderline,
+            Construct::Phrase(Phrase::Strikethrough) => Event::EndStrikethrough,
+            Construct::Phrase(Phrase::Superscript) => Event::EndSuperscript,
+            Construct::Phrase(Phrase::Subscript) => Event::EndSubscript,
+            Construct::Phrase(Phrase::Citation) => Event::EndCitation,
+            Construct::Link => Event::EndLink,
+            Construct::Color => Event::EndColorSpan,
+        };
+        self.0.event(event, span);
+    }
+
+    fn code_block(
+        &mut self,
+        language: Option<String>,
+        params: Vec<Param>,
+        content: &'s str,
+        span: Span,
+    ) {
+        let event = Event::CodeBlock {
+            language,
+            params,
+            content: Cow::Borrowed(content),
+        };
+        self.0.event(event, span);
+    }
+
+    fn noformat(&mut self, params: Vec<Param>, content: &'s str, span: Span) {
+        let content = Cow::Borrowed(content);
+        self.0.event(Event::Noformat { params, content }, span);
+    }
+
+    fn rule(&mut self, span: Span) {
+        self.0.event(Event::HorizontalRule, span);
+    }
+
+    fn text(&mut self, text: Cow<'s, str>, span: Span) {
+        self.0.event(Event::Text(text), span);
+    }
+
+    fn code(&mut self, content: Cow<'s, str>, span: Span) {
+        self.0.event(Event::InlineCode(content), span);
+    }
+
+    fn image(&mut self, url: Cow<'s, str>, attributes: Vec<Param>, span: Span) {
+        self.0.event(Event::InlineImage { url, attributes }, span);
+    }
+
+    fn mention(&mut self, name: Cow<'s, str>, span: Span) {
+        self.0.event(Event::Mention(name), span);
+    }
+
+    fn anchor(&mut self, name: Cow<'s, str>, span: Span) {
+        self.0.event(Event::Anchor(name), span);
+    }
+
+    fn line_break(&mut self, span: Span) {
+        self.0.event(Event::LineBreak, span);
+    }
+
+    fn newline(&mut self, span: Span) {
+        self.0.event(Event::Newline, span);
+    }
+
+    fn en_dash(&mut self, span: Span) {
+        self.0.event(Event::EnDash, span);
+    }
+
+    fn em_dash(&mut self, span: Span) {
+        self.0.event(Event::EmDash, span);
+    }
+
+    fn emoticon(&mut self, source: &'s str, span: Span) {
+        self.0.event(Event::Emoticon(Cow::Borrowed(source)), span);
+    }
+
+    fn entity(&mut self, source: &'s str, span: Span) {
+        self.0.event(Event::Entity(Cow::Borrowed(source)), span);
+    }
+
+    fn raw_macro(&mut self, source: &'s str, span: Span) {
+        self.0.event(Event::Macro(Cow::Borrowed(source)), span);
+    }
+
+    /// Only a tree is returned together with diagnostics.
+    fn diagnostic(&mut self, _: Diagnostic) {}
 }
 
-impl Iterator for EagerEventIter {
-    type Item = OwnedEvent;
+struct Queue<'q, 'a>(&'q mut VecDeque<(Event<'a>, Span)>);
 
-    fn next(&mut self) -> Option<OwnedEvent> {
-        if self.pos < self.events.len() {
-            let ev = std::mem::replace(
-                &mut self.events[self.pos],
-                Event::StartParagraph, // placeholder
-            );
-            self.pos += 1;
-            Some(ev)
-        } else {
-            None
-        }
+impl<'a> EventSink<'a> for Queue<'_, 'a> {
+    fn event(&mut self, event: Event<'a>, span: Span) {
+        self.0.push_back((event, span));
     }
 }
 
-fn emit_doc_events(doc: &JiraDoc, out: &mut Vec<OwnedEvent>) {
-    for block in &doc.blocks {
-        emit_block_events(block, out);
+struct OwningQueue<'q, 'a>(&'q mut VecDeque<(Event<'a>, Span)>);
+
+impl<'s> EventSink<'s> for OwningQueue<'_, '_> {
+    fn event(&mut self, event: Event<'s>, span: Span) {
+        self.0.push_back((event.into_owned(), span));
     }
 }
 
-fn emit_block_events(block: &Block, out: &mut Vec<OwnedEvent>) {
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            out.push(Event::StartParagraph);
-            emit_inlines_events(inlines, out);
-            out.push(Event::EndParagraph);
+/// Pull parser: `next()` reads as many lines as it takes to complete a construct.
+pub struct EventIter<'a> {
+    source: Source<'a>,
+    ready: VecDeque<(Event<'a>, Span)>,
+}
+
+enum Source<'a> {
+    Str {
+        input: &'a str,
+        pos: usize,
+        machine: Machine,
+    },
+    /// Input with invalid UTF-8, which has to be decoded piecewise.
+    Bytes {
+        input: &'a [u8],
+        feeder: Feeder,
+    },
+    Done,
+}
+
+const DECODE_CHUNK: usize = 8 * 1024;
+
+impl<'a> EventIter<'a> {
+    pub(crate) fn from_bytes(input: &'a [u8]) -> Self {
+        match std::str::from_utf8(input) {
+            Ok(s) => events_str(s),
+            Err(_) => EventIter {
+                source: Source::Bytes {
+                    input,
+                    feeder: Feeder::default(),
+                },
+                ready: VecDeque::new(),
+            },
         }
-        Block::Heading { level, inlines, .. } => {
-            out.push(Event::StartHeading { level: *level });
-            emit_inlines_events(inlines, out);
-            out.push(Event::EndHeading);
-        }
-        Block::CodeBlock {
-            content, language, ..
-        } => {
-            out.push(Event::CodeBlock {
-                language: language.clone(),
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Noformat { content, .. } => {
-            out.push(Event::Noformat {
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Blockquote { children, .. } => {
-            out.push(Event::StartBlockquote);
-            for child in children {
-                emit_block_events(child, out);
+    }
+
+    /// Like `next()`, with the event's byte range in the input. The range of an `End*` event
+    /// covers the whole construct; that of a `Start*` event is empty, at the construct's start.
+    pub fn next_with_span(&mut self) -> Option<(Event<'a>, Span)> {
+        loop {
+            if let Some(item) = self.ready.pop_front() {
+                return Some(item);
             }
-            out.push(Event::EndBlockquote);
-        }
-        Block::Panel {
-            title, children, ..
-        } => {
-            out.push(Event::StartPanel {
-                title: title.clone(),
-            });
-            for child in children {
-                emit_block_events(child, out);
-            }
-            out.push(Event::EndPanel);
-        }
-        Block::List { ordered, items, .. } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                out.push(Event::StartListItem);
-                for content in &item.children {
-                    match content {
-                        ListItemContent::Inline(inlines) => {
-                            out.push(Event::StartParagraph);
-                            emit_inlines_events(inlines, out);
-                            out.push(Event::EndParagraph);
-                        }
-                        ListItemContent::NestedList(block) => {
-                            emit_block_events(block, out);
-                        }
+            match &mut self.source {
+                Source::Done => return None,
+                Source::Str {
+                    input,
+                    pos,
+                    machine,
+                } => {
+                    let window = Window::new(input, 0);
+                    let mut sink = ToEvents(Queue(&mut self.ready));
+                    if *pos < input.len() {
+                        let (end, next) = block::line_end(input, *pos);
+                        machine.line(window, *pos, end, &mut sink);
+                        *pos = next;
+                    } else {
+                        machine.finish(window, &mut sink);
+                        self.source = Source::Done;
                     }
                 }
-                out.push(Event::EndListItem);
-            }
-            out.push(Event::EndList);
-        }
-        Block::Table { rows, .. } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow);
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell {
-                        is_header: cell.is_header,
-                    });
-                    emit_inlines_events(&cell.inlines, out);
-                    out.push(Event::EndTableCell);
+                Source::Bytes { input, feeder } => {
+                    let mut sink = ToEvents(OwningQueue(&mut self.ready));
+                    if input.is_empty() {
+                        feeder.finish(&mut sink);
+                        self.source = Source::Done;
+                    } else {
+                        let (chunk, rest) = input.split_at(input.len().min(DECODE_CHUNK));
+                        *input = rest;
+                        feeder.feed(chunk, &mut sink);
+                    }
                 }
-                out.push(Event::EndTableRow);
             }
-            out.push(Event::EndTable);
-        }
-        Block::HorizontalRule { .. } => {
-            out.push(Event::HorizontalRule);
         }
     }
 }
 
-fn emit_inlines_events(inlines: &[Inline], out: &mut Vec<OwnedEvent>) {
-    for inline in inlines {
-        emit_inline_events(inline, out);
+impl<'a> Iterator for EventIter<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        self.next_with_span().map(|(event, _)| event)
     }
 }
 
-fn emit_inline_events(inline: &Inline, out: &mut Vec<OwnedEvent>) {
-    match inline {
-        Inline::Text(s, _) => {
-            out.push(Event::Text(Cow::Owned(s.clone())));
-        }
-        Inline::Bold(children, _) => {
-            out.push(Event::StartBold);
-            emit_inlines_events(children, out);
-            out.push(Event::EndBold);
-        }
-        Inline::Italic(children, _) => {
-            out.push(Event::StartItalic);
-            emit_inlines_events(children, out);
-            out.push(Event::EndItalic);
-        }
-        Inline::Underline(children, _) => {
-            out.push(Event::StartUnderline);
-            emit_inlines_events(children, out);
-            out.push(Event::EndUnderline);
-        }
-        Inline::Strikethrough(children, _) => {
-            out.push(Event::StartStrikethrough);
-            emit_inlines_events(children, out);
-            out.push(Event::EndStrikethrough);
-        }
-        Inline::Code(s, _) => {
-            out.push(Event::InlineCode(Cow::Owned(s.clone())));
-        }
-        Inline::Link { url, children, .. } => {
-            out.push(Event::StartLink { url: url.clone() });
-            emit_inlines_events(children, out);
-            out.push(Event::EndLink);
-        }
-        Inline::Image { url, alt, .. } => {
-            out.push(Event::InlineImage {
-                url: url.clone(),
-                alt: alt.clone(),
-            });
-        }
-        Inline::Superscript(children, _) => {
-            out.push(Event::StartSuperscript);
-            emit_inlines_events(children, out);
-            out.push(Event::EndSuperscript);
-        }
-        Inline::Subscript(children, _) => {
-            out.push(Event::StartSubscript);
-            emit_inlines_events(children, out);
-            out.push(Event::EndSubscript);
-        }
-        Inline::ColorSpan {
-            color, children, ..
-        } => {
-            out.push(Event::StartColorSpan {
-                color: color.clone(),
-            });
-            emit_inlines_events(children, out);
-            out.push(Event::EndColorSpan);
-        }
-        Inline::Mention(name, _) => {
-            out.push(Event::Mention(Cow::Owned(name.clone())));
-        }
-    }
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_events_heading() {
-        let evs: Vec<_> = events_str("h1. Hello").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartHeading { level: 1 }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndHeading)));
-    }
-
-    #[test]
-    fn test_events_paragraph() {
-        let evs: Vec<_> = events_str("Hello world").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartParagraph)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndParagraph)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::Text(t) if t == "Hello world"))
-        );
-    }
-
-    #[test]
-    fn test_events_code_block() {
-        let evs: Vec<_> = events_str("{code:java}\npublic class Test {}\n{code}").collect();
-        assert!(
-            evs.iter().any(
-                |e| matches!(e, OwnedEvent::CodeBlock { language: Some(l), .. } if l == "java")
-            )
-        );
-    }
-
-    #[test]
-    fn test_events_bold() {
-        let evs: Vec<_> = events_str("*bold*").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndBold)));
-    }
-
-    #[test]
-    fn test_events_link() {
-        let evs: Vec<_> = events_str("[click|https://example.com]").collect();
-        assert!(
-            evs.iter().any(
-                |e| matches!(e, OwnedEvent::StartLink { url } if url == "https://example.com")
-            )
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndLink)));
-    }
-
-    #[test]
-    fn test_events_list() {
-        let evs: Vec<_> = events_str("* item 1\n* item 2").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartList { ordered: false }))
-        );
-        assert_eq!(
-            evs.iter()
-                .filter(|e| matches!(e, OwnedEvent::StartListItem))
-                .count(),
-            2
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndList)));
-    }
-
-    #[test]
-    fn test_events_table() {
-        let evs: Vec<_> = events_str("||H1||H2||\n|a|b|").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartTable)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartTableCell { is_header: true }))
-        );
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartTableCell { is_header: false }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndTable)));
-    }
-
-    #[test]
-    fn test_events_horizontal_rule() {
-        let evs: Vec<_> = events_str("----").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::HorizontalRule)));
+/// Iterate over the events of `input`.
+pub fn events_str(input: &str) -> EventIter<'_> {
+    EventIter {
+        source: Source::Str {
+            input,
+            pos: 0,
+            machine: Machine::default(),
+        },
+        ready: VecDeque::new(),
     }
 }

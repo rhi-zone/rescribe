@@ -1,0 +1,9 @@
+{
+  "description": "Underline color via SGR 58",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "span", "props": { "style:underline-color": "ansi-palette-9" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

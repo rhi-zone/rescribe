@@ -1,0 +1,1 @@
+<<id,shorthand>> xref:other.adoc#id[macro]

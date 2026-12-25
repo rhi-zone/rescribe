@@ -1,9 +1,8 @@
 {
-  "description": "Image with alt text produces image node with url prop; alt text is a child text node",
+  "description": "Image with alt text produces image node with url and alt props",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "image", "props": { "url": "image.png" } },
-    { "path": "/0/0/0", "kind": "text", "props": { "content": "My alt text" } }
+    { "path": "/0/0", "kind": "image", "props": { "url": "image.png", "alt": "My alt text" } }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "description": "a paragraph inside misnested formatting is moved out of it, with the formatting repeated inside (adoption agency)",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0",     "kind": "strong", "children_count": 1 },
+    { "path": "/0/0",   "kind": "text", "props": { "content": "1" } },
+    { "path": "/1",     "kind": "paragraph", "children_count": 2 },
+    { "path": "/1/0",   "kind": "strong" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "2" } },
+    { "path": "/1/1",   "kind": "text", "props": { "content": "3" } }
+  ]
+}

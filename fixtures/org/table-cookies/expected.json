@@ -1,0 +1,10 @@
+{
+  "description": "A row of alignment and width cookies is not content: it aligns the cells of its columns",
+  "assertions": [
+    { "path": "/0", "kind": "table", "props": { "org:cookies": "1|<l>|<r>|<10>" }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_header", "props": { "style:align": "left" } },
+    { "path": "/0/1/1", "kind": "table_cell", "props": { "style:align": "right" } },
+    { "path": "/0/1/2", "kind": "table_cell", "props": { "style:align": null } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Ann" } }
+  ]
+}

@@ -1,77 +1,73 @@
 //! JATS (Journal Article Tag Suite) and generic XML parser, AST, and emitter.
 //!
-//! A standalone crate wrapping `quick-xml` with **no rescribe dependency by
-//! default** — usable as a general Rust JATS/XML library. The optional
-//! `rescribe` feature (default off) adds `crate::rescribe::{parse, emit}`, a
-//! thin adapter layer that translates `jats_fmt::Node` to and from
-//! rescribe's IR; JATS-specific *meaning* (which element names —
-//! `<article>`, `<sec>`, `<xref>`, `<fig>`, etc. — map to which document
-//! semantics) lives in that adapter, not here — this crate only knows XML
-//! structure.
+//! The crate knows XML structure only: it has no DTD or schema, and accepts any document,
+//! malformed ones included. What the JATS elements mean is the concern of the optional `rescribe`
+//! feature, which translates between [`JatsDoc`] and rescribe's document model.
 //!
-//! # Tag-set scope
+//! ```
+//! use jats_fmt::{Emit, Event, Events, JatsDoc, Parse, StreamingParse, StreamingWrite};
 //!
-//! JATS (NISO Z39.96) is published as three sibling tag sets — Archiving and
-//! Interchange, Journal Publishing, and Article Authoring — that share the
-//! same element vocabulary with progressively tighter content-model
-//! constraints (Publishing/Authoring are validity *subsets* of Archiving,
-//! not divergent vocabularies), plus BITS, a genuinely separate book-content
-//! extension. This crate does not parse against any DTD/schema at all — it
-//! accepts any well-formed XML regardless of tag set, so "which tag set" has
-//! no effect on this crate's behavior; it only affects which elements
-//! `rescribe-read-jats`/`rescribe-write-jats` and `fixtures/jats/` choose to
-//! model explicitly. See `docs/adr/0012-jats-archiving-tag-set-scope.md` for
-//! the rationale (Archiving chosen as the fixture/mapping reference because
-//! it's the element superset).
+//! let input = b"<p>Hello</p>";
 //!
-//! # API layers
+//! // The whole tree.
+//! let (doc, diagnostics) = JatsDoc::parse(input);
+//! assert!(diagnostics.is_empty());
+//! assert_eq!(doc.emit(), input);
 //!
-//! `JatsDoc` implements the five shared `rescribe-format-api` traits — no
-//! parallel free functions exist alongside them:
+//! // One event at a time, from input in memory.
+//! let mut writer = JatsDoc::writer(Vec::new());
+//! for event in JatsDoc::events(input) {
+//!     writer.write_event(event);
+//! }
+//! assert_eq!(writer.finish(), input);
 //!
-//! ```text
-//! use rescribe_format_api::{Emit, Events, Parse, StreamingParse, StreamingWrite};
-//!
-//! // AST reader
-//! let (doc, diags): (JatsDoc, Vec<Diagnostic>) = JatsDoc::parse(input);
-//!
-//! // Streaming reader — true SAX-style pull iterator, no tree built
-//! let it: EventIter = JatsDoc::events(input);
-//!
-//! // Batch reader — chunk-driven, dispatches events as soon as provably complete
-//! let mut p = JatsDoc::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
-//!
-//! // Builder writer — emit from AST
-//! let bytes: Vec<u8> = doc.emit();
-//!
-//! // Streaming writer — emit from events
-//! let mut w = JatsDoc::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish(); // flushes to sink
+//! // One event at a time, from input that arrives in chunks.
+//! let mut text = String::new();
+//! let mut parser = JatsDoc::streaming_parser(|event: Event<'static>| {
+//!     if let Event::Text(t) = event {
+//!         text.push_str(&t);
+//!     }
+//! });
+//! parser.feed(b"<p>Hel");
+//! parser.feed(b"lo</p>");
+//! parser.finish();
+//! assert_eq!(text, "Hello");
 //! ```
 //!
-//! `emit_fragment` (emits a `Node` subtree rather than a whole `JatsDoc`)
-//! stays as a separate, documented entry point alongside `Emit::emit` — a
-//! materially different contract (different input type), not a redundant
-//! duplicate.
-//!
-//! # Why XML can stream where HTML can't
-//!
-//! `html-fmt`'s three reader APIs all build the full DOM internally because
-//! HTML5 tree construction is allowed to rearrange previously-seen nodes
-//! (foster parenting, adoption agency). XML has no such rule — it is
-//! well-nested by construction — so `events()` and `StreamingParser` here
-//! are genuinely independent, incremental implementations that never
-//! materialize a `JatsDoc`. See `events.rs` and `batch.rs` module docs
-//! for the chunk-boundary handling this requires (mainly: plain text is the
-//! one token quick-xml doesn't distinguish from "still coming" vs "done").
+//! XML that arrives in an encoding other than UTF-8, UTF-16, ISO-8859-1 or windows-1252 has to be
+//! decoded by the caller; see [`parse_str`].
 
 pub mod ast;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod attlist;
+#[cfg(feature = "reader-batch")]
 pub mod batch;
+#[cfg(feature = "writer-builder")]
 pub mod emit;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod encoding;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod entities;
 pub mod events;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch",
+    feature = "writer-streaming"
+))]
+mod names;
 pub mod parse;
 #[cfg(feature = "registry")]
 pub mod registry;
@@ -79,36 +75,46 @@ pub mod registry;
 pub mod registry_derive;
 #[cfg(feature = "rescribe")]
 pub mod rescribe;
+#[cfg(any(
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch"
+))]
+mod scan;
+#[cfg(feature = "writer-streaming")]
 pub mod writer;
 
 // ── Public re-exports ─────────────────────────────────────────────────────────
 
-pub use ast::{Diagnostic, JatsDoc, Node, Severity, Span, XmlDecl};
+pub use ast::{AttrPart, AttrValue, Attribute, Diagnostic, JatsDoc, Node, Severity, Span, XmlDecl};
+#[cfg(feature = "reader-batch")]
 pub use batch::{BatchParser, StreamingParser};
+#[cfg(feature = "writer-builder")]
 pub use emit::emit_fragment;
-pub use events::{Event, EventIter, OwnedEvent};
+#[cfg(feature = "reader-streaming")]
+pub use events::EventIter;
+pub use events::{Attributes, Event, OwnedEvent, TreeEvents};
+#[cfg(feature = "reader-ast")]
+pub use parse::parse_str;
 pub use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
+#[cfg(feature = "writer-streaming")]
 pub use writer::Writer;
 
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `JatsDoc` implements the shared API-mode traits directly — no parallel
-// free functions (`jats_fmt::parse(..)`, `jats_fmt::emit(..)`,
-// `jats_fmt::events(..)`, ...) exist alongside them. `emit_fragment` stays
-// public (materially different contract: `&[Node]`, not `&JatsDoc`).
-
+#[cfg(feature = "reader-ast")]
 impl Parse for JatsDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
         parse::parse(input)
     }
 }
 
+#[cfg(feature = "writer-builder")]
 impl Emit for JatsDoc {
     fn emit(&self) -> Vec<u8> {
         emit::emit(self)
     }
 }
 
+#[cfg(feature = "reader-streaming")]
 impl Events for JatsDoc {
     type Event<'a> = Event<'a>;
     type EventIter<'a> = EventIter<'a>;
@@ -118,6 +124,7 @@ impl Events for JatsDoc {
     }
 }
 
+#[cfg(feature = "reader-batch")]
 impl StreamingParse for JatsDoc {
     type Event = OwnedEvent;
     type Parser<H: Handler<OwnedEvent>> = StreamingParser<H>;
@@ -127,6 +134,7 @@ impl StreamingParse for JatsDoc {
     }
 }
 
+#[cfg(feature = "writer-streaming")]
 impl StreamingWrite for JatsDoc {
     type Writer<W: std::io::Write> = Writer<W>;
 
@@ -135,7 +143,13 @@ impl StreamingWrite for JatsDoc {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "reader-ast",
+    feature = "reader-streaming",
+    feature = "reader-batch",
+    feature = "writer-builder"
+))]
 mod smoke {
     use super::*;
 
@@ -211,8 +225,6 @@ mod smoke {
 
     #[test]
     fn smoke_streaming_parser_splits_text_across_chunks() {
-        // "Hello, world" split mid-word across two feed() calls must arrive
-        // as one Text event, not two.
         let mut evts = Vec::new();
         let mut p = StreamingParser::new(|ev| evts.push(ev));
         p.feed(b"<p>Hello, wo");

@@ -1,0 +1,9 @@
+{
+  "description": "Emoticons become symbols",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u2714" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "\ud83d\ude42" } }
+  ]
+}

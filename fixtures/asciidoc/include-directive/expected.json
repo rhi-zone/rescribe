@@ -1,0 +1,7 @@
+{
+  "description": "An include directive is not evaluated; it is kept as raw AsciiDoc",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "asciidoc", "content": "include::other.adoc[lines=1..2]" } }
+  ]
+}

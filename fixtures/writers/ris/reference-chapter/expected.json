@@ -1,0 +1,21 @@
+{
+  "description": "A CSL chapter keeps its type, person names, identifiers, abstract, keyword and note under the matching RIS tags; a variable without a tag becomes a labeled note",
+  "category": "integration",
+  "output_contains": [
+    "TY  - CHAP\n",
+    "ID  - doe2019\n",
+    "AU  - Doe, Jane\n",
+    "AU  - WHO\n",
+    "A2  - Roe, Max\n",
+    "TI  - Chapter\n",
+    "T2  - Handbook\n",
+    "CY  - Paris\n",
+    "SP  - 7\n",
+    "SN  - 9780000000002\n",
+    "UR  - https://example.org/\n",
+    "AB  - Summary\n",
+    "KW  - birds\n",
+    "N1  - Reprinted\n",
+    "N1  - medium: microfilm\n"
+  ]
+}

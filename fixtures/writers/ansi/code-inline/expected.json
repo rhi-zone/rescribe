@@ -1,4 +1,4 @@
 {
-  "description": "Inline code emits the raw content dimmed",
-  "output_contains": ["x = 1"]
+  "description": "Inline code emits dimmed (SGR 2), reset afterwards",
+  "output_contains": ["\u001b[2mx = 1\u001b[0m"]
 }

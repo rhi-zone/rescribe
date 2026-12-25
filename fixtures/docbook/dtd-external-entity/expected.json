@@ -1,0 +1,12 @@
+{
+  "description": "references that can't be resolved, to an external entity in content and to an undeclared one in an attribute, are kept as references",
+  "category": "adversarial",
+  "assertions": [
+    {
+      "path": "/0/0/0",
+      "kind": "link",
+      "props": { "url": "&base;/x", "docbook:attr-sources": { "&base;/x": "&base;/x" } }
+    },
+    { "path": "/0/0/1", "kind": "raw_inline", "props": { "format": "docbook", "content": "&chapter;" } }
+  ]
+}

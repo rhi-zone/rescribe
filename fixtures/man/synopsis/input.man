@@ -1,0 +1,4 @@
+.SY ls
+.OP \-w cols
+.I file
+.YS

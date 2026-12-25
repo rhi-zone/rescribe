@@ -1,0 +1,5 @@
+<literal style="latex" exact="t">
+*x*
+
+y
+</literal>

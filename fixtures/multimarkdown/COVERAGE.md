@@ -16,42 +16,19 @@ spec.
 MultiMarkdown (MMD) extends Markdown with tables, footnotes, definition lists,
 math, metadata, cross-references, glossaries, abbreviations, and more.
 
-**2026-08-04: backed by `multimarkdown-fmt`** (was previously a hand-rolled
-`pulldown-cmark` wrapper directly in `rescribe-read-multimarkdown`, a
-CLAUDE.md "adapter layer must never contain parsing logic" violation).
-`multimarkdown-fmt` depends on `commonmark-fmt` for every CommonMark/GFM/
-footnotes/definition-lists/math construct and implements only genuine
-MMD-uniques (metadata blocks, citations, cross-references) itself — see that
-crate's module docs. Two known, confirmed gaps from this rework:
-- **subscript/superscript are no longer supported.** `~sub~`/`^sup^` are
-  pulldown-cmark's own `ENABLE_SUBSCRIPT`/`ENABLE_SUPERSCRIPT` extensions,
-  which `commonmark-fmt` does not expose (its feature set is tables/
-  task-lists/strikethrough/frontmatter/footnotes/definition-lists/math —
-  confirmed by reading its `Cargo.toml`). Single-tilde `~sub~` additionally
-  collides with `commonmark-fmt`'s own strikethrough feature. Fixing this
-  requires adding subscript/superscript to `commonmark-fmt` itself (a
-  separate vertical), not something achievable inside `multimarkdown-fmt`.
-  `fixtures/multimarkdown/subscript` and `.../superscript` still exist and
-  are still correct fixtures for the *format* — they are skipped by name in
-  `rescribe-fixtures/tests/run.rs`'s `multimarkdown()` test with a comment
-  explaining why, not deleted. Tracked in `TODO.md`.
-- **The inline citation-content form** (`text.[#Full citation content.]`,
-  defining a citation's content inline rather than via a separate
-  `[#refname]:` line) is not implemented. Tracked in `TODO.md`.
-
 ## Block constructs (Markdown baseline)
 - [x] paragraph — `paragraph`
 - [x] heading — `heading`
 - [ ] heading levels h2–h6 individually — (missing)
-- [ ] setext heading — (missing)
+- [x] setext heading — `setext-heading`
 - [x] fenced code block — `code-block`
-- [ ] indented code block — (missing)
+- [x] indented code block — `code-block-indented`
 - [x] blockquote — `blockquote`
 - [x] unordered list — `list-unordered`
 - [x] ordered list — `list-ordered`
 - [x] horizontal rule — `horizontal-rule`
 - [x] raw HTML block — `raw-html-block`
-- [ ] link reference definition — (missing)
+- [x] link reference definition — `link-reference`
 
 ## Block constructs (MMD extensions)
 - [x] table (with alignment) — `table`
@@ -59,10 +36,11 @@ crate's module docs. Two known, confirmed gaps from this rework:
 - [x] definition list — `definition-list`
 - [x] metadata block, bare (`Key: value`) — `metadata-bare`
 - [x] metadata block, `---`-delimited — `metadata-delimited`
-- [x] citation definition (`[#refname]: content`) — `citation-definition`
+- [x] metadata value over several lines — `metadata-continuation`, `metadata-unindented`
+- [x] citation definition (`[#refname]: content`) — `citation-definition`, `citation-definition-one-word`, `citation-definitions-adjacent`, `citation-definition-emphasis`
 - [ ] table of contents placeholder (`{{TOC}}`) — (missing)
-- [ ] abbreviation definition — (missing)
-- [ ] glossary term definition — (missing)
+- [x] abbreviation definition — `abbreviation`
+- [x] glossary term definition — `glossary`
 - [ ] file transclusion (`{{file}}`) — (missing)
 - [ ] comment block (`<!--` ... `-->`) — (missing)
 
@@ -77,31 +55,36 @@ crate's module docs. Two known, confirmed gaps from this rework:
 - [x] hard line break — `line-break`
 - [x] soft line break — `soft-break`
 - [ ] autolink — (missing)
-- [ ] backslash escape — (missing)
+- [x] backslash escape — `backslash-escape`, `escaped-sigil`
+- [x] characters written as entities — `entity-brackets`
+- [x] CriticMarkup substitution, kept as text — `critic-substitution`
 - [ ] entity reference — (missing)
 
 ## Inline constructs (MMD extensions)
 - [x] footnote reference — `footnote`
-- [ ] subscript — not supported by `commonmark-fmt`; see caveat above (`subscript` fixture skipped, tracked in TODO.md)
-- [ ] superscript — not supported by `commonmark-fmt`; see caveat above (`superscript` fixture skipped, tracked in TODO.md)
+- [x] subscript — `subscript`, `superscript-bare`
+- [x] superscript — `superscript`, `superscript-bare`, `superscript-paragraph-start`
+- [x] math between `\\(` and `\\)`, `\\[` and `\\]` — `math-backslashes`
 - [x] inline math — `math-inline`
 - [x] display math — `math-display`
 - [x] citation with locator (`[locator][#refname]`) — `citation-with-locator`
 - [x] citation without locator (`[][#refname]`) — `citation-no-locator`
-- [ ] citation, inline-content form (`text.[#content]`) — (missing; not yet implemented, see caveat above)
+- [x] citation, inline-content form (`text.[#content]`) — `citation-inline`
 - [x] cross-reference, shortcut form (`[Anchor]`) — `cross-reference-shortcut`
 - [x] cross-reference, collapsed form (`[Header Text][]`) — `cross-reference-collapsed`
 - [x] heading anchor label (`### Heading [Anchor] ###`) — `heading-anchor`
 - [ ] image with dimensions (`![alt][ref]{width=...}`) — (missing)
 - [ ] critic markup (addition/deletion/substitution) — (missing)
-- [ ] abbreviation inline — (missing)
-- [ ] glossary reference — (missing)
+- [x] abbreviation inline — `abbreviation`
+- [x] glossary reference — `glossary`
+- [x] metadata variable (`[%key]`) — `metadata-variable`
+- [x] citation locator with markup — `citation-locator-markup`
 
 ## Properties
 - [ ] fenced code block language — (missing; `code-block` present but lang not separately tested)
-- [ ] table column alignment — (missing)
+- [x] table column alignment — `table-alignment`
 - [ ] ordered list start number — (missing)
-- [ ] link title — (missing)
+- [x] link title — `link-reference`
 - [ ] image alt text — `image`
 - [ ] image title — (missing)
 - [ ] image dimensions — (missing)
@@ -126,13 +109,10 @@ crate's module docs. Two known, confirmed gaps from this rework:
 - [x] realistic academic document (metadata, heading anchor, citation, cross-reference, math, table, footnote, citation definition) — `e2e-academic-document`
 
 ## Rare
-- [ ] setext heading — (missing)
-- [ ] indented code block — (missing)
 - [ ] table with colspan (MMD extension) — (missing)
 - [ ] multiline table cell — (missing)
 - [ ] footnote with multiple paragraphs — (missing)
 - [ ] nested footnote references — (missing)
-- [ ] abbreviation definition and inline use — (missing)
 - [ ] file transclusion — (missing)
 - [ ] TOC placeholder — (missing)
 

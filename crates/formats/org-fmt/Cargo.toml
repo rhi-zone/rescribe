@@ -8,18 +8,24 @@ description = "Org-mode parser, AST, and builder — no rescribe dependency"
 
 [features]
 default = ["reader-ast", "reader-streaming", "reader-batch", "writer-streaming", "writer-builder"]
+# `parse`
 reader-ast = []
-reader-streaming = ["reader-ast"]
-reader-batch = []
+# `events`
+reader-streaming = []
+# `StreamingParser` and `BatchParser`; the latter builds a tree.
+reader-batch = ["reader-ast"]
+# `Writer`
 writer-streaming = []
-writer-builder = ["reader-ast", "writer-streaming"]
+# `emit`
+writer-builder = ["writer-streaming"]
 # Umbrella convenience features: enable all reader or all writer modes at once.
 read = ["reader-ast", "reader-streaming", "reader-batch"]
 write = ["writer-builder", "writer-streaming"]
 # AST<->rescribe::Document translation. Off by default so consumers who only
-# want the standalone Org-mode library never pull in rescribe-core. Pulls in
-# translation code gated per-mode via cfg(all(feature = "<mode>", feature = "rescribe")).
-rescribe = ["dep:rescribe-core", "dep:rescribe-std"]
+# want the standalone Org-mode library never pull in rescribe-core. Each direction
+# keeps constructs it has no equivalent for as Org source, so it needs both the
+# parser and the emitter.
+rescribe = ["dep:rescribe-core", "dep:rescribe-std", "reader-ast", "writer-builder"]
 
 [dependencies]
 rescribe-format-api = { workspace = true }
@@ -32,3 +38,4 @@ criterion.workspace = true
 [[bench]]
 name = "bench"
 harness = false
+required-features = ["reader-ast", "writer-builder"]

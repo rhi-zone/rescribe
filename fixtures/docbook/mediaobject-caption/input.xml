@@ -1,0 +1,6 @@
+<article>
+  <mediaobject>
+    <imageobject><imagedata fileref="a.png"/></imageobject>
+    <caption><para>A caption.</para></caption>
+  </mediaobject>
+</article>

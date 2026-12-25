@@ -1,7 +1,9 @@
 {
-  "description": "Table with missing |} close does not crash",
+  "description": "Table with missing |} ends with the input",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "table" }
+    {"path":"/0","kind":"table","children_count":2},
+    {"path":"/0/0/0/0","kind":"text","props":{"content":"Header"}},
+    {"path":"/0/1/0/0","kind":"text","props":{"content":"Cell"}}
   ]
 }

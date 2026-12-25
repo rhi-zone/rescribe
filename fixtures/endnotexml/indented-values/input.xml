@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <rec-number>
+        7
+      </rec-number>
+      <ref-type name="Journal Article">
+        17
+      </ref-type>
+      <titles>
+        <title>
+          <style face="normal" font="default" size="100%">A long
+            title in </style><style face="italic" font="default" size="100%">two</style><style face="normal"> styles</style>
+        </title>
+      </titles>
+      <electronic-resource-num>
+        10.1000/1
+      </electronic-resource-num>
+    </record>
+  </records>
+</xml>

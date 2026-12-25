@@ -1,0 +1,8 @@
+{
+  "description": "Unclosed verbatim extends to the end of the paragraph",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "code", "props": { "content": "foo bar" } }
+  ]
+}

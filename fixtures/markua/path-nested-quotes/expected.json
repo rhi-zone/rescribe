@@ -1,0 +1,8 @@
+{
+  "description": "5000 nested blockquotes on one line; how deep they nest is up to the implementation",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote" },
+    { "path": "/0/0/0/0", "kind": "blockquote" }
+  ]
+}

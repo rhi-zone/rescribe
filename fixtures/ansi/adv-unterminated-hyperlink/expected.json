@@ -1,0 +1,9 @@
+{
+  "description": "Recovery policy of this suite: a link that is never closed extends to the end of the input, across paragraphs",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://x/" } },
+    { "path": "/1/0", "kind": "link", "props": { "url": "http://x/" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

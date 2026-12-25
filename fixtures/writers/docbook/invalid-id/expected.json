@@ -1,0 +1,5 @@
+{
+  "description": "An id that isn't an XML name is changed into one, both where it is defined and in links to it",
+  "category": "adversarial",
+  "output_contains": ["<section xml:id=\"id-1-intro\">", "xlink:href=\"#id-1-intro\""]
+}

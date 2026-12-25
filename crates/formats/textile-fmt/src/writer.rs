@@ -1,933 +1,1178 @@
-//! Streaming Textile writer — converts a stream of [`TextileEvent`]s to Textile text.
+//! Streaming writer: [`TextileEvent`]s in, Textile out.
 //!
-//! Construct classification:
+//! Every event is written when it arrives; the only thing held back is white
+//! space, until it is known whether text follows it. Characters of text that
+//! would be read as markup are written as character references.
 //!
-//! - **Write-straight-through**: `Paragraph`'s own `p[attrs][align]. `
-//!   prefix and `Heading`'s `h{level}[attrs]. ` prefix (both fully known at
-//!   `Start*`), `CodeBlock`/`RawBlock`/`RawInline`/`InlineImage`/
-//!   `FootnoteRef`/`Acronym` (single self-contained events), table row/cell
-//!   delimiters (attrs/`is_header`/`align` all known at `Start*` — no
-//!   column-width computation, Textile's table syntax is per-cell
-//!   delimited), `FootnoteDef`'s `fn{label}. ` prefix, `DefinitionList`'s
-//!   `;term\n:desc\n` markers, and every inline span with a fixed delimiter
-//!   (`Bold`, `Italic`, `Underline`, `Strikethrough`, `Superscript`,
-//!   `Subscript`, `Code`, `Citation`, `GenericSpan` — its `%attrs` prefix is
-//!   known at `StartGenericSpan`).
-//! - **Genuinely deferred, O(1) parent-frame lookup, not a buffer**:
-//!   `Paragraph`'s prefix/terminator depends on which frame encloses it —
-//!   mirroring `emit::emit_block`'s per-container match arms, which (a
-//!   notable quirk replicated exactly, not "fixed") silently ignore a
-//!   `Paragraph`'s *own* `align`/`attrs` fields whenever it is a direct
-//!   child of `Blockquote` or a list item, using the blockquote's cached
-//!   prefix or no prefix at all instead. Likewise `List`'s marker run-length
-//!   depends on nesting depth (a persistent `list_depth` counter, mirroring
-//!   `EmitContext::list_depth`) and a `List` directly nested inside a list
-//!   item needs one extra leading `"\n"` — both O(1) lookups against
-//!   already-tracked state, not lookahead.
-//! - **Genuinely deferred, O(1) small fixed strings**: `Blockquote`'s
-//!   `"bq[attrs]. "` prefix is attrs-dependent but attrs are fixed at
-//!   `StartBlockquote`, so it's computed once and cached (bounded by the
-//!   attrs' own size, not document size) for reuse by every paragraph
-//!   inside. `Link`'s `"title":url` suffix must be written *after* its
-//!   children (`emit_inline`'s `Inline::Link` writes children before
-//!   title/url) even though both are already known at `StartLink`, so they
-//!   wait in the frame until `EndLink` — two small strings, not a buffer.
+//! What Textile has no syntax for is written as the closest thing it has:
+//! blocks in a list item become lines of the item, a code block among them
+//! inline code. Within `bc.` and its like nothing can be escaped, so a line
+//! that looks like a signature is indented by a space if it follows a blank
+//! line.
 //!
-//! # Example
 //! ```no_run
-//! use textile_fmt::writer::Writer;
-//! use textile_fmt::events::TextileEvent;
+//! use textile_fmt::{TextileEvent, writer::Writer};
 //!
-//! let mut w = Writer::new(Vec::<u8>::new());
+//! let mut w = Writer::new(Vec::new());
 //! w.write_event(TextileEvent::StartHeading { level: 1, attrs: Default::default() });
-//! w.write_event(TextileEvent::Text("Hello".to_string()));
+//! w.write_event(TextileEvent::Text("Hello".into()));
 //! w.write_event(TextileEvent::EndHeading);
-//! let bytes = w.finish();
+//! assert_eq!(w.finish(), b"h1. Hello\n\n");
 //! ```
 
-use std::io::Write;
+use std::io::{self, Write};
 
-use crate::ast::BlockAttrs;
+use crate::ast::{Align, BlockAttrs, DefinitionStyle, PhraseKind, RowGroupKind};
 use crate::events::TextileEvent;
+use crate::inline::{
+    acronym_len, closes_before, is_delimiter, is_word, opens_after, verbatim_after,
+};
+use crate::syntax::{self, Allow, ItemKind, scan_attrs};
 
-/// Streaming Textile writer.
-///
-/// Feed events with [`write_event`](Writer::write_event); each top-level
-/// construct is emitted to the sink as soon as it closes. Call
-/// [`finish`](Writer::finish) to flush any remainder and recover the sink.
-pub struct Writer<W: Write> {
-    sink: W,
-    /// Shared output buffer. Cleared (capacity retained) after each
-    /// top-level block is flushed.
-    out: String,
-    /// Frame stack for the block/inline construct currently being
-    /// assembled. Empty at top level — closing a construct with an empty
-    /// stack flushes.
-    stack: Vec<Frame>,
-    /// Mirrors `EmitContext::list_depth`: incremented on `StartList`,
-    /// decremented on `EndList`.
-    list_depth: usize,
-}
+/// Output is handed to the sink in pieces of about this size, and whenever a
+/// block, list item or row ends.
+const CHUNK: usize = 4096;
 
 enum Frame {
-    Paragraph,
-    Heading,
-    /// Cached `"bq[attrs]. "` prefix, computed once from `StartBlockquote`'s
-    /// attrs and reused for each direct `Paragraph` child.
-    Blockquote {
-        prefix: String,
+    Paragraph {
+        empty: bool,
+        /// Without a signature or bare, and not within another block.
+        plain: bool,
+    },
+    /// A heading, footnote or endnote.
+    Text,
+    Caption,
+    Quote {
+        extended: bool,
+        first: bool,
     },
     List {
-        ordered: bool,
+        style: ListStyle,
+        first: bool,
     },
-    ListItem,
-    Table,
-    TableRow,
-    TableCell,
-    FootnoteDef,
-    DefinitionList,
-    DefinitionTerm,
-    DefinitionDesc,
-    Bold,
-    Italic,
-    Underline,
-    Strikethrough,
-    Superscript,
-    Subscript,
-    /// `url`/`title` are known at `StartLink` but must be written *after*
-    /// the link's children — see the module doc.
+    /// A list item, term or description.
+    Item {
+        empty: bool,
+    },
+    Table {
+        first_line: bool,
+        first_row: bool,
+    },
+    Row {
+        first: bool,
+        /// Until the first cell is written.
+        attrs: Option<BlockAttrs>,
+    },
+    Cell {
+        empty: bool,
+    },
+    Phrase {
+        kind: PhraseKind,
+        bracketed: bool,
+    },
     Link {
         url: String,
         title: Option<String>,
+        bracketed: bool,
     },
-    Citation,
-    GenericSpan,
 }
 
-const DEFAULT_OUT_CAPACITY: usize = 4096;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListStyle {
+    Bullet,
+    Ordered,
+    Definitions,
+    RedCloth,
+}
+
+/// What the position in the output means to the parser.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Position {
+    /// In the middle of text.
+    Inner,
+    /// At the start of inline content, where white space is dropped.
+    Start,
+    /// Also at the start of a line, where a list or table can begin.
+    Line,
+    /// Also at the start of a cell, where its attributes can be.
+    Cell,
+    /// Also at the start of a block, where a signature can be.
+    Block,
+}
+
+/// See the [module documentation](self).
+pub struct Writer<W: Write> {
+    sink: W,
+    error: Option<io::Error>,
+    out: String,
+    stack: Vec<Frame>,
+    /// Where in `out` the open paragraph starts, if it is
+    /// [plain](Frame::Paragraph) and none of it has been handed on.
+    paragraph_at: Option<usize>,
+    /// The last block was extended, so the next one needs a signature.
+    after_extended: bool,
+    position: Position,
+    /// The last character written.
+    last: char,
+    /// White space not written yet.
+    space: String,
+    /// The last thing written is a URL, which would take in what follows.
+    after_url: bool,
+    /// A `!` that could begin an image was written at the end of some text.
+    image_open: bool,
+    /// A `"` that could begin a link was written.
+    quote_open: bool,
+}
 
 impl<W: Write> Writer<W> {
     pub fn new(sink: W) -> Self {
-        Self::with_capacity(sink, DEFAULT_OUT_CAPACITY)
-    }
-
-    /// Like [`Writer::new`], but reserves `out_capacity` bytes up front.
-    pub fn with_capacity(sink: W, out_capacity: usize) -> Self {
         Writer {
             sink,
-            out: String::with_capacity(out_capacity),
+            error: None,
+            out: String::new(),
             stack: Vec::new(),
-            list_depth: 0,
+            paragraph_at: None,
+            after_extended: false,
+            position: Position::Block,
+            last: '\n',
+            space: String::new(),
+            after_url: false,
+            image_open: false,
+            quote_open: false,
         }
     }
 
-    /// Feed one event to the writer. Writes bytes to the sink immediately
-    /// whenever this event completes a top-level construct.
-    pub fn write_event(&mut self, event: TextileEvent) {
-        self.process(event);
-        self.maybe_flush();
-    }
-
-    /// Flush any remaining buffered bytes and recover the sink.
+    /// Write out what is left and return the sink. I/O errors are ignored; use
+    /// [`try_finish`](Self::try_finish) to see them.
     pub fn finish(mut self) -> W {
         self.flush();
         self.sink
     }
 
-    fn flush(&mut self) {
-        if !self.out.is_empty() {
-            let _ = self.sink.write_all(self.out.as_bytes());
-            self.out.clear();
+    /// Write out what is left and return the sink, or the first I/O error.
+    pub fn try_finish(mut self) -> io::Result<W> {
+        self.flush();
+        match self.error {
+            Some(e) => Err(e),
+            None => Ok(self.sink),
         }
     }
 
-    fn maybe_flush(&mut self) {
-        if self.stack.is_empty() {
+    fn flush(&mut self) {
+        if self.error.is_none()
+            && let Err(e) = self.sink.write_all(self.out.as_bytes())
+        {
+            self.error = Some(e);
+        }
+        self.out.clear();
+        self.paragraph_at = None;
+    }
+
+    pub fn write_event(&mut self, event: TextileEvent<'_>) {
+        let ends_unit = matches!(
+            event,
+            TextileEvent::EndParagraph
+                | TextileEvent::EndHeading
+                | TextileEvent::EndListItem
+                | TextileEvent::EndTableRow
+                | TextileEvent::EndFootnoteDef
+                | TextileEvent::EndNoteDef
+                | TextileEvent::EndDefinitionDesc
+                | TextileEvent::EndList
+                | TextileEvent::EndTable
+                | TextileEvent::EndDefinitionList
+                | TextileEvent::EndBlockquote
+        );
+        self.process(event);
+        if ends_unit || self.out.len() >= CHUNK || self.stack.is_empty() {
             self.flush();
         }
     }
 
-    fn push(&mut self, s: &str) {
-        self.out.push_str(s);
+    // ── Output ────────────────────────────────────────────────────────────────
+
+    /// Write markup.
+    fn put(&mut self, s: &str) {
+        if let Some(c) = s.chars().next_back() {
+            self.out.push_str(s);
+            self.last = c;
+            self.after_url = false;
+        }
     }
 
-    /// Whether the current innermost frame accepts inline text/markup.
-    fn accepts_inline(&self) -> bool {
-        matches!(
+    fn put_reference(&mut self, c: char) {
+        match c {
+            '"' => self.put("&quot;"),
+            '&' => self.put("&amp;"),
+            '<' => self.put("&lt;"),
+            c => self.put(&format!("&#{};", c as u32)),
+        }
+    }
+
+    /// Write the space held back, followed by more on the same line.
+    fn put_space(&mut self) {
+        let space = std::mem::take(&mut self.space);
+        self.put(&space);
+    }
+
+    /// Write the space held back where trailing space would be dropped.
+    fn put_final_space(&mut self) {
+        let mut space = std::mem::take(&mut self.space);
+        if let Some(c) = space.pop() {
+            self.put(&space);
+            self.put_reference(c);
+        }
+    }
+
+    /// Get ready to write an inline construct.
+    fn begin_inline(&mut self) {
+        self.put_space();
+        self.position = Position::Inner;
+        for frame in self.stack.iter_mut().rev() {
+            match frame {
+                Frame::Paragraph { empty, .. } | Frame::Item { empty } | Frame::Cell { empty } => {
+                    *empty = false
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn attrs(&mut self, attrs: &BlockAttrs) {
+        // Leave out the characters that would end the attribute.
+        let clean = |s: &Option<String>, barred: &[char]| {
+            s.as_deref()
+                .unwrap_or_default()
+                .replace(['\n', '\r'], "")
+                .replace(barred, "")
+        };
+        let class = clean(&attrs.class, &['(', ')', '#']);
+        let id = clean(&attrs.id, &['(', ')']);
+        let style = clean(&attrs.style, &['{', '}']);
+        let lang = clean(&attrs.lang, &['[', ']']);
+        if attrs.id.is_some() {
+            self.put(&format!("({class}#{id})"));
+        } else if !class.is_empty() {
+            self.put(&format!("({class})"));
+        }
+        if !style.is_empty() {
+            self.put(&format!("{{{style}}}"));
+        }
+        if !lang.is_empty() {
+            self.put(&format!("[{lang}]"));
+        }
+        for _ in 0..attrs.indent_left {
+            self.put("(");
+        }
+        for _ in 0..attrs.indent_right {
+            self.put(")");
+        }
+        if let Some(align) = attrs.align {
+            self.put(align.marker());
+        }
+        if let Some(valign) = attrs.valign {
+            self.put(valign.marker().encode_utf8(&mut [0; 4]));
+        }
+    }
+
+    // ── Blocks ────────────────────────────────────────────────────────────────
+
+    /// Separate a block from what comes before it. `signed` blocks have a
+    /// signature of their own.
+    fn begin_block(&mut self, signed: bool) {
+        let position = std::mem::replace(&mut self.position, Position::Block);
+        if !self.in_cell() {
+            // Links and images can't reach over the edges of a block, but over
+            // those of a cell.
+            self.image_open = false;
+            self.quote_open = false;
+        }
+        match self.stack.last_mut() {
+            Some(Frame::Cell { empty }) => {
+                if std::mem::replace(empty, false) {
+                    self.position = position;
+                } else {
+                    self.put("\n");
+                    self.position = Position::Line;
+                }
+            }
+            Some(Frame::Quote { extended, first }) => {
+                if std::mem::take(first) {
+                    self.position = Position::Line;
+                } else if *extended {
+                    self.put("\n\n");
+                } else {
+                    self.put("\n");
+                    self.position = Position::Line;
+                }
+            }
+            Some(Frame::Item { empty }) => {
+                if !std::mem::replace(empty, false) {
+                    self.put("\n");
+                }
+                self.position = Position::Line;
+            }
+            _ => {
+                if self.after_extended && !signed {
+                    // Without this, the block would continue the extended one.
+                    self.put("###. \n\n");
+                }
+                self.after_extended = false;
+            }
+        }
+    }
+
+    fn end_block(&mut self) {
+        self.position = Position::Block;
+        if !matches!(
             self.stack.last(),
-            Some(
-                Frame::Paragraph
-                    | Frame::Heading
-                    | Frame::FootnoteDef
-                    | Frame::DefinitionTerm
-                    | Frame::DefinitionDesc
-                    | Frame::TableCell
-                    | Frame::Bold
-                    | Frame::Italic
-                    | Frame::Underline
-                    | Frame::Strikethrough
-                    | Frame::Superscript
-                    | Frame::Subscript
-                    | Frame::Link { .. }
-                    | Frame::Citation
-                    | Frame::GenericSpan
-            )
-        )
+            Some(Frame::Quote { .. } | Frame::Item { .. } | Frame::Cell { .. })
+        ) {
+            self.put("\n\n");
+        }
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn process(&mut self, event: TextileEvent) {
-        match event {
-            // ── Paragraph: prefix/terminator depend on the enclosing frame ──
-            TextileEvent::StartParagraph { align, attrs } => {
-                match self.stack.last() {
-                    Some(Frame::Blockquote { prefix }) => {
-                        let prefix = prefix.clone();
-                        self.push(&prefix);
-                    }
-                    Some(Frame::ListItem) => {}
-                    _ => {
-                        let has_align = align.is_some();
-                        let has_attrs = !attrs.is_empty();
-                        if has_align || has_attrs {
-                            self.push("p");
-                            let attrs_str = format_block_attrs(&attrs);
-                            self.push(&attrs_str);
-                            if let Some(a) = &align {
-                                self.push(align_marker(a));
-                            }
-                            self.push(". ");
-                        }
-                    }
-                }
-                self.stack.push(Frame::Paragraph);
-            }
-            TextileEvent::EndParagraph => {
-                if matches!(self.stack.last(), Some(Frame::Paragraph)) {
-                    self.stack.pop();
-                    let term = match self.stack.last() {
-                        Some(Frame::ListItem) => "",
-                        _ => "\n\n",
-                    };
-                    self.push(term);
-                }
-            }
+    fn nested(&self) -> bool {
+        !self.stack.is_empty()
+    }
 
-            TextileEvent::StartHeading { level, attrs } => {
-                self.push(&format!("h{level}"));
-                let attrs_str = format_block_attrs(&attrs);
-                self.push(&attrs_str);
-                self.push(". ");
-                self.stack.push(Frame::Heading);
-            }
-            TextileEvent::EndHeading => {
-                if matches!(self.stack.last(), Some(Frame::Heading)) {
-                    self.stack.pop();
-                    self.push("\n\n");
+    /// Write a signature with attributes; the text follows.
+    fn sign(&mut self, tag: &str, attrs: &BlockAttrs) {
+        self.put(tag);
+        self.attrs(attrs);
+        self.put(". ");
+        self.position = Position::Start;
+    }
+
+    /// `bc.`, `pre.`, `notextile.` or `###.`
+    fn verbatim_block(&mut self, tag: &str, attrs: &BlockAttrs, content: &str) {
+        self.begin_block(true);
+        let content = content.trim_end_matches(['\n', '\r']);
+        let blank_line = content.split('\n').skip(1).any(syntax::is_blank);
+        self.put(tag);
+        self.attrs(attrs);
+        self.put(if blank_line { ".. " } else { ". " });
+        let mut after_blank = false;
+        for (i, line) in content.split('\n').enumerate() {
+            if i > 0 {
+                self.put("\n");
+                if after_blank && syntax::signature(line).is_some() {
+                    // There is no way to escape a signature here.
+                    self.put(" ");
                 }
             }
+            self.put(line);
+            after_blank = i > 0 && syntax::is_blank(line);
+        }
+        self.after_extended = blank_line;
+        self.end_block();
+    }
 
-            TextileEvent::CodeBlock { content, language } => {
-                if let Some(lang) = &language {
-                    self.push(&format!("bc({lang}). "));
+    /// How many lists are open, within the open cell if there is one.
+    fn list_depth(&self) -> usize {
+        self.stack
+            .iter()
+            .rev()
+            .take_while(|f| !matches!(f, Frame::Cell { .. }))
+            .filter(|f| matches!(f, Frame::List { .. }))
+            .count()
+    }
+
+    fn start_list(&mut self, style: ListStyle) {
+        let first = self.list_depth() == 0;
+        if first {
+            self.begin_block(false);
+        }
+        self.stack.push(Frame::List { style, first });
+    }
+
+    fn end_list(&mut self) {
+        self.stack.pop();
+        if self.list_depth() == 0 {
+            self.end_block();
+        }
+    }
+
+    fn start_item(&mut self, kind: ItemKind, number: &str, attrs: &BlockAttrs) {
+        let depth = self.list_depth().clamp(1, syntax::MAX_LIST_DEPTH);
+        if let Some(Frame::List { style, first }) = self.stack.last_mut() {
+            let first = std::mem::take(first);
+            if *style == ListStyle::RedCloth {
+                if kind == ItemKind::Description {
+                    self.put(if first { "- :=" } else { "" });
                 } else {
-                    self.push("bc. ");
+                    self.begin_line(first);
+                    self.put("-");
+                    self.attrs(&inline_attrs(attrs));
                 }
-                self.push(&content);
-                self.push("\n\n");
-            }
-
-            TextileEvent::StartBlockquote { attrs } => {
-                let prefix = if !attrs.is_empty() {
-                    let mut p = String::from("bq");
-                    p.push_str(&format_block_attrs(&attrs));
-                    p.push_str(". ");
-                    p
-                } else {
-                    "bq. ".to_string()
+            } else {
+                self.begin_line(first);
+                let marker = match kind {
+                    ItemKind::Bullet => "*",
+                    ItemKind::Ordered => "#",
+                    ItemKind::Term => ";",
+                    ItemKind::Description => ":",
                 };
-                self.stack.push(Frame::Blockquote { prefix });
+                self.put(&marker.repeat(depth));
+                self.put(number);
+                self.attrs(&inline_attrs(attrs));
             }
-            TextileEvent::EndBlockquote => {
-                if matches!(self.stack.last(), Some(Frame::Blockquote { .. })) {
-                    self.stack.pop();
+            self.put(" ");
+        }
+        self.position = Position::Start;
+        self.stack.push(Frame::Item { empty: true });
+    }
+
+    /// Start a line of a list or table that has lines before it unless `first`.
+    fn begin_line(&mut self, first: bool) {
+        if !first {
+            self.put("\n");
+        }
+    }
+
+    fn begin_table_line(&mut self) {
+        if let Some(Frame::Table { first_line, .. }) = self.stack.last_mut() {
+            let first = std::mem::take(first_line);
+            self.begin_line(first);
+        }
+    }
+
+    /// Give the open paragraph a signature after all, without which it would be
+    /// read as something else. Returns whether it has one now, or needs none.
+    fn sign_paragraph(&mut self) -> bool {
+        if let Some(Frame::Paragraph { plain, .. }) = self.stack.first_mut()
+            && *plain
+        {
+            let Some(at) = self.paragraph_at.take() else {
+                return false;
+            };
+            *plain = false;
+            self.out.insert_str(at, "p. ");
+        }
+        true
+    }
+
+    fn end_content(&mut self) {
+        self.put_final_space();
+        self.stack.pop();
+    }
+
+    fn process(&mut self, event: TextileEvent<'_>) {
+        use TextileEvent as E;
+        match event {
+            E::StartParagraph { attrs, bare } => {
+                let top = !self.nested();
+                let bare = top && bare;
+                let signed = top && !bare && (self.after_extended || !attrs.is_empty());
+                self.begin_block(signed);
+                if signed {
+                    self.sign("p", &attrs);
+                    self.position = Position::Line;
+                } else if bare {
+                    self.put(" ");
+                    self.position = Position::Start;
                 }
+                let plain = top && !signed && !bare;
+                self.paragraph_at = plain.then_some(self.out.len());
+                self.stack.push(Frame::Paragraph {
+                    empty: plain,
+                    plain,
+                });
+            }
+            E::EndParagraph => {
+                self.put_final_space();
+                if let Some(Frame::Paragraph { empty: true, .. }) = self.stack.pop() {
+                    self.put("p. ");
+                }
+                self.paragraph_at = None;
+                self.end_block();
             }
 
-            TextileEvent::StartList { ordered } => {
-                if matches!(self.stack.last(), Some(Frame::ListItem)) {
-                    self.push("\n");
+            E::StartHeading { level, attrs } => {
+                let nested = self.nested();
+                self.begin_block(true);
+                if !nested {
+                    self.sign(&format!("h{}", level.clamp(1, 6)), &attrs);
                 }
-                self.list_depth += 1;
-                self.stack.push(Frame::List { ordered });
+                self.stack.push(Frame::Text);
             }
-            TextileEvent::EndList => {
-                if matches!(self.stack.last(), Some(Frame::List { .. })) {
-                    self.stack.pop();
-                    self.list_depth -= 1;
-                    if self.list_depth == 0 {
-                        self.push("\n");
+            E::StartFootnoteDef { label, attrs } => {
+                self.begin_block(true);
+                self.sign(&format!("fn{label}"), &attrs);
+                self.stack.push(Frame::Text);
+            }
+            E::StartNoteDef {
+                label,
+                backlinks,
+                attrs,
+            } => {
+                self.begin_block(false);
+                let link = backlinks.map(String::from).unwrap_or_default();
+                self.sign(&format!("note#{label}{link}"), &inline_attrs(&attrs));
+                self.stack.push(Frame::Text);
+            }
+            E::EndHeading | E::EndFootnoteDef | E::EndNoteDef => {
+                self.end_content();
+                self.end_block();
+            }
+
+            E::CodeBlock {
+                content,
+                preformatted,
+                attrs,
+            } => {
+                if self.nested() {
+                    self.begin_block(true);
+                    self.code(content.trim_end_matches('\n'));
+                    self.end_block();
+                } else {
+                    let tag = if preformatted { "pre" } else { "bc" };
+                    self.verbatim_block(tag, &attrs, &content);
+                }
+            }
+            E::RawBlock { content } => {
+                if self.nested() {
+                    self.begin_block(true);
+                    self.raw(content.trim_end_matches('\n'));
+                    self.end_block();
+                } else {
+                    self.verbatim_block("notextile", &BlockAttrs::default(), &content);
+                }
+            }
+            E::HtmlBlock { content } => {
+                if !self.nested() && syntax::is_html_block(&content) {
+                    self.begin_block(false);
+                    self.put(&content);
+                    self.end_block();
+                } else {
+                    self.process(E::RawBlock { content });
+                }
+            }
+            E::Comment { content } => {
+                if !self.nested() {
+                    self.verbatim_block("###", &BlockAttrs::default(), &content);
+                }
+            }
+            E::HorizontalRule => {
+                self.begin_block(false);
+                self.put("---");
+                self.end_block();
+            }
+            E::NoteList {
+                attrs,
+                start,
+                backlinks,
+                unreferenced,
+            } => {
+                self.begin_block(false);
+                self.put("notelist");
+                self.attrs(&attrs);
+                if let Some(c) = start {
+                    self.put(&format!(":{c}"));
+                }
+                if let Some(c) = backlinks {
+                    self.put(&c.to_string());
+                }
+                self.put(if unreferenced { "+." } else { "." });
+                self.end_block();
+            }
+            E::LinkAlias { name, url } => {
+                // It needs a line of its own.
+                if let Some(Frame::Item { empty } | Frame::Cell { empty }) = self.stack.last_mut() {
+                    *empty = false;
+                }
+                self.begin_block(false);
+                self.put(&format!("[{name}]{url}"));
+                self.end_block();
+            }
+
+            E::StartBlockquote {
+                attrs,
+                cite,
+                extended,
+            } => {
+                // A quote within a quote or list item has no syntax; its
+                // blocks join those around it.
+                if !self.nested() {
+                    self.begin_block(true);
+                    self.put("bq");
+                    self.attrs(&attrs);
+                    self.put(if extended { ".." } else { "." });
+                    if let Some(url) = cite {
+                        self.put(":");
+                        self.url(&url, "");
                     }
+                    self.put(" ");
                 }
+                // A nested one takes over the separators of the block around it.
+                let frame = match self.stack.last_mut() {
+                    Some(Frame::Quote { extended, first }) => Frame::Quote {
+                        extended: *extended,
+                        first: std::mem::take(first),
+                    },
+                    Some(Frame::Item { empty }) => Frame::Item {
+                        empty: std::mem::take(empty),
+                    },
+                    _ => Frame::Quote {
+                        extended,
+                        first: true,
+                    },
+                };
+                self.stack.push(frame);
             }
-            TextileEvent::StartListItem => {
-                if let Some(Frame::List { ordered }) = self.stack.last() {
-                    let marker = if *ordered { '#' } else { '*' };
-                    for _ in 0..self.list_depth {
-                        self.out.push(marker);
-                    }
-                    self.push(" ");
-                }
-                self.stack.push(Frame::ListItem);
-            }
-            TextileEvent::EndListItem => {
-                if matches!(self.stack.last(), Some(Frame::ListItem)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            TextileEvent::StartTable => self.stack.push(Frame::Table),
-            TextileEvent::EndTable => {
-                if matches!(self.stack.last(), Some(Frame::Table)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-            TextileEvent::StartTableRow { attrs } => {
-                if !attrs.is_empty() {
-                    let attrs_str = format_block_attrs(&attrs);
-                    self.push(&attrs_str);
-                    self.push(". ");
-                }
-                self.stack.push(Frame::TableRow);
-            }
-            TextileEvent::EndTableRow => {
-                if matches!(self.stack.last(), Some(Frame::TableRow)) {
-                    self.stack.pop();
-                    self.push("|\n");
-                }
-            }
-            TextileEvent::StartTableCell { is_header, align } => {
-                self.push("|");
-                let align_str = align.as_deref().map(cell_align_marker);
-                if is_header {
-                    self.push("_");
-                    match align_str.filter(|s| !s.is_empty()) {
-                        Some(a) => self.push(a),
-                        None => self.push("."),
-                    }
-                    self.push(" ");
-                } else if let Some(a) = align_str.filter(|s| !s.is_empty()) {
-                    self.push(a);
-                    self.push(" ");
-                }
-                self.stack.push(Frame::TableCell);
-            }
-            TextileEvent::EndTableCell => {
-                if matches!(self.stack.last(), Some(Frame::TableCell)) {
-                    self.stack.pop();
+            E::EndBlockquote => {
+                let extended =
+                    matches!(self.stack.pop(), Some(Frame::Quote { extended: true, .. }));
+                if !self.nested() {
+                    self.end_block();
+                    self.after_extended = extended;
                 }
             }
 
-            TextileEvent::HorizontalRule => self.push("---\n\n"),
-
-            TextileEvent::StartFootnoteDef { label } => {
-                self.push(&format!("fn{label}. "));
-                self.stack.push(Frame::FootnoteDef);
-            }
-            TextileEvent::EndFootnoteDef => {
-                if matches!(self.stack.last(), Some(Frame::FootnoteDef)) {
-                    self.stack.pop();
-                    self.push("\n\n");
+            E::StartList { ordered: true } => self.start_list(ListStyle::Ordered),
+            E::StartList { ordered: false } => self.start_list(ListStyle::Bullet),
+            E::StartDefinitionList { style } => self.start_list(match style {
+                DefinitionStyle::Textile => ListStyle::Definitions,
+                DefinitionStyle::RedCloth => ListStyle::RedCloth,
+            }),
+            E::EndList | E::EndDefinitionList => self.end_list(),
+            E::StartListItem { attrs, number } => {
+                let ordered = matches!(
+                    self.stack.last(),
+                    Some(Frame::List {
+                        style: ListStyle::Ordered,
+                        ..
+                    })
+                );
+                if ordered {
+                    let number = number.unwrap_or_default();
+                    self.start_item(ItemKind::Ordered, &number, &attrs);
+                } else {
+                    self.start_item(ItemKind::Bullet, "", &attrs);
                 }
             }
-
-            TextileEvent::StartDefinitionList => self.stack.push(Frame::DefinitionList),
-            TextileEvent::EndDefinitionList => {
-                if matches!(self.stack.last(), Some(Frame::DefinitionList)) {
-                    self.stack.pop();
-                    self.push("\n");
+            E::StartDefinitionTerm { attrs } => self.start_item(ItemKind::Term, "", &attrs),
+            E::StartDefinitionDesc { attrs } => self.start_item(ItemKind::Description, "", &attrs),
+            E::EndListItem | E::EndDefinitionDesc | E::EndDefinitionTerm => {
+                self.end_content();
+                if !self.nested() {
+                    self.end_block();
                 }
-            }
-            TextileEvent::StartDefinitionTerm => {
-                self.push(";");
-                self.stack.push(Frame::DefinitionTerm);
-            }
-            TextileEvent::EndDefinitionTerm => {
-                if matches!(self.stack.last(), Some(Frame::DefinitionTerm)) {
-                    self.stack.pop();
-                    self.push("\n:");
-                }
-            }
-            TextileEvent::StartDefinitionDesc => self.stack.push(Frame::DefinitionDesc),
-            TextileEvent::EndDefinitionDesc => {
-                if matches!(self.stack.last(), Some(Frame::DefinitionDesc)) {
-                    self.stack.pop();
-                    self.push("\n");
-                }
-            }
-
-            TextileEvent::RawBlock { content } => {
-                self.push("notextile. ");
-                self.push(&content);
-                self.push("\n\n");
-            }
-
-            // ── Inline span open/close ──────────────────────────────────────
-            TextileEvent::StartBold => self.write_delim_open("*", Frame::Bold),
-            TextileEvent::EndBold => self.write_delim_close(is_bold, "*"),
-            TextileEvent::StartItalic => self.write_delim_open("_", Frame::Italic),
-            TextileEvent::EndItalic => self.write_delim_close(is_italic, "_"),
-            TextileEvent::StartUnderline => self.write_delim_open("+", Frame::Underline),
-            TextileEvent::EndUnderline => self.write_delim_close(is_underline, "+"),
-            TextileEvent::StartStrikethrough => self.write_delim_open("-", Frame::Strikethrough),
-            TextileEvent::EndStrikethrough => self.write_delim_close(is_strikethrough, "-"),
-            TextileEvent::StartSuperscript => self.write_delim_open("^", Frame::Superscript),
-            TextileEvent::EndSuperscript => self.write_delim_close(is_superscript, "^"),
-            TextileEvent::StartSubscript => self.write_delim_open("~", Frame::Subscript),
-            TextileEvent::EndSubscript => self.write_delim_close(is_subscript, "~"),
-            TextileEvent::StartCitation => self.write_delim_open("??", Frame::Citation),
-            TextileEvent::EndCitation => self.write_delim_close(is_citation, "??"),
-
-            TextileEvent::StartLink { url, title } => {
-                if self.accepts_inline() {
-                    self.push("\"");
-                }
-                self.stack.push(Frame::Link { url, title });
-            }
-            TextileEvent::EndLink => {
-                if let Some(Frame::Link { url, title }) = self.stack.pop()
-                    && self.accepts_inline()
+                if matches!(event, E::EndDefinitionTerm)
+                    && let Some(Frame::List {
+                        style: ListStyle::RedCloth,
+                        ..
+                    }) = self.stack.last()
                 {
-                    if let Some(t) = &title {
-                        self.push("(");
-                        self.push(t);
-                        self.push(")");
+                    self.put(" :=");
+                }
+            }
+
+            E::StartTable { attrs, summary } => {
+                self.begin_block(false);
+                let mut first_line = true;
+                if !attrs.is_empty() || summary.is_some() {
+                    self.put("table");
+                    self.attrs(&attrs);
+                    self.put(".");
+                    if let Some(summary) = summary {
+                        self.put(" ");
+                        self.put(&summary.replace(['\n', '\r'], " "));
                     }
-                    self.push("\":");
-                    self.push(&url);
+                    first_line = false;
                 }
-            }
-
-            TextileEvent::StartGenericSpan { attrs } => {
-                if self.accepts_inline() {
-                    self.push("%");
-                    if !attrs.is_empty() {
-                        let attrs_str = format_inline_attrs(&attrs);
-                        self.push(&attrs_str);
-                    }
-                }
-                self.stack.push(Frame::GenericSpan);
-            }
-            TextileEvent::EndGenericSpan => {
-                if matches!(self.stack.last(), Some(Frame::GenericSpan)) {
-                    self.stack.pop();
-                    if self.accepts_inline() {
-                        self.push("%");
-                    }
-                }
-            }
-
-            // ── Leaf inlines ────────────────────────────────────────────────
-            TextileEvent::Text(s) => {
-                if self.accepts_inline() {
-                    self.push(&s);
-                }
-            }
-            TextileEvent::InlineCode(s) => {
-                if self.accepts_inline() {
-                    self.push("@");
-                    self.push(&s);
-                    self.push("@");
-                }
-            }
-            TextileEvent::InlineImage { url, alt } => {
-                if self.accepts_inline() {
-                    self.push("!");
-                    self.push(&url);
-                    if let Some(a) = &alt {
-                        self.push("(");
-                        self.push(a);
-                        self.push(")");
-                    }
-                    self.push("!");
-                }
-            }
-            TextileEvent::FootnoteRef { label } => {
-                if self.accepts_inline() {
-                    self.push("[");
-                    self.push(&label);
-                    self.push("]");
-                }
-            }
-            TextileEvent::LineBreak => {
-                if self.accepts_inline() {
-                    self.push("\n");
-                }
-            }
-            TextileEvent::RawInline { content } => {
-                if self.accepts_inline() {
-                    self.push("==");
-                    self.push(&content);
-                    self.push("==");
-                }
-            }
-            TextileEvent::Acronym { text, title } => {
-                if self.accepts_inline() {
-                    self.push(&text);
-                    self.push("(");
-                    self.push(&title);
-                    self.push(")");
-                }
-            }
-        }
-    }
-
-    fn write_delim_open(&mut self, delim: &str, frame: Frame) {
-        if self.accepts_inline() {
-            self.push(delim);
-        }
-        self.stack.push(frame);
-    }
-
-    fn write_delim_close(&mut self, is_expected: fn(&Frame) -> bool, delim: &str) {
-        let matches_top = self.stack.last().is_some_and(is_expected);
-        if matches_top {
-            self.stack.pop();
-            // The closing delimiter belongs to the span that just closed,
-            // mirroring `write_delim_open`'s unconditional emission.
-            self.push(delim);
-        }
-    }
-}
-
-fn is_bold(f: &Frame) -> bool {
-    matches!(f, Frame::Bold)
-}
-fn is_italic(f: &Frame) -> bool {
-    matches!(f, Frame::Italic)
-}
-fn is_underline(f: &Frame) -> bool {
-    matches!(f, Frame::Underline)
-}
-fn is_strikethrough(f: &Frame) -> bool {
-    matches!(f, Frame::Strikethrough)
-}
-fn is_superscript(f: &Frame) -> bool {
-    matches!(f, Frame::Superscript)
-}
-fn is_subscript(f: &Frame) -> bool {
-    matches!(f, Frame::Subscript)
-}
-fn is_citation(f: &Frame) -> bool {
-    matches!(f, Frame::Citation)
-}
-
-fn align_marker(a: &str) -> &'static str {
-    match a {
-        "left" => "<",
-        "right" => ">",
-        "center" => "=",
-        "justify" => "<>",
-        _ => "",
-    }
-}
-
-fn cell_align_marker(a: &str) -> &'static str {
-    match a {
-        "left" => "<.",
-        "right" => ">.",
-        "center" => "=.",
-        "justify" => "<>.",
-        _ => "",
-    }
-}
-
-/// Mirrors `emit::emit_block_attrs`: `(class#id){style}[lang]((...))`.
-fn format_block_attrs(attrs: &BlockAttrs) -> String {
-    let mut s = String::new();
-    if let Some(class) = &attrs.class {
-        s.push('(');
-        s.push_str(class);
-        if let Some(id) = &attrs.id {
-            s.push('#');
-            s.push_str(id);
-        }
-        s.push(')');
-    } else if let Some(id) = &attrs.id {
-        s.push_str("(#");
-        s.push_str(id);
-        s.push(')');
-    }
-    if let Some(style) = &attrs.style {
-        s.push('{');
-        s.push_str(style);
-        s.push('}');
-    }
-    if let Some(lang) = &attrs.lang {
-        s.push('[');
-        s.push_str(lang);
-        s.push(']');
-    }
-    for _ in 0..attrs.indent_left {
-        s.push('(');
-    }
-    for _ in 0..attrs.indent_right {
-        s.push(')');
-    }
-    s
-}
-
-/// Mirrors `emit::emit_inline_attrs`: `{style}(class#id)[lang]` — note the
-/// different field order from `format_block_attrs`.
-fn format_inline_attrs(attrs: &BlockAttrs) -> String {
-    let mut s = String::new();
-    if let Some(style) = &attrs.style {
-        s.push('{');
-        s.push_str(style);
-        s.push('}');
-    }
-    if let Some(class) = &attrs.class {
-        s.push('(');
-        s.push_str(class);
-        if let Some(id) = &attrs.id {
-            s.push('#');
-            s.push_str(id);
-        }
-        s.push(')');
-    } else if let Some(id) = &attrs.id {
-        s.push_str("(#");
-        s.push_str(id);
-        s.push(')');
-    }
-    if let Some(lang) = &attrs.lang {
-        s.push('[');
-        s.push_str(lang);
-        s.push(']');
-    }
-    s
-}
-
-// ── Tests ──────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ast::BlockAttrs;
-
-    #[test]
-    fn test_writer_heading() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartHeading {
-            level: 1,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::Text("Hello".to_string()));
-        w.write_event(TextileEvent::EndHeading);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("h1. Hello"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_paragraph() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartParagraph {
-            align: None,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::Text("World".to_string()));
-        w.write_event(TextileEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("World"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_bold() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartParagraph {
-            align: None,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::StartBold);
-        w.write_event(TextileEvent::Text("bold".to_string()));
-        w.write_event(TextileEvent::EndBold);
-        w.write_event(TextileEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("*bold*"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_code_block() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::CodeBlock {
-            content: "print('hi')".to_string(),
-            language: None,
-        });
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("bc. print('hi')"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_footnote_def() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartFootnoteDef {
-            label: "1".to_string(),
-        });
-        w.write_event(TextileEvent::Text("Note content".to_string()));
-        w.write_event(TextileEvent::EndFootnoteDef);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("fn1. Note content"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_definition_list() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartDefinitionList);
-        w.write_event(TextileEvent::StartDefinitionTerm);
-        w.write_event(TextileEvent::Text("Term".to_string()));
-        w.write_event(TextileEvent::EndDefinitionTerm);
-        w.write_event(TextileEvent::StartDefinitionDesc);
-        w.write_event(TextileEvent::Text("Definition".to_string()));
-        w.write_event(TextileEvent::EndDefinitionDesc);
-        w.write_event(TextileEvent::EndDefinitionList);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains(";Term"), "got: {s:?}");
-        assert!(s.contains(":Definition"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_horizontal_rule() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::HorizontalRule);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("---"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_roundtrip_via_events() {
-        let input = "h1. Title\n\nA paragraph with *bold* text.\n\n* item one\n* item two\n";
-        let evts: Vec<_> = crate::events::events(input).collect();
-        let mut w = Writer::new(Vec::<u8>::new());
-        for e in evts {
-            w.write_event(e);
-        }
-        let bytes = w.finish();
-        let emitted_text = String::from_utf8(bytes).unwrap();
-        // Verify the emitted text re-parses cleanly
-        let (doc_orig, _) = crate::parse::parse(input);
-        let (doc_emit, _) = crate::parse::parse(&emitted_text);
-        assert_eq!(
-            doc_orig.blocks.len(),
-            doc_emit.blocks.len(),
-            "writer roundtrip block count mismatch"
-        );
-    }
-
-    #[test]
-    fn test_writer_citation() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartParagraph {
-            align: None,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::StartCitation);
-        w.write_event(TextileEvent::Text("cited".to_string()));
-        w.write_event(TextileEvent::EndCitation);
-        w.write_event(TextileEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("??cited??"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_acronym() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartParagraph {
-            align: None,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::Acronym {
-            text: "HTML".to_string(),
-            title: "HyperText Markup Language".to_string(),
-        });
-        w.write_event(TextileEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("HTML(HyperText Markup Language)"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_raw_block() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::RawBlock {
-            content: "<b>raw</b>".to_string(),
-        });
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("notextile. <b>raw</b>"), "got: {s:?}");
-    }
-
-    #[test]
-    fn test_writer_raw_inline() {
-        let mut w = Writer::new(Vec::<u8>::new());
-        w.write_event(TextileEvent::StartParagraph {
-            align: None,
-            attrs: BlockAttrs::default(),
-        });
-        w.write_event(TextileEvent::RawInline {
-            content: "<em>x</em>".to_string(),
-        });
-        w.write_event(TextileEvent::EndParagraph);
-        let bytes = w.finish();
-        let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("==<em>x</em>=="), "got: {s:?}");
-    }
-
-    /// The streaming `Writer` must produce byte-identical output to the
-    /// tree-based `emit::emit` for the same document — including the
-    /// quirky context-dependent `Paragraph` handling inside `Blockquote`/
-    /// list items, nested lists, tables, definition lists, and attrs-bearing
-    /// constructs.
-    #[test]
-    fn test_writer_byte_identical_to_builder() {
-        let inputs = [
-            "h1. Title\n\nA paragraph.\n",
-            "p(class#id){color:red}[en]<. Aligned styled paragraph.\n",
-            "h2(myclass). Styled heading\n\nBody.\n",
-            "A paragraph with *bold*, _italic_, -strike-, +underline+, ^super^, ~sub~, @code@, \"a link\":http://x/, \"titled link\"(a title):http://x/, [1], !img.png(alt text)!, ??cited??, %styled span%, %{color:red}(cls#id)[en]attrs span%, HTML(HyperText Markup Language).\n",
-            "* item one\n* item two\n\n# ordered one\n# ordered two\n",
-            "* outer\n** inner a\n** inner b\n* outer two\n",
-            "bq. A quoted paragraph.\n\nSecond paragraph in quote.\n",
-            "bq(myclass). Styled blockquote.\n",
-            "|_. Name|_. Age|\n|Alice|30|\n",
-            "|<. left|>. right|=. center|\n",
-            "table(mytable).\n|a|b|\n",
-            "term1\n:definition one\n\nterm2\n:definition two\n",
-            "bc. fn main() {}\n",
-            "bc(rust). fn main() {}\n",
-            "notextile. <b>raw</b>\n",
-            "---\n",
-            "fn1. A footnote body.\n",
-            "* item with **paragraph** text\n\np. continued content\n\n* second item\n",
-        ];
-        for input in inputs {
-            let (doc, _) = crate::parse::parse(input);
-            let built = crate::emit::emit(&doc);
-
-            let mut w = Writer::new(Vec::<u8>::new());
-            for e in crate::events::events(input) {
-                w.write_event(e);
-            }
-            let streamed = String::from_utf8(w.finish()).unwrap();
-
-            assert_eq!(
-                built, streamed,
-                "streaming Writer diverged from build() for input:\n{input}\n\
-                 build():\n{built:?}\nWriter:\n{streamed:?}"
-            );
-        }
-    }
-
-    /// Regression guard against reintroducing per-event `Block`/`Inline`
-    /// subtree reconstruction, plus a peak-memory-stays-roughly-constant
-    /// guard (both as ratios between a small and large run rather than
-    /// absolute thresholds — this test binary's threads share one
-    /// process-wide `#[global_allocator]`, so an absolute threshold isn't
-    /// robust to unrelated concurrent tests' allocation noise, but a
-    /// genuine unbounded-growth bug still shows up as a large ratio between
-    /// the two runs).
-    #[test]
-    fn test_writer_no_subtree_reconstruction_blowup() {
-        use crate::alloc_probe;
-
-        fn events_for(n: usize) -> Vec<TextileEvent> {
-            let mut evs = Vec::new();
-            for i in 0..n {
-                evs.push(TextileEvent::StartHeading {
-                    level: 2,
-                    attrs: BlockAttrs::default(),
+                self.stack.push(Frame::Table {
+                    first_line,
+                    first_row: true,
                 });
-                evs.push(TextileEvent::Text(format!("Section {i}")));
-                evs.push(TextileEvent::EndHeading);
-                evs.push(TextileEvent::StartParagraph {
-                    align: None,
-                    attrs: BlockAttrs::default(),
+            }
+            E::EndTable => {
+                self.stack.pop();
+                self.end_block();
+            }
+            E::StartTableCaption { attrs } => {
+                self.begin_table_line();
+                self.put("|=");
+                self.attrs(&attrs);
+                self.put(". ");
+                self.position = Position::Start;
+                self.stack.push(Frame::Caption);
+            }
+            E::TableColumns { spec } => {
+                self.begin_table_line();
+                self.put("|:");
+                self.put(&spec);
+                self.put("|");
+            }
+            E::StartTableRow { attrs, group } => {
+                if let Some(group) = group {
+                    self.begin_table_line();
+                    self.put(match group.kind {
+                        RowGroupKind::Head => "|^",
+                        RowGroupKind::Body => "|-",
+                        RowGroupKind::Foot => "|~",
+                    });
+                    self.attrs(&group.attrs);
+                    self.put(".");
+                }
+                let mut first = false;
+                if let Some(Frame::Table { first_row, .. }) = self.stack.last_mut() {
+                    first = std::mem::take(first_row);
+                }
+                self.stack.push(Frame::Row {
+                    first: first && attrs.is_empty(),
+                    attrs: Some(attrs),
                 });
-                evs.push(TextileEvent::Text("plain ".to_string()));
-                evs.push(TextileEvent::StartBold);
-                evs.push(TextileEvent::Text("bold".to_string()));
-                evs.push(TextileEvent::EndBold);
-                evs.push(TextileEvent::EndParagraph);
-                evs.push(TextileEvent::StartList { ordered: false });
-                for j in 0..2 {
-                    evs.push(TextileEvent::StartListItem);
-                    evs.push(TextileEvent::Text(format!("item {j}")));
-                    evs.push(TextileEvent::EndListItem);
-                }
-                evs.push(TextileEvent::EndList);
             }
-            evs
-        }
-
-        fn run(n: usize) -> usize {
-            let before = alloc_probe::alloc_count();
-            let evs = events_for(n);
-            let after_build = alloc_probe::alloc_count();
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                for e in evs {
-                    w.write_event(e);
+            E::StartTableCell {
+                is_header,
+                attrs,
+                colspan,
+                rowspan,
+            } => {
+                if let Some(Frame::Row { first, attrs: row }) = self.stack.last_mut()
+                    && let Some(row) = row.take()
+                {
+                    // `|=. ` at the start of a table would be a caption.
+                    let caption = *first && !is_header && attrs.align == Some(Align::Center);
+                    self.begin_row(&row);
+                    self.put(if caption { ". " } else { "" });
                 }
-                w.finish();
-            }
-            let after = alloc_probe::alloc_count();
-            std::hint::black_box(&out);
-            after - after_build.max(before)
-        }
-
-        let small = run(200).max(1);
-        let large = run(2000);
-        let ratio = large as f64 / small as f64;
-        assert!(
-            ratio < 20.0,
-            "allocation count did not scale near-linearly: {small} allocs @200 -> \
-             {large} allocs @2000 (ratio {ratio:.2}); this suggests reintroduced \
-             per-block subtree reconstruction"
-        );
-
-        fn run_peak(n: usize) -> usize {
-            let before = alloc_probe::reset_peak();
-            let evs = events_for(n);
-            let mut out = Vec::new();
-            {
-                let mut w = Writer::new(&mut out);
-                for e in evs {
-                    w.write_event(e);
+                self.put("|");
+                self.position = Position::Start;
+                if is_header || colspan.is_some() || rowspan.is_some() || !attrs.is_empty() {
+                    self.put(if is_header { "_" } else { "" });
+                    if let Some(n) = colspan {
+                        self.put(&format!("\\{n}"));
+                    }
+                    if let Some(n) = rowspan {
+                        self.put(&format!("/{n}"));
+                    }
+                    self.attrs(&attrs);
+                    self.put(". ");
+                    self.position = Position::Line;
+                } else {
+                    self.position = Position::Cell;
                 }
-                w.finish();
+                self.stack.push(Frame::Cell { empty: true });
             }
-            std::hint::black_box(&out);
-            alloc_probe::peak_since_reset(before)
-        }
+            E::EndTableCaption | E::EndTableCell => self.end_content(),
+            E::EndTableRow => {
+                if let Some(Frame::Row { attrs: None, .. }) = self.stack.pop() {
+                    self.put("|");
+                }
+            }
 
-        let small_peak = run_peak(500).max(1);
-        let large_peak = run_peak(5000);
-        let peak_ratio = large_peak as f64 / small_peak as f64;
-        assert!(
-            peak_ratio < 20.0,
-            "peak memory did not stay roughly constant across document sizes: \
-             {small_peak} bytes peak @500 -> {large_peak} bytes peak @5000 \
-             (ratio {peak_ratio:.2}); this suggests the writer is buffering O(document) \
-             instead of O(nesting depth)"
-        );
+            E::Text(s) => self.text(&s),
+            E::StartPhrase {
+                kind,
+                attrs,
+                cite,
+                bracketed,
+            } => {
+                self.begin_inline();
+                self.put(if bracketed { "[" } else { "" });
+                self.put(kind.delimiter());
+                self.attrs(&inline_attrs(&attrs));
+                if let Some(cite) = cite.filter(|url| syntax::is_phrase_cite(url, kind)) {
+                    self.put(":");
+                    self.url(&cite, "");
+                    self.put(" ");
+                }
+                self.stack.push(Frame::Phrase { kind, bracketed });
+                self.position = Position::Start;
+            }
+            E::EndPhrase => {
+                self.put_final_space();
+                if let Some(Frame::Phrase { kind, bracketed }) = self.stack.pop() {
+                    self.put(kind.delimiter());
+                    self.put(if bracketed { "]" } else { "" });
+                }
+                self.position = Position::Inner;
+            }
+            E::StartLink {
+                url,
+                title,
+                attrs,
+                bracketed,
+            } => {
+                self.begin_inline();
+                self.put(if bracketed { "[\"" } else { "\"" });
+                self.attrs(&inline_attrs(&attrs));
+                self.stack.push(Frame::Link {
+                    url,
+                    title,
+                    bracketed,
+                });
+                self.position = Position::Start;
+            }
+            E::EndLink => {
+                self.put_final_space();
+                if let Some(Frame::Link {
+                    url,
+                    title,
+                    bracketed,
+                }) = self.stack.pop()
+                {
+                    if self.position == Position::Start {
+                        // Without text there would be no link.
+                        self.put("$");
+                    }
+                    if let Some(title) = title.filter(|t| !t.is_empty()) {
+                        self.put(&format!("({})", parenthesized(&title)));
+                    }
+                    self.put("\":");
+                    self.url(&url, "");
+                    self.put(if bracketed { "]" } else { "" });
+                    self.after_url = !bracketed;
+                }
+                self.position = Position::Inner;
+            }
+            E::InlineCode(s) => self.code(&s),
+            E::RawInline { content } => self.raw(&content),
+            E::HtmlInline { content } => {
+                let first = self.position == Position::Block;
+                let unwraps =
+                    syntax::is_block_tag(&content) || first && syntax::starts_html_block(&content);
+                let splits_cell =
+                    content.contains('|') && self.in_cell() && !content.starts_with("<!--");
+                if splits_cell || unwraps && !self.sign_paragraph() {
+                    // `==` hides the tag.
+                    return self.raw(&content);
+                }
+                self.begin_inline();
+                self.put(&content);
+            }
+            E::InlineImage {
+                url,
+                alt,
+                attrs,
+                href,
+                bracketed,
+            } => {
+                self.begin_inline();
+                self.put(if bracketed { "[!" } else { "!" });
+                self.put(match attrs.align {
+                    Some(align @ (Align::Left | Align::Right | Align::Center)) => align.marker(),
+                    _ => "",
+                });
+                self.attrs(&inline_attrs(&attrs));
+                self.url(&url, "(!");
+                if let Some(alt) = alt.filter(|a| !a.is_empty()) {
+                    self.put(&format!("({})", parenthesized(&alt)));
+                }
+                self.put("!");
+                let linked = href.is_some();
+                if let Some(href) = href {
+                    self.put(":");
+                    self.url(&href, "");
+                }
+                self.put(if bracketed { "]" } else { "" });
+                self.after_url = linked && !bracketed;
+            }
+            E::FootnoteRef { label, linked } => {
+                self.begin_inline();
+                self.put(&format!("[{label}{}]", if linked { "" } else { "!" }));
+            }
+            E::NoteRef {
+                label,
+                attrs,
+                linked,
+            } => {
+                self.begin_inline();
+                self.put("[");
+                self.attrs(&inline_attrs(&attrs));
+                self.put(&format!("#{label}{}]", if linked { "" } else { "!" }));
+            }
+            E::LineBreak | E::SoftBreak => {
+                self.put_final_space();
+                if self.position != Position::Inner {
+                    // A newline would leave a blank line, which ends the block.
+                    if self.position == Position::Block {
+                        self.sign_paragraph();
+                    }
+                    self.put("<br />");
+                    self.position = Position::Inner;
+                } else if matches!(event, E::LineBreak) {
+                    self.put("\n");
+                    self.position = Position::Line;
+                } else {
+                    self.put("\n ");
+                    self.position = Position::Start;
+                }
+            }
+            E::Acronym { text, title } => {
+                self.begin_inline();
+                self.put(&format!("{text}({})", parenthesized(&title)));
+            }
+        }
     }
+
+    fn begin_row(&mut self, attrs: &BlockAttrs) {
+        // The row is the innermost frame; its table is around it.
+        let len = self.stack.len();
+        if len >= 2
+            && let Frame::Table { first_line, .. } = &mut self.stack[len - 2]
+        {
+            let first = std::mem::take(first_line);
+            self.begin_line(first);
+        }
+        if !attrs.is_empty() {
+            self.attrs(attrs);
+            self.put(". ");
+        }
+    }
+
+    // ── Inlines ───────────────────────────────────────────────────────────────
+
+    /// Write a URL, percent-encoding what would end it.
+    fn url(&mut self, url: &str, also: &str) {
+        let mut depth = 0i32;
+        let nested = url.chars().all(|c| {
+            depth += (c == '[') as i32 - (c == ']') as i32;
+            depth >= 0
+        }) && depth == 0;
+        let mut encoded = String::with_capacity(url.len());
+        for c in url.chars() {
+            if matches!(c, ' ' | '\t'..='\r')
+                || "|^'\"*<".contains(c)
+                || also.contains(c)
+                || !nested && "[]".contains(c)
+            {
+                encoded.push_str(&format!("%{:02X}", c as u32));
+            } else {
+                encoded.push(c);
+            }
+        }
+        self.put(&encoded);
+    }
+
+    fn code(&mut self, content: &str) {
+        if content.is_empty() {
+            return;
+        }
+        if content.contains('@') {
+            self.verbatim("<code>", content, "</code>");
+        } else {
+            self.verbatim("@", content, "@");
+        }
+    }
+
+    fn raw(&mut self, content: &str) {
+        if content.is_empty() {
+            return;
+        }
+        if content.contains("==") || content.starts_with('=') || content.ends_with('=') {
+            self.verbatim("<notextile>", content, "</notextile>");
+        } else {
+            self.verbatim("==", content, "==");
+        }
+    }
+
+    fn verbatim(&mut self, open: &str, content: &str, close: &str) {
+        self.begin_inline();
+        let bracketed = open.len() <= 2 && (self.last == '[' || !verbatim_after(self.last));
+        self.put(if bracketed { "[" } else { "" });
+        self.put(open);
+        // A blank line would end the block.
+        for (i, line) in content
+            .split('\n')
+            .enumerate()
+            .filter(|(i, line)| *i == 0 || !syntax::is_blank(line))
+        {
+            self.put(if i > 0 { "\n" } else { "" });
+            self.put(line);
+        }
+        self.put(close);
+        self.put(if bracketed { "]" } else { "" });
+    }
+
+    fn encloses(&self, test: impl Fn(&Frame) -> bool) -> bool {
+        self.stack.iter().rev().any(test)
+    }
+
+    /// Whether a `|` in text would be read as the end of something.
+    fn in_cell(&self) -> bool {
+        self.encloses(|f| matches!(f, Frame::Cell { .. } | Frame::Caption))
+    }
+
+    fn text(&mut self, s: &str) {
+        let in_link = self.encloses(|f| matches!(f, Frame::Link { .. }));
+        let in_cell = self.in_cell();
+        let in_redcloth = self.encloses(|f| {
+            matches!(
+                f,
+                Frame::List {
+                    style: ListStyle::RedCloth,
+                    ..
+                }
+            )
+        });
+        let mut special_next = false;
+        let b = s.as_bytes();
+        let mut run_end = 0;
+        let mut run_escaped = false;
+        let mut word_start = 0;
+        for (i, c) in s.char_indices() {
+            if c == ' ' || c == '\t' {
+                if self.position == Position::Inner {
+                    self.space.push(c);
+                } else {
+                    self.begin_inline();
+                    self.put_reference(c);
+                }
+                word_start = i + 1;
+                continue;
+            }
+            let position = self.position;
+            let after_url = self.after_url && self.space.is_empty();
+            self.begin_inline();
+            let rest = &s[i..];
+            let next = rest[c.len_utf8()..].chars().next();
+            let prev = self.last;
+            let opens = position != Position::Inner || opens_after(prev);
+            let special = match c {
+                c if c.is_ascii_control() => c != '\0',
+                '*' | '_' | '-' | '+' | '^' | '~' | '%' | '?' => {
+                    if i >= run_end {
+                        let len = b[i..].iter().take_while(|&&x| x == b[i]).count();
+                        run_end = i + len;
+                        let next = s[run_end..].chars().next();
+                        run_escaped = self.run_is_markup(b[i], len, next, opens)
+                            || (position != Position::Inner || next.is_none())
+                                && self.touches_delimiter(c);
+                    }
+                    run_escaped
+                }
+                '"' => {
+                    let may_link = in_link
+                        || self.quote_open
+                            && next == Some(':')
+                            && !rest[2..].starts_with(|c: char| c.is_ascii_whitespace());
+                    self.quote_open |= !may_link;
+                    may_link
+                }
+                ':' => i == 0 && matches!(prev, '"' | '!') || in_redcloth && next == Some('='),
+                '@' => opens || verbatim_after(prev) || is_delimiter(prev),
+                '=' => {
+                    (opens || verbatim_after(prev) || is_delimiter(prev))
+                        && matches!(next, None | Some('='))
+                        || in_redcloth && next == Some(':')
+                }
+                // `!url!`, where the URL may turn out to be the next construct.
+                '!' => {
+                    let ends_image = self.image_open && prev != '!';
+                    self.image_open |= next.is_none();
+                    ends_image
+                        || next.is_some_and(|c| !c.is_ascii_whitespace() && c != '!')
+                            && !rest.starts_with("!= ")
+                }
+                '&' => syntax::reference_len(rest).is_some(),
+                '<' => next.is_none_or(|c| c.is_ascii_alphabetic() || c == '/' || c == '!'),
+                '|' => in_cell || position != Position::Inner,
+                '[' => match next {
+                    Some('0'..='9') => position == Position::Inner,
+                    Some(_) => {
+                        let used = scan_attrs(&rest[1..], Allow::Basic).used;
+                        rest[1 + used..].starts_with('#')
+                            || position != Position::Inner && syntax::link_alias(rest).is_some()
+                    }
+                    // With a `]` after the next construct, both would disappear.
+                    None => true,
+                },
+                '(' => {
+                    let word = &s[word_start..i];
+                    let (bytes, chars) = acronym_len(word);
+                    bytes == word.len() && chars >= 3 && word.starts_with(char::is_uppercase)
+                }
+                // The end of a title.
+                ')' => in_link && next.is_none(),
+                // Alone, this would stand for the URL.
+                '$' => {
+                    position != Position::Inner
+                        && next.is_none()
+                        && matches!(self.stack.last(), Some(Frame::Link { .. }))
+                }
+                _ => false,
+            };
+            if !is_word(c) {
+                word_start = i + c.len_utf8();
+            }
+            let special = special
+                || std::mem::take(&mut special_next)
+                || position != Position::Inner && self.starts_markup(position, rest);
+            if special && after_url && matches!(c, '<' | '"') {
+                // These end the URL, while a reference would continue it.
+                self.put(c.encode_utf8(&mut [0; 4]));
+                special_next = true;
+            } else if special {
+                self.put_reference(c);
+            } else {
+                self.put(c.encode_utf8(&mut [0; 4]));
+            }
+        }
+    }
+
+    /// Whether a run of delimiters in text could open or close a phrase.
+    fn run_is_markup(&self, b: u8, len: usize, next: Option<char>, opens: bool) -> bool {
+        // At the end of the text, the run may go on in the next construct.
+        let kind = PhraseKind::from_run(b, len);
+        if kind.is_none() {
+            return next.is_none() && b != b'?' && len < 3 && opens;
+        }
+        let can_open = opens && next.is_none_or(|c| !c.is_ascii_whitespace());
+        let can_close = next.is_none_or(|c| closes_before(c) || c.is_ascii_punctuation())
+            && self.encloses(|f| matches!(f, Frame::Phrase { kind: k, .. } if Some(*k) == kind));
+        can_open || can_close
+    }
+
+    /// Whether text that begins or ends with `c`, at the edge of what encloses
+    /// it, would run together with the delimiter there.
+    fn touches_delimiter(&self, c: char) -> bool {
+        matches!(self.stack.last(), Some(Frame::Phrase { kind, .. }) if kind.delimiter().starts_with(c))
+    }
+
+    /// Whether text at a position where markup other than phrases can start
+    /// would be read as such.
+    fn starts_markup(&self, position: Position, rest: &str) -> bool {
+        if let Some(Frame::Phrase { .. } | Frame::Link { .. }) = self.stack.last() {
+            // `*.` can begin a list item, `*:` give a source.
+            return rest.starts_with(['.', ':']) || scan_attrs(rest, Allow::Basic).used > 0;
+        }
+        if position == Position::Start {
+            return false;
+        }
+        if position == Position::Cell
+            && (rest.starts_with(':') || syntax::cell_start(rest).is_some())
+        {
+            return true;
+        }
+        let line = rest.split('\n').next().unwrap_or(rest);
+        syntax::list_marker(line).is_some()
+            || syntax::redcloth_marker(line).is_some()
+            || syntax::row_start(line).is_some()
+            || syntax::table_signature(line).is_some()
+            || syntax::is_rule(line.trim_end())
+            || position == Position::Block
+                && (syntax::signature(line).is_some()
+                    || syntax::note_start(line).is_some()
+                    || syntax::note_list(line).is_some())
+    }
+}
+
+/// Inline constructs take neither alignment nor padding.
+fn inline_attrs(attrs: &BlockAttrs) -> BlockAttrs {
+    BlockAttrs {
+        class: attrs.class.clone(),
+        id: attrs.id.clone(),
+        style: attrs.style.clone(),
+        lang: attrs.lang.clone(),
+        ..BlockAttrs::default()
+    }
+}
+
+/// Text for between parentheses, where nothing can be escaped.
+fn parenthesized(s: &str) -> String {
+    let lines: Vec<_> = s.lines().filter(|l| !syntax::is_blank(l)).collect();
+    lines.join("\n").replace(')', "]")
 }

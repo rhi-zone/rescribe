@@ -84,15 +84,9 @@ fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
     for inline in inlines {
         match inline {
             Inline::Text(s, _) => words_from_str(s, out),
-            Inline::Bold(children, _)
-            | Inline::Italic(children, _)
-            | Inline::Underline(children, _)
-            | Inline::Strikethrough(children, _)
-            | Inline::Superscript(children, _)
-            | Inline::Subscript(children, _)
-            | Inline::Citation(children, _) => words_from_inlines(children, out),
-            Inline::Link { children, .. } => words_from_inlines(children, out),
-            Inline::GenericSpan { children, .. } => words_from_inlines(children, out),
+            Inline::Phrase { children, .. } | Inline::Link { children, .. } => {
+                words_from_inlines(children, out);
+            }
             Inline::Code(s, _) => words_from_str(s, out),
             Inline::Acronym { text, title, .. } => {
                 words_from_str(text, out);
@@ -100,14 +94,17 @@ fn words_from_inlines(inlines: &[Inline], out: &mut Vec<String>) {
             }
             Inline::Image { .. }
             | Inline::FootnoteRef { .. }
+            | Inline::NoteRef { .. }
             | Inline::LineBreak(_)
+            | Inline::SoftBreak(_)
+            | Inline::Html(_, _)
             | Inline::Raw(_, _) => {}
         }
     }
 }
 
 fn words_from_cell(cell: &TableCell, out: &mut Vec<String>) {
-    words_from_inlines(&cell.inlines, out);
+    words_from_blocks(&cell.blocks, out);
 }
 
 fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
@@ -120,24 +117,33 @@ fn words_from_blocks(blocks: &[Block], out: &mut Vec<String>) {
             Block::Blockquote { blocks: inner, .. } => words_from_blocks(inner, out),
             Block::List { items, .. } => {
                 for item in items {
-                    words_from_blocks(item, out);
+                    words_from_blocks(&item.blocks, out);
                 }
             }
-            Block::Table { rows, .. } => {
+            Block::Table { caption, rows, .. } => {
+                if let Some(caption) = caption {
+                    words_from_inlines(&caption.inlines, out);
+                }
                 for row in rows {
                     for cell in &row.cells {
                         words_from_cell(cell, out);
                     }
                 }
             }
-            Block::FootnoteDef { inlines, .. } => words_from_inlines(inlines, out),
+            Block::FootnoteDef { inlines, .. } | Block::NoteDef { inlines, .. } => {
+                words_from_inlines(inlines, out)
+            }
             Block::DefinitionList { items, .. } => {
-                for (term, def) in items {
-                    words_from_inlines(term, out);
-                    words_from_inlines(def, out);
+                for item in items {
+                    words_from_blocks(&item.blocks, out);
                 }
             }
-            Block::HorizontalRule { .. } | Block::Raw { .. } => {}
+            Block::HorizontalRule { .. }
+            | Block::NoteList { .. }
+            | Block::LinkAlias { .. }
+            | Block::Comment { .. }
+            | Block::Raw { .. }
+            | Block::Html { .. } => {}
         }
     }
 }

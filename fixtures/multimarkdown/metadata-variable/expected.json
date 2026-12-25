@@ -1,0 +1,9 @@
+{
+  "description": "[%key] stands for the value of a metadata key",
+  "category": "happy",
+  "metadata": {"Title":"Doc"},
+  "assertions": [
+    {"path":"/0/1","kind":"mmd:variable"},
+    {"path":"/0/1/0","kind":"text","props":{"content":"Title"}}
+  ]
+}

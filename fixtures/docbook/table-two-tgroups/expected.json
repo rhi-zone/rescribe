@@ -1,0 +1,13 @@
+{
+  "description": "a table with two <tgroup>s has the rows of both, and its source, which tells them apart",
+  "assertions": [
+    {
+      "path": "/0/0",
+      "kind": "table",
+      "children_count": 2,
+      "props": {
+        "docbook:raw": "<informaltable><tgroup cols=\"1\"><tbody><row><entry>a</entry></row></tbody></tgroup><tgroup cols=\"2\"><tbody><row><entry>b</entry><entry>c</entry></row></tbody></tgroup></informaltable>"
+      }
+    }
+  ]
+}

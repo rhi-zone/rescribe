@@ -1,0 +1,9 @@
+{
+  "description": "A large color table",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:color": "#000107" } },
+    { "path": "/0/1", "kind": "span", "props": { "style:color": "#03e807" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

@@ -1,7 +1,7 @@
 {
-  "description": "File block with <file> tags",
+  "description": "File block with <file> tags is a code block; one newline next to each tag is not content",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "file_block" }
+    { "path": "/0", "kind": "code_block", "props": { "content": "some file content", "dokuwiki:tag": "file" } }
   ]
 }

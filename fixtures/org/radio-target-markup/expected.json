@@ -1,0 +1,10 @@
+{
+  "description": "A radio target can contain markup, and is matched by text with the same markup",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "span", "props": { "id": "key term", "org:radio-target": true }, "children_count": 2 },
+    { "path": "/0/1/0", "kind": "strong" },
+    { "path": "/0/3", "kind": "link", "props": { "url": "#key term" }, "children_count": 2 },
+    { "path": "/0/3/0", "kind": "strong" }
+  ]
+}

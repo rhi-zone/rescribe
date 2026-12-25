@@ -1,0 +1,9 @@
+{
+  "description": "\\d moves down half a line and \\u back up",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "subscript" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "2" } }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "description": "the XML declaration names a single-byte encoding, in which byte E9 is e with acute; input must be given to the parser as bytes",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Café" } }
+  ]
+}

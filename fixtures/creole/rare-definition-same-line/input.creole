@@ -1,0 +1,2 @@
+; Second title: Second definition
+beginning on the same line.

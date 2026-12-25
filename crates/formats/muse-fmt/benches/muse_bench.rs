@@ -1,6 +1,6 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use muse_fmt::MuseDoc;
-use rescribe_format_api::{Emit, Parse};
+use rescribe_format_api::{Emit, Events, Parse};
 
 const SMALL: &str = r#"* Hello World
 
@@ -61,14 +61,14 @@ pub fn add(a: i32, b: i32) -> i32 {
 
 ** Blockquotes
 
-<blockquote>
+<quote>
 This is a blockquote that spans multiple lines of text.
-</blockquote>
+</quote>
 
 ** Text Formatting
 
-This paragraph has **bold**, *italic*, _underline_, ~~strikethrough~~, =code=,
-H<sub>2</sub>O subscript and x^2^ superscript.
+This paragraph has **bold**, *italic*, _underline_, <del>strikethrough</del>, =code=,
+H<sub>2</sub>O subscript and x<sup>2</sup> superscript.
 
 ** Links and Images
 
@@ -106,7 +106,7 @@ Line two of the verse
 
 ** Comments
 
-;; This is a comment line
+; This is a comment line
 
 ** More Content
 
@@ -126,7 +126,7 @@ Content under a level-4 heading.
 
 ** Anchors and Line Breaks
 
-<anchor intro>This paragraph has an anchor.
+#intro This paragraph has an anchor.
 
 A paragraph with a hard<br>line break in it.
 
@@ -149,6 +149,12 @@ fn bench_muse_parse_medium(c: &mut Criterion) {
     });
 }
 
+fn bench_muse_events_medium(c: &mut Criterion) {
+    c.bench_function("muse_events_medium", |b| {
+        b.iter(|| MuseDoc::events(std::hint::black_box(MEDIUM.as_bytes())).count());
+    });
+}
+
 fn bench_muse_emit_medium(c: &mut Criterion) {
     c.bench_function("muse_emit_medium", |b| {
         let (doc, _) = MuseDoc::parse(MEDIUM.as_bytes());
@@ -162,6 +168,7 @@ criterion_group!(
     benches,
     bench_muse_parse_small,
     bench_muse_parse_medium,
+    bench_muse_events_medium,
     bench_muse_emit_medium,
 );
 criterion_main!(benches);

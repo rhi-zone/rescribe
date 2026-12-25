@@ -1,0 +1,14 @@
+{
+  "description": "A number that does not follow starts a new list, but 1 continues (example from the Text::Amuse manual)",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "list_style": "lower-alpha", "start": 2 } },
+    { "path": "/1", "kind": "list", "props": { "list_style": "lower-alpha", "start": 4 } },
+    { "path": "/1/0/1", "kind": "list", "props": { "ordered": true, "start": 3 } },
+    { "path": "/1/0/2", "kind": "list", "props": { "ordered": true, "start": 2 } },
+    { "path": "/1/0/2/0/1", "kind": "list", "props": { "list_style": "lower-roman", "start": 4 } },
+    { "path": "/1/0/2/0/1/1/0/0", "kind": "text", "props": { "content": "five" } },
+    { "path": "/1/1", "kind": "list_item" },
+    { "path": "/1/1/0/0", "kind": "text", "props": { "content": "five" } }
+  ]
+}

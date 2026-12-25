@@ -1,0 +1,2 @@
+.MT a@example.com
+.ME

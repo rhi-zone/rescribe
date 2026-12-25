@@ -1,1 +1,1 @@
-Footnote^1^
+Footnote[^1^]

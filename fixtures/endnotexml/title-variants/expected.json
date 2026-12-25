@@ -1,0 +1,27 @@
+{
+  "description": "Alternative titles, translated authors and journal abbreviations are misc fields named by their element path, in source order; the journal's full name is the container title for lack of a secondary title",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 10 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "title", "endnote:field": "titles/title" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "T" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/alt-title" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/short-title" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "S" } },
+    { "path": "/0/0/3", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "titles/translated-title" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "R" } },
+    { "path": "/0/0/4", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "translated-authors/author" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "Eco, Umberto" } },
+    { "path": "/0/0/5", "kind": "bibliography_field", "props": { "field:role": "container_title", "endnote:field": "periodical/full-title" } },
+    { "path": "/0/0/5/0", "kind": "text", "props": { "content": "Journal of Examples" } },
+    { "path": "/0/0/6", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "periodical/abbr-1" } },
+    { "path": "/0/0/6/0", "kind": "text", "props": { "content": "J. Ex." } },
+    { "path": "/0/0/7", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "periodical/abbr-2" } },
+    { "path": "/0/0/7/0", "kind": "text", "props": { "content": "J Ex" } },
+    { "path": "/0/0/8", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "periodical/abbr-3" } },
+    { "path": "/0/0/8/0", "kind": "text", "props": { "content": "JE" } },
+    { "path": "/0/0/9", "kind": "bibliography_field", "props": { "field:role": "misc", "endnote:field": "alt-periodical/full-title" } },
+    { "path": "/0/0/9/0", "kind": "text", "props": { "content": "Examples" } }
+  ]
+}

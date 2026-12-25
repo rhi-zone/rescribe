@@ -32,10 +32,23 @@ MediaWiki markup reference: https://www.mediawiki.org/wiki/Help:Formatting
 - [x] preformatted / code block (`<pre>`) -- `code-block`, `pre-block`
 - [x] table (wiki table syntax `{| ... |}`) -- `table`
 - [x] table with caption (`|+`) -- `table-caption`
+- [x] caption after a row -- `rare-table-late-caption`
 - [x] table header row (`!`) -- `table-header`
 - [x] `<blockquote>` -- `blockquote`
 - [x] `<syntaxhighlight>`/`<source>` code blocks -- `syntaxhighlight`
 - [x] magic words (`__TOC__`, `__NOTOC__`, etc.) -- `magic-words`
+- [x] paragraph continued over lines -- `paragraph-lines`
+- [x] `<pre>` with attributes and character references -- `pre-attrs-entities`
+- [x] space-indented text with inline markup -- `preformatted-markup`
+- [x] indentation (`:`) -- `indent`
+- [x] definition on the term's line (`; t : d`) -- `definition-same-line`
+- [x] colon inside bold in a term -- `definition-colon-in-bold`
+- [x] mixed nested lists (`#*`, `#:`) -- `nested-list-mixed`
+- [x] text after a rule -- `rule-with-text`
+- [x] `<hr>` -- `html-hr`
+- [x] HTML block elements -- `html-div`, `html-list`
+- [x] comment on its own lines -- `comment-block`
+- [x] redirect -- `redirect`
 
 ## Inline constructs
 
@@ -55,25 +68,52 @@ MediaWiki markup reference: https://www.mediawiki.org/wiki/Help:Formatting
 - [x] template transclusion (`{{Template}}`) -- `template-inline`, `adv-template`
 - [x] reference / footnote (`<ref>`) -- `footnote-ref`
 - [x] inline math (`<math>`) -- `math-inline`
+- [x] bold and italic together -- `bold-italic`, `rare-apostrophe-italic`
+- [x] runs of four and six apostrophes -- `rare-apostrophe-four`, `rare-apostrophe-six`
+- [x] apostrophes across tags and lines -- `rare-apostrophe-across-tag`, `rare-apostrophe-line-in-tag`
+- [x] one-letter word after a list marker -- `rare-apostrophe-list-word`
+- [x] `<b>`, `<i>` -- `html-bold-italic`
+- [x] `<del>`, `<ins>` -- `del-ins`
+- [x] other inline HTML -- `html-span`
+- [x] markup inside `<code>` -- `code-markup`
+- [x] link trail -- `link-trail`
+- [x] bare URL -- `link-bare`
+- [x] external link without text -- `link-external-bare-brackets`
+- [x] link to a category or file page (`[[:...]]`) -- `link-category`
+- [x] character references -- `entities`
+- [x] inline comment -- `comment-inline`
+- [x] named reference -- `ref-name`
+- [x] inline `<syntaxhighlight>` -- `syntaxhighlight-inline`
+- [x] other extension tags -- `extension-tag`
+- [x] multi-line template -- `template-multiline`
 
 ## Properties
 
 - [x] heading levels h4-h6 -- `heading-h4`, `heading-h5`, `heading-h6`
 - [x] link display text (internal) -- covered by `rare-link-display`
+- [x] image options and caption -- `image-options`
+- [x] table, row and cell attributes -- `table-attrs`
+- [x] heading with uneven `=` runs -- `heading-uneven`
 
 ## Composition (integration)
 
 - [x] nested lists (2+ levels) -- `nested-list`
 - [x] inline markup inside table cells -- `inline-in-table`
 - [x] inline markup inside list items -- `inline-in-list`
+- [x] table inside a cell -- `table-nested`
+- [x] blocks inside a cell -- `table-cell-blocks`
 
 ## Adversarial
 
 - [x] empty document -- `adv-empty`
 - [x] template / transclusion (parser must not crash or infinitely recurse) -- `adv-template`
 - [x] unclosed bold/italic -- `adv-unclosed-bold`
+- [x] unclosed bold and italic together -- `adv-unclosed-bold-italic`
 - [x] unclosed `<ref>` -- `adv-unclosed-ref`
 - [x] table with missing `|}` close -- `adv-table-unclosed`
+- [x] unclosed `{{` -- `adv-unclosed-template`
+- [x] unclosed comment -- `adv-unclosed-comment`
+- [x] misnested tags -- `adv-misnested-tags`
 
 ## Pathological
 

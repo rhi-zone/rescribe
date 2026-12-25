@@ -1,0 +1,10 @@
+{
+  "description": "<class>, <sc> and <sf>",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "classes": "x" } },
+    { "path": "/0/2", "kind": "small_caps" },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/4", "kind": "span" }
+  ]
+}

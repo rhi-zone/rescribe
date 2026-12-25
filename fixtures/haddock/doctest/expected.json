@@ -1,10 +1,7 @@
 {
-  "description": ">>> expression with result produces a doc_test node",
+  "description": "An example is a code block that keeps its expression and result apart",
+  "category": "happy",
   "assertions": [
-    {
-      "path": "/0",
-      "kind": "doc_test",
-      "props": { "expression": "1 + 1", "result": "2" }
-    }
+    { "path": "/0", "kind": "code_block", "props": { "content": ">>> 1 + 1\n2", "haddock:block": "doctest", "haddock:expression": "1 + 1", "haddock:result": "2" } }
   ]
 }

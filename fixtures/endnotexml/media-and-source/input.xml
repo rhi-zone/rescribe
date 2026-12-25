@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <image>fig.png</image>
+      <caption>A figure</caption>
+      <availability>On request</availability>
+      <remote-source>S</remote-source>
+      <remote-database-name>PubMed</remote-database-name>
+      <remote-database-provider>NLM</remote-database-provider>
+    </record>
+  </records>
+</xml>

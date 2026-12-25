@@ -825,7 +825,7 @@ dependencies = [
 name = "docbook-fmt"
 version = "0.1.0"
 dependencies = [
- "quick-xml 0.39.4",
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
@@ -903,10 +903,11 @@ dependencies = [
 name = "endnotexml-fmt"
 version = "0.1.0"
 dependencies = [
- "quick-xml 0.39.4",
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
+ "xml-entities",
 ]
 
 [[package]]
@@ -1404,7 +1405,6 @@ name = "html-fmt"
 version = "0.1.0"
 dependencies = [
  "html5ever",
- "markup5ever_rcdom",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
@@ -2149,18 +2149,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "markup5ever_rcdom"
-version = "0.36.0+unofficial"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e5fc8802e8797c0dfdd2ce5c21aa0aee21abbc7b3b18559100651b3352a7b63"
-dependencies = [
- "html5ever",
- "markup5ever",
- "tendril",
- "xml5ever",
-]
-
-[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2518,10 +2506,11 @@ dependencies = [
 name = "opml-fmt"
 version = "0.1.0"
 dependencies = [
- "quick-xml 0.39.4",
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
+ "xml-entities",
 ]
 
 [[package]]
@@ -3311,6 +3300,7 @@ dependencies = [
  "rescribe-write-gfm",
  "rescribe-write-icml",
  "rescribe-write-markdown",
+ "rescribe-write-markdown-strict",
  "rescribe-write-ms",
  "rescribe-write-revealjs",
  "rescribe-write-s5",
@@ -3442,8 +3432,9 @@ dependencies = [
 name = "rescribe-read-gfm"
 version = "0.1.0"
 dependencies = [
- "pulldown-cmark 0.12.2",
+ "commonmark-fmt",
  "rescribe-core",
+ "rescribe-format-api",
  "rescribe-std",
 ]
 
@@ -3466,8 +3457,8 @@ dependencies = [
 name = "rescribe-read-markdown-strict"
 version = "0.1.0"
 dependencies = [
- "pulldown-cmark 0.12.2",
  "rescribe-core",
+ "rescribe-read-gfm",
  "rescribe-std",
 ]
 
@@ -3507,7 +3498,9 @@ name = "rescribe-write-commonmark"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-read-commonmark",
  "rescribe-std",
+ "rescribe-write-markdown",
 ]
 
 [[package]]
@@ -3531,7 +3524,9 @@ name = "rescribe-write-gfm"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-read-gfm",
  "rescribe-std",
+ "rescribe-write-markdown",
 ]
 
 [[package]]
@@ -3546,7 +3541,9 @@ dependencies = [
 name = "rescribe-write-markdown"
 version = "0.1.0"
 dependencies = [
+ "commonmark-fmt",
  "rescribe-core",
+ "rescribe-format-api",
  "rescribe-read-markdown",
  "rescribe-std",
 ]
@@ -3556,7 +3553,9 @@ name = "rescribe-write-markdown-strict"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
+ "rescribe-read-markdown-strict",
  "rescribe-std",
+ "rescribe-write-markdown",
 ]
 
 [[package]]
@@ -3625,8 +3624,15 @@ dependencies = [
 name = "ris"
 version = "0.1.0"
 dependencies = [
+ "docbook-fmt",
+ "endnotexml-fmt",
+ "jats-fmt",
  "rescribe-core",
+ "rescribe-fmt-bibtex",
+ "rescribe-fmt-csl-json",
+ "rescribe-format-api",
  "rescribe-std",
+ "tei-fmt",
 ]
 
 [[package]]
@@ -3695,6 +3701,7 @@ dependencies = [
 name = "rtf-fmt"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
@@ -4179,7 +4186,7 @@ dependencies = [
 name = "tei-fmt"
 version = "0.1.0"
 dependencies = [
- "quick-xml 0.39.4",
+ "encoding_rs",
  "rescribe-core",
  "rescribe-format-api",
  "rescribe-std",
@@ -5310,16 +5317,6 @@ name = "xml-entities"
 version = "0.1.0"
 dependencies = [
  "entities",
-]
-
-[[package]]
-name = "xml5ever"
-version = "0.36.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f57dd51b88a4b9f99f9b55b136abb86210629d61c48117ddb87f567e51e66be7"
-dependencies = [
- "log",
- "markup5ever",
 ]
 
 [[package]]

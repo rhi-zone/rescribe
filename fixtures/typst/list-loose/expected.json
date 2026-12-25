@@ -1,0 +1,7 @@
+{
+  "description": "A blank line between items keeps one list, but not a tight one",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2, "props": { "tight": false } }
+  ]
+}

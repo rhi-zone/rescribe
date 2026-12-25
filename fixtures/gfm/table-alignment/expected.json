@@ -1,8 +1,8 @@
 {
-  "description": "Table with alignment markers produces table structure (alignment not tracked in IR)",
+  "description": "Table with alignment markers produces table structure and the alignment of each column",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "table" },
+    { "path": "/0", "kind": "table", "props": { "column_alignments": "left,center,right,none" } },
     { "path": "/0/0", "kind": "table_row" },
     { "path": "/0/0/0", "kind": "table_header" },
     { "path": "/0/0/1", "kind": "table_header" },

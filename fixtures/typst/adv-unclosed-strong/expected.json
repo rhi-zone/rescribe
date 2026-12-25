@@ -1,0 +1,9 @@
+{
+  "description": "An unclosed asterisk is text, up to the end of the paragraph",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "*bold" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "next" } }
+  ]
+}

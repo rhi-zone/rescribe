@@ -1,0 +1,8 @@
+{
+  "description": "a signature block is a tagged div",
+  "assertions": [
+    { "path": "/0/1", "kind": "div", "props": {"jats:tag": "sig-block"}, "children_count": 1 },
+    { "path": "/0/1/0", "kind": "div", "props": {"jats:tag": "sig"}, "children_count": 3 },
+    { "path": "/0/1/0/1", "kind": "line_break" }
+  ]
+}

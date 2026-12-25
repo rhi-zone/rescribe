@@ -1,0 +1,8 @@
+{
+  "description": "phpBB quote with quoted author and attributes",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "bbcode:author": "A [b] \"x\"", "bbcode:attributes": "=\"A [b] \\\"x\\\"\" post_id=12 user_id=3" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

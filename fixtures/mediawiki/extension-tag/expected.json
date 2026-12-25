@@ -1,0 +1,7 @@
+{
+  "description": "Content of other extension tags is preserved verbatim",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0/0","kind":"raw_inline","props":{"format":"mediawiki","content":"<gallery>\nFile:A.png|One\n</gallery>"}}
+  ]
+}

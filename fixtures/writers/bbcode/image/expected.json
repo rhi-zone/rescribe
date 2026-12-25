@@ -1,4 +1,4 @@
 {
-  "description": "An image emits as [img]url[/img] (bbcode-fmt's AST does not carry alt text)",
-  "output_contains": ["[img]http://example.com/pic.png[/img]"]
+  "description": "An image emits as [img] with its alternative text as an attribute",
+  "output_contains": ["[img alt=alt text]http://example.com/pic.png[/img]"]
 }

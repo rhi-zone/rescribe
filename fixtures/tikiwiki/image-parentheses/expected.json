@@ -1,0 +1,7 @@
+{
+  "description": "The arguments of {img} can be in parentheses",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "image", "props": { "url": "a.png", "alt": "b" } }
+  ]
+}

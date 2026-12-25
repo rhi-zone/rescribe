@@ -1,0 +1,11 @@
+{
+  "description": "Cells spanned from above and from the left",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "rowspan": 2 } },
+    { "path": "/0/0", "kind": "table_row", "children_count": 3 },
+    { "path": "/0/1", "kind": "table_row", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "table_cell", "props": { "colspan": 2 } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "d" } }
+  ]
+}

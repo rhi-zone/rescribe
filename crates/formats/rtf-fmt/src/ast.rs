@@ -1,88 +1,164 @@
-/// Merge consecutive `Inline::Text` nodes in a flat list into one.
-///
-/// This is the canonical normalization the parser always applies; any document
-/// produced by `parse()` is already in this form.  Use it to normalize
-/// programmatically-constructed documents before round-trip comparisons.
-pub(crate) fn merge_text_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
-    let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
-    for inline in inlines {
-        if let Inline::Text { text: new_text, .. } = &inline
-            && let Some(Inline::Text {
-                text: prev_text, ..
-            }) = out.last_mut()
-        {
-            prev_text.push_str(new_text);
-            continue;
-        }
-        out.push(inline);
-    }
-    out
-}
+//! The RTF document tree.
+//!
+//! The tree holds what the RTF source says and nothing RTF cannot say, so
+//! every tree in [canonical form](RtfDoc::normalize) survives being emitted and
+//! parsed. Constructs without a node of their own are kept as RTF source in
+//! `Raw` nodes and in the `*_props` strings; such strings are always pure ASCII
+//! with balanced groups.
 
-/// Byte range in the original source input.
-pub use rescribe_format_api::Span;
+use crate::format::{Format, plan};
+use crate::props::has_word;
+use crate::sem_writer::{default_item_props, default_row_props};
+use crate::tables;
+use std::sync::Arc;
 
-/// Severity of a [`Diagnostic`].
-///
-/// A diagnostic message produced during parsing.
-///
-/// RTF parsing is always infallible — malformed constructs are silently
-/// tolerated and produce diagnostics instead of hard errors.
-pub use rescribe_format_api::{Diagnostic, Severity};
+pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
 /// Paragraph text alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
-    /// No explicit alignment set (RTF default, typically left).
+    /// No alignment word is in force.
     #[default]
     Default,
+    /// `\ql`
     Left,
+    /// `\qc`
     Center,
+    /// `\qr`
     Right,
+    /// `\qj`
     Justify,
 }
 
-// ── Document ──────────────────────────────────────────────────────────────────
+/// The line drawn by an underline control word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnderlineKind {
+    #[default]
+    Single,
+    /// Words only, not the spaces between them.
+    Words,
+    Double,
+    Dotted,
+    Dash,
+    DashDot,
+    DashDotDot,
+    LongDash,
+    Thick,
+    ThickDotted,
+    ThickDash,
+    ThickDashDot,
+    ThickDashDotDot,
+    ThickLongDash,
+    Wave,
+    HeavyWave,
+    DoubleWave,
+}
+
+impl UnderlineKind {
+    const WORDS: [(UnderlineKind, &'static str); 17] = [
+        (UnderlineKind::Single, "ul"),
+        (UnderlineKind::Words, "ulw"),
+        (UnderlineKind::Double, "uldb"),
+        (UnderlineKind::Dotted, "uld"),
+        (UnderlineKind::Dash, "uldash"),
+        (UnderlineKind::DashDot, "uldashd"),
+        (UnderlineKind::DashDotDot, "uldashdd"),
+        (UnderlineKind::LongDash, "ulldash"),
+        (UnderlineKind::Thick, "ulth"),
+        (UnderlineKind::ThickDotted, "ulthd"),
+        (UnderlineKind::ThickDash, "ulthdash"),
+        (UnderlineKind::ThickDashDot, "ulthdashd"),
+        (UnderlineKind::ThickDashDotDot, "ulthdashdd"),
+        (UnderlineKind::ThickLongDash, "ulthldash"),
+        (UnderlineKind::Wave, "ulwave"),
+        (UnderlineKind::HeavyWave, "ulhwave"),
+        (UnderlineKind::DoubleWave, "ululdbwave"),
+    ];
+
+    /// The control word, without its backslash.
+    pub fn word(self) -> &'static str {
+        Self::WORDS
+            .iter()
+            .find(|(kind, _)| *kind == self)
+            .map_or("ul", |(_, word)| word)
+    }
+
+    /// The kind a control word (without its backslash) selects.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::WORDS
+            .iter()
+            .find(|(_, w)| *w == word)
+            .map(|(kind, _)| *kind)
+    }
+}
+
+/// An entry of the font table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Font {
+    /// The `N` that `\fN` refers to.
+    pub index: i32,
+    pub name: String,
+    /// The name as RTF, if it has bytes that could not be decoded; else empty.
+    /// `name` has `\'hh` in their place then.
+    pub raw_name: String,
+    /// Everything else in the entry, as RTF: family, charset, `{\*\panose …}`.
+    pub props: String,
+}
+
+/// An entry of the color table. `\cfN` refers to entries by position.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Color {
+    /// `None` for an "auto" entry, which leaves the choice to the application.
+    pub rgb: Option<(u8, u8, u8)>,
+    /// Everything else in the entry, as RTF: theme color, tint, shade.
+    pub props: String,
+}
 
 /// A parsed RTF document.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RtfDoc {
     pub blocks: Vec<Block>,
-    /// Colors referenced by `\cf<n>` in this document.
-    /// Index 0 is always the auto/default color; indices 1..N are RGB triples.
-    pub color_table: Vec<(u8, u8, u8)>,
+    pub font_table: Vec<Font>,
+    pub color_table: Vec<Color>,
+    /// The rest of the header and the document properties, as RTF, in source
+    /// order: `\ansi`, `\deff0`, `{\stylesheet …}`, `{\info …}`, `\paperw12240`.
+    pub prolog: String,
     pub span: Span,
 }
 
 impl RtfDoc {
     /// Return a copy of this document with all spans zeroed.
-    ///
-    /// Useful for round-trip comparisons where re-parsing produces different
-    /// byte offsets but identical structure and content.
     pub fn strip_spans(&self) -> Self {
-        RtfDoc {
-            blocks: self.blocks.iter().map(Block::strip_spans).collect(),
-            color_table: self.color_table.clone(),
-            span: Span::NONE,
-        }
+        let mut doc = self.clone();
+        doc.span = Span::NONE;
+        doc.blocks.iter_mut().for_each(Block::clear_spans);
+        doc
     }
 
-    /// Return a copy of this document in canonical form.
+    /// Return this document in the form `parse` produces.
     ///
-    /// "Canonical form" matches the output the parser always produces:
-    /// adjacent `Text` siblings are merged into one node, recursively through
-    /// all container inlines.  A document that is not in canonical form cannot
-    /// roundtrip through `emit → parse` without structural changes.
+    /// Formatting is re-nested the way the parser nests it, adjacent text is
+    /// merged, fonts and colors that are used but not declared are added to the
+    /// tables, and list items and rows without properties get the defaults
+    /// `emit` writes for them.
     pub fn normalize(&self) -> Self {
+        let (font_table, color_table) = tables::complete(self);
+        let default_font = tables::default_font_name(&font_table, &self.prolog);
         RtfDoc {
-            blocks: self.blocks.iter().map(Block::normalize).collect(),
-            color_table: self.color_table.clone(),
+            blocks: normalize_blocks(&self.blocks, 0, default_font.as_deref()),
+            font_table,
+            color_table,
+            prolog: self.prolog.clone(),
             span: self.span,
         }
     }
-}
 
-// ── Block ─────────────────────────────────────────────────────────────────────
+    /// The text fields of the `{\info …}` group, such as `title` and `author`,
+    /// in source order.
+    pub fn info(&self) -> Vec<(String, String)> {
+        tables::parse_info(&self.prolog, tables::document_codepage(&self.prolog)).0
+    }
+}
 
 /// Block-level element.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,25 +166,23 @@ pub enum Block {
     Paragraph {
         inlines: Vec<Inline>,
         align: Align,
-        /// Raw RTF paragraph-layout control words (e.g. `\li720\keep`) captured
-        /// verbatim during parsing so the emitter can re-emit them without loss.
-        /// Empty string means no paragraph-layout words were present.
+        /// Other paragraph properties in force, as RTF (e.g. `\li720\keep`).
         para_props: String,
         span: Span,
     },
+    /// A paragraph with `\outlinelevelN`, N in 0..=8.
     Heading {
+        /// 1 for `\outlinelevel0`.
         level: u8,
         inlines: Vec<Inline>,
+        align: Align,
+        para_props: String,
         span: Span,
     },
-    CodeBlock {
-        content: String,
-        span: Span,
-    },
-    Blockquote {
-        children: Vec<Block>,
-        span: Span,
-    },
+    /// Consecutive paragraphs carrying the same list numbering.
+    ///
+    /// RTF has no list construct: each item's paragraph says which list it is
+    /// in, by `{\*\pn …}` or `\lsN`, and that stays in its `para_props`.
     List {
         ordered: bool,
         items: Vec<Vec<Block>>,
@@ -118,147 +192,70 @@ pub enum Block {
         rows: Vec<TableRow>,
         span: Span,
     },
-    HorizontalRule {
+    /// RTF source standing between paragraphs.
+    Raw {
+        rtf: String,
         span: Span,
     },
 }
 
 impl Block {
-    pub fn normalize(&self) -> Self {
-        match self {
-            Block::Paragraph {
-                inlines,
-                align,
-                para_props,
-                span,
-            } => Block::Paragraph {
-                inlines: merge_text_inlines(inlines.iter().map(Inline::normalize).collect()),
-                align: *align,
-                para_props: para_props.clone(),
-                span: *span,
-            },
-            Block::Heading {
-                level,
-                inlines,
-                span,
-            } => Block::Heading {
-                level: *level,
-                inlines: merge_text_inlines(inlines.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Block::Blockquote { children, span } => Block::Blockquote {
-                children: children.iter().map(Block::normalize).collect(),
-                span: *span,
-            },
-            Block::List {
-                ordered,
-                items,
-                span,
-            } => Block::List {
-                ordered: *ordered,
-                items: items
-                    .iter()
-                    .map(|item| item.iter().map(Block::normalize).collect())
-                    .collect(),
-                span: *span,
-            },
-            Block::Table { rows, span } => Block::Table {
-                rows: rows.iter().map(TableRow::normalize).collect(),
-                span: *span,
-            },
-            other => other.clone(),
-        }
-    }
-
     pub fn span(&self) -> Span {
         match self {
             Block::Paragraph { span, .. }
             | Block::Heading { span, .. }
-            | Block::CodeBlock { span, .. }
-            | Block::Blockquote { span, .. }
             | Block::List { span, .. }
             | Block::Table { span, .. }
-            | Block::HorizontalRule { span } => *span,
+            | Block::Raw { span, .. } => *span,
         }
     }
 
     pub fn strip_spans(&self) -> Self {
+        let mut block = self.clone();
+        block.clear_spans();
+        block
+    }
+
+    fn clear_spans(&mut self) {
         match self {
-            Block::Paragraph {
-                inlines,
-                align,
-                para_props,
-                ..
-            } => Block::Paragraph {
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                align: *align,
-                para_props: para_props.clone(),
-                span: Span::NONE,
-            },
-            Block::Heading { level, inlines, .. } => Block::Heading {
-                level: *level,
-                inlines: inlines.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::CodeBlock { content, .. } => Block::CodeBlock {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Block::Blockquote { children, .. } => Block::Blockquote {
-                children: children.iter().map(Block::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::List { ordered, items, .. } => Block::List {
-                ordered: *ordered,
-                items: items
-                    .iter()
-                    .map(|item| item.iter().map(Block::strip_spans).collect())
-                    .collect(),
-                span: Span::NONE,
-            },
-            Block::Table { rows, .. } => Block::Table {
-                rows: rows.iter().map(TableRow::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Block::HorizontalRule { .. } => Block::HorizontalRule { span: Span::NONE },
+            Block::Paragraph { inlines, span, .. } | Block::Heading { inlines, span, .. } => {
+                *span = Span::NONE;
+                inlines.iter_mut().for_each(Inline::clear_spans);
+            }
+            Block::List { items, span, .. } => {
+                *span = Span::NONE;
+                items.iter_mut().flatten().for_each(Block::clear_spans);
+            }
+            Block::Table { rows, span } => {
+                *span = Span::NONE;
+                for row in rows {
+                    row.span = Span::NONE;
+                    for cell in &mut row.cells {
+                        cell.span = Span::NONE;
+                        cell.blocks.iter_mut().for_each(Block::clear_spans);
+                    }
+                }
+            }
+            Block::Raw { span, .. } => *span = Span::NONE,
         }
     }
 }
 
-// ── TableRow ──────────────────────────────────────────────────────────────────
-
 /// A table row.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TableRow {
-    pub cells: Vec<Vec<Inline>>,
+    pub cells: Vec<TableCell>,
+    /// The row definition, as RTF: what follows `\trowd`, `\cellxN` included.
+    pub props: String,
     pub span: Span,
 }
 
-impl TableRow {
-    pub fn normalize(&self) -> Self {
-        TableRow {
-            cells: self
-                .cells
-                .iter()
-                .map(|cell| merge_text_inlines(cell.iter().map(Inline::normalize).collect()))
-                .collect(),
-            span: self.span,
-        }
-    }
-
-    pub fn strip_spans(&self) -> Self {
-        TableRow {
-            cells: self
-                .cells
-                .iter()
-                .map(|cell| cell.iter().map(Inline::strip_spans).collect())
-                .collect(),
-            span: Span::NONE,
-        }
-    }
+/// A table cell.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableCell {
+    pub blocks: Vec<Block>,
+    pub span: Span,
 }
-
-// ── Inline ────────────────────────────────────────────────────────────────────
 
 /// Inline element.
 #[derive(Debug, Clone, PartialEq)]
@@ -276,31 +273,36 @@ pub enum Inline {
         span: Span,
     },
     Underline {
+        kind: UnderlineKind,
         children: Vec<Inline>,
         span: Span,
     },
     Strikethrough {
+        /// `\striked1` rather than `\strike`.
+        double: bool,
         children: Vec<Inline>,
         span: Span,
     },
-    Code {
-        text: String,
-        span: Span,
-    },
+    /// A `HYPERLINK` field.
     Link {
+        /// Target, with the bookmark given by `\l` after a `#`.
         url: String,
+        /// The field up to its result, as RTF, if it says more than `url`
+        /// does; else empty.
+        field: String,
         children: Vec<Inline>,
         span: Span,
     },
-    Image {
-        url: String,
-        alt: String,
+    /// Any other field.
+    Field {
+        /// The field up to its result, as RTF: `{\*\fldinst PAGE}`.
+        field: String,
+        /// The result last computed for the field.
+        children: Vec<Inline>,
         span: Span,
     },
+    /// `\line`
     LineBreak {
-        span: Span,
-    },
-    SoftBreak {
         span: Span,
     },
     Superscript {
@@ -311,13 +313,13 @@ pub enum Inline {
         children: Vec<Inline>,
         span: Span,
     },
-    /// Inline span with a specific font size (in half-points, e.g. 24 = 12pt).
+    /// `\fsN`: size in half-points.
     FontSize {
         size: u16,
         children: Vec<Inline>,
         span: Span,
     },
-    /// Inline span with explicit text color.
+    /// `\cfN`: text color.
     Color {
         r: u8,
         g: u8,
@@ -325,41 +327,36 @@ pub enum Inline {
         children: Vec<Inline>,
         span: Span,
     },
-    /// All-caps rendering (`\caps`): text stored in original case, rendered uppercase.
+    /// `\caps`: the text is as stored, and displayed in capitals.
     AllCaps {
         children: Vec<Inline>,
         span: Span,
     },
-    /// Small-caps rendering (`\scaps`): text stored in original case, rendered in small capitals.
+    /// `\scaps`
     SmallCaps {
         children: Vec<Inline>,
         span: Span,
     },
-    /// Hidden text (`\v`, `\webhidden`): content present in the document but not displayed.
+    /// `\v`
     Hidden {
         children: Vec<Inline>,
         span: Span,
     },
-    /// Inline span with raw RTF character-layout control words preserved verbatim.
-    ///
-    /// Captures words like `\dn3`, `\up2`, `\shad`, `\expnd10`, `\charscalex90`
-    /// that have no cross-format semantic equivalent.  The `char_props` string
-    /// contains the raw control words (e.g. `\\dn3\\shad`) exactly as they
-    /// should be re-emitted.
+    /// Character properties without a node of their own.
     CharSpan {
-        /// Raw RTF character-layout control words (e.g. `\dn3\shad`).
+        /// The control words, as RTF (e.g. `\dn3\shad`).
         char_props: String,
         children: Vec<Inline>,
         span: Span,
     },
-    /// Inline span with an explicit font face from the font table.
+    /// `\fN`: a font other than the document's default.
     Font {
-        /// Font name (e.g. `"Arial"`, `"Times New Roman"`).
         name: String,
         children: Vec<Inline>,
         span: Span,
     },
-    /// Inline span with an explicit background (highlight) color.
+    /// `\cbN`: background color. Also written as `\chcbpatN`, since Word does
+    /// not know `\cb`.
     BgColor {
         r: u8,
         g: u8,
@@ -367,233 +364,53 @@ pub enum Inline {
         children: Vec<Inline>,
         span: Span,
     },
-
-    /// Inline span with a language tag (from `\lang<N>`).
-    ///
-    /// `lcid` is the Windows LCID (e.g. 1033 = en-US, 1031 = de-DE).
+    /// `\langN`
     Lang {
+        /// Windows language identifier (1033 is en-US).
         lcid: u16,
         children: Vec<Inline>,
         span: Span,
     },
-
-    /// Footnote (or endnote) embedded at its reference position.
-    ///
-    /// In RTF the content appears inline as `{\footnote ...}` at the point
-    /// in the body where the footnote marker is.  `content` holds the parsed
-    /// blocks that make up the footnote body.
+    /// RTF source without a node of its own: a picture, a bookmark, `\page`.
+    Raw {
+        rtf: String,
+        span: Span,
+    },
+    /// A footnote or endnote, at the place it is anchored.
     Footnote {
+        /// `\ftnalt`: this is an endnote.
+        endnote: bool,
         content: Vec<Block>,
         span: Span,
     },
-
-    /// A floating/anchored drawing shape (RTF `\shp` destination group —
-    /// the Word 97+ "Office Art" shape format).
+    /// A drawing shape (`{\shp …}`), at the place it is anchored.
     ///
-    /// Modeled as `Inline` (not `Block`) because real-world RTF anchors the
-    /// `{\shp ...}` group at a point inside a paragraph's inline content
-    /// stream (confirmed from real Word-generated files: pandoc's test
-    /// corpus and the `bitfocus/rtf2text` sample fixture both place `\shp`
-    /// between `\pard` and `\par`), the same position `Inline::Footnote`
-    /// occupies for its own out-of-flow block content — this variant
-    /// follows that existing precedent rather than introducing a new
-    /// block-level anchor mechanism.
-    ///
-    /// Coordinate semantics (`x`/`y`/`width`/`height` as twips) were
-    /// determined by directly reading two independent real-world RTF files
-    /// (not simulated/guessed): `shpleft`/`shptop`/`shpright`/`shpbottom`
-    /// are absolute corner coordinates (`width = shpright - shpleft`,
-    /// `height = shpbottom - shptop`), consistent with their names. The
-    /// *unit* (twips) is RTF's universal measurement unit elsewhere in the
-    /// spec and is corroborated by real corpus values that are only
-    /// plausible as twips (e.g. a ~6.7in-wide shape on a Letter page), plus
-    /// an independent implementation (ReactOS's `riched20` RTF reader,
-    /// `rtf.h`) defining the sibling legacy `\dpx`/`\dpy`/`\dpxsize`/
-    /// `\dpysize` words under its general `rtfTpi = 1440` twips-per-inch
-    /// convention — but no primary-source spec text naming twips for
-    /// `\shpleft` *specifically* was found (see rescribe.rs / TODO.md for
-    /// the full sourcing trail). Treat "twips" here as strongly
-    /// corroborated, not spec-confirmed.
+    /// The source gives corner coordinates; `width` and `height` are their
+    /// differences. Lengths are in twips.
     Shape {
-        /// Left edge (`\shpleft`), in twips.
+        /// `\shpleft`
         x: i64,
-        /// Top edge (`\shptop`), in twips.
+        /// `\shptop`
         y: i64,
-        /// `\shpright - \shpleft`, in twips.
         width: i64,
-        /// `\shpbottom - \shptop`, in twips.
         height: i64,
-        /// Explicit stacking order (`\shpz`).
+        /// `\shpz`
         z_order: i64,
-        /// Raw `\shpinst` control words not otherwise modeled above (wrap
-        /// type, anchor-relative-to flags, `\shplid`, etc.), captured
-        /// verbatim for lossless re-emission — same convention as
-        /// `Block::Paragraph::para_props`/`Inline::CharSpan::char_props`.
+        /// Other control words of the shape, as RTF.
         shape_props: String,
-        /// Named shape properties (`{\sp{\sn name}{\sv value}}` groups),
-        /// captured in document order. Values are raw RTF source text
-        /// (never interpreted — a `pib` property's value, for example, is
-        /// itself a nested `{\pict ...}` group) captured losslessly as text
-        /// via the same "RTF source is pure ASCII, lossy UTF-8 conversion
-        /// is safe" assumption already used for `\colortbl` parsing.
+        /// `{\sp{\sn name}{\sv value}}` pairs, both as RTF: a value can hold a
+        /// whole picture.
         named_props: Vec<(String, String)>,
-        /// Parsed content of the shape's `\shptxt` group (the shape's
-        /// actual text), if present. Empty if the shape has no `\shptxt`.
+        /// Content of `{\shptxt …}`.
         text: Vec<Block>,
-        /// Verbatim raw source text of the `\shprslt{...}` old-reader
-        /// fallback group, if present (empty string otherwise). This is
-        /// typically a legacy `\do` drawing object duplicating the same
-        /// shape for readers that don't understand `\shp`; captured whole
-        /// rather than modeled into its own IR shape (see TODO.md /
-        /// rescribe.rs for why: no real-world evidence of a standalone
-        /// top-level `\do`, and the legacy `\dodhgt` word's exact semantics
-        /// — is it truly a z-order equivalent? — could not be confirmed).
+        /// Content of `{\shprslt …}`, the drawing for readers that do not
+        /// know shapes, as RTF.
         fallback_raw: String,
         span: Span,
     },
 }
 
 impl Inline {
-    pub fn normalize(&self) -> Self {
-        match self {
-            Inline::Bold { children, span } => Inline::Bold {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Italic { children, span } => Inline::Italic {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Underline { children, span } => Inline::Underline {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Strikethrough { children, span } => Inline::Strikethrough {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Superscript { children, span } => Inline::Superscript {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Subscript { children, span } => Inline::Subscript {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Link {
-                url,
-                children,
-                span,
-            } => Inline::Link {
-                url: url.clone(),
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::FontSize {
-                size,
-                children,
-                span,
-            } => Inline::FontSize {
-                size: *size,
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Color {
-                r,
-                g,
-                b,
-                children,
-                span,
-            } => Inline::Color {
-                r: *r,
-                g: *g,
-                b: *b,
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::AllCaps { children, span } => Inline::AllCaps {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::SmallCaps { children, span } => Inline::SmallCaps {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Hidden { children, span } => Inline::Hidden {
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::CharSpan {
-                char_props,
-                children,
-                span,
-            } => Inline::CharSpan {
-                char_props: char_props.clone(),
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Font {
-                name,
-                children,
-                span,
-            } => Inline::Font {
-                name: name.clone(),
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::BgColor {
-                r,
-                g,
-                b,
-                children,
-                span,
-            } => Inline::BgColor {
-                r: *r,
-                g: *g,
-                b: *b,
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Lang {
-                lcid,
-                children,
-                span,
-            } => Inline::Lang {
-                lcid: *lcid,
-                children: merge_text_inlines(children.iter().map(Inline::normalize).collect()),
-                span: *span,
-            },
-            Inline::Footnote { content, span } => Inline::Footnote {
-                content: content.iter().map(Block::normalize).collect(),
-                span: *span,
-            },
-            Inline::Shape {
-                x,
-                y,
-                width,
-                height,
-                z_order,
-                shape_props,
-                named_props,
-                text,
-                fallback_raw,
-                span,
-            } => Inline::Shape {
-                x: *x,
-                y: *y,
-                width: *width,
-                height: *height,
-                z_order: *z_order,
-                shape_props: shape_props.clone(),
-                named_props: named_props.clone(),
-                text: text.iter().map(Block::normalize).collect(),
-                fallback_raw: fallback_raw.clone(),
-                span: *span,
-            },
-            other => other.clone(),
-        }
-    }
-
     pub fn span(&self) -> Span {
         match self {
             Inline::Text { span, .. }
@@ -601,11 +418,9 @@ impl Inline {
             | Inline::Italic { span, .. }
             | Inline::Underline { span, .. }
             | Inline::Strikethrough { span, .. }
-            | Inline::Code { span, .. }
             | Inline::Link { span, .. }
-            | Inline::Image { span, .. }
+            | Inline::Field { span, .. }
             | Inline::LineBreak { span }
-            | Inline::SoftBreak { span }
             | Inline::Superscript { span, .. }
             | Inline::Subscript { span, .. }
             | Inline::FontSize { span, .. }
@@ -617,138 +432,289 @@ impl Inline {
             | Inline::Font { span, .. }
             | Inline::BgColor { span, .. }
             | Inline::Lang { span, .. }
+            | Inline::Raw { span, .. }
             | Inline::Footnote { span, .. }
             | Inline::Shape { span, .. } => *span,
         }
     }
 
     pub fn strip_spans(&self) -> Self {
+        let mut inline = self.clone();
+        inline.clear_spans();
+        inline
+    }
+
+    fn clear_spans(&mut self) {
         match self {
-            Inline::Text { text, .. } => Inline::Text {
-                text: text.clone(),
-                span: Span::NONE,
-            },
-            Inline::Bold { children, .. } => Inline::Bold {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Italic { children, .. } => Inline::Italic {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Underline { children, .. } => Inline::Underline {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Strikethrough { children, .. } => Inline::Strikethrough {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Code { text, .. } => Inline::Code {
-                text: text.clone(),
-                span: Span::NONE,
-            },
-            Inline::Link { url, children, .. } => Inline::Link {
-                url: url.clone(),
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Image { url, alt, .. } => Inline::Image {
-                url: url.clone(),
-                alt: alt.clone(),
-                span: Span::NONE,
-            },
-            Inline::LineBreak { .. } => Inline::LineBreak { span: Span::NONE },
-            Inline::SoftBreak { .. } => Inline::SoftBreak { span: Span::NONE },
-            Inline::Superscript { children, .. } => Inline::Superscript {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Subscript { children, .. } => Inline::Subscript {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::FontSize { size, children, .. } => Inline::FontSize {
-                size: *size,
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Color {
-                r, g, b, children, ..
-            } => Inline::Color {
-                r: *r,
-                g: *g,
-                b: *b,
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::AllCaps { children, .. } => Inline::AllCaps {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::SmallCaps { children, .. } => Inline::SmallCaps {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Hidden { children, .. } => Inline::Hidden {
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::CharSpan {
-                char_props,
-                children,
-                ..
-            } => Inline::CharSpan {
-                char_props: char_props.clone(),
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Font { name, children, .. } => Inline::Font {
-                name: name.clone(),
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::BgColor {
-                r, g, b, children, ..
-            } => Inline::BgColor {
-                r: *r,
-                g: *g,
-                b: *b,
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Lang { lcid, children, .. } => Inline::Lang {
-                lcid: *lcid,
-                children: children.iter().map(Inline::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Footnote { content, .. } => Inline::Footnote {
-                content: content.iter().map(Block::strip_spans).collect(),
-                span: Span::NONE,
-            },
-            Inline::Shape {
-                x,
-                y,
-                width,
-                height,
-                z_order,
-                shape_props,
-                named_props,
-                text,
-                fallback_raw,
-                ..
-            } => Inline::Shape {
-                x: *x,
-                y: *y,
-                width: *width,
-                height: *height,
-                z_order: *z_order,
-                shape_props: shape_props.clone(),
-                named_props: named_props.clone(),
-                text: text.iter().map(Block::strip_spans).collect(),
-                fallback_raw: fallback_raw.clone(),
-                span: Span::NONE,
-            },
+            Inline::Text { span, .. } | Inline::LineBreak { span } | Inline::Raw { span, .. } => {
+                *span = Span::NONE;
+            }
+            Inline::Bold { children, span }
+            | Inline::Italic { children, span }
+            | Inline::Underline { children, span, .. }
+            | Inline::Strikethrough { children, span, .. }
+            | Inline::Link { children, span, .. }
+            | Inline::Field { children, span, .. }
+            | Inline::Superscript { children, span }
+            | Inline::Subscript { children, span }
+            | Inline::FontSize { children, span, .. }
+            | Inline::Color { children, span, .. }
+            | Inline::AllCaps { children, span }
+            | Inline::SmallCaps { children, span }
+            | Inline::Hidden { children, span }
+            | Inline::CharSpan { children, span, .. }
+            | Inline::Font { children, span, .. }
+            | Inline::BgColor { children, span, .. }
+            | Inline::Lang { children, span, .. } => {
+                *span = Span::NONE;
+                children.iter_mut().for_each(Inline::clear_spans);
+            }
+            Inline::Footnote { content, span, .. } => {
+                *span = Span::NONE;
+                content.iter_mut().for_each(Block::clear_spans);
+            }
+            Inline::Shape { text, span, .. } => {
+                *span = Span::NONE;
+                text.iter_mut().for_each(Block::clear_spans);
+            }
         }
     }
 }
+
+// ── Canonical form ────────────────────────────────────────────────────────────
+
+/// `depth` is the number of lists around the blocks.
+fn normalize_blocks(blocks: &[Block], depth: usize, default_font: Option<&str>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let block = normalize_block(block, depth, default_font);
+        // Nothing in RTF separates adjacent tables, or adjacent lists whose
+        // paragraphs are marked the same.
+        match (out.last_mut(), block) {
+            (
+                Some(Block::Table { rows, span }),
+                Block::Table {
+                    rows: more,
+                    span: s,
+                },
+            ) => {
+                rows.extend(more);
+                span.end = s.end;
+            }
+            (
+                Some(Block::List {
+                    ordered,
+                    items,
+                    span,
+                }),
+                Block::List {
+                    ordered: o,
+                    items: more,
+                    span: s,
+                },
+            ) if *ordered == o && !has_list_id(items) && !has_list_id(&more) => {
+                items.extend(more);
+                span.end = s.end;
+            }
+            (_, block) => out.push(block),
+        }
+    }
+    out
+}
+
+/// Whether the items are marked with `\lsN`.
+fn has_list_id(items: &[Vec<Block>]) -> bool {
+    items.iter().flatten().take(1).any(|b| {
+        matches!(b, Block::Paragraph { para_props, .. } | Block::Heading { para_props, .. }
+            if has_word(para_props, "ls"))
+    })
+}
+
+fn normalize_block(block: &Block, depth: usize, default_font: Option<&str>) -> Block {
+    let mut block = block.clone();
+    match &mut block {
+        Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => {
+            *inlines = normalize_inlines(inlines, default_font);
+        }
+        Block::List { ordered, items, .. } => {
+            for item in items {
+                *item = normalize_blocks(item, depth + 1, default_font);
+                for (i, child) in item.iter_mut().enumerate() {
+                    if let Block::Paragraph { para_props, .. } | Block::Heading { para_props, .. } =
+                        child
+                    {
+                        let defaults = default_item_props(*ordered, depth, i == 0, para_props);
+                        para_props.insert_str(0, &defaults);
+                    }
+                }
+            }
+        }
+        Block::Table { rows, .. } => {
+            for row in rows {
+                if row.props.is_empty() {
+                    row.props = default_row_props(row.cells.len());
+                }
+                for cell in &mut row.cells {
+                    cell.blocks = normalize_blocks(&cell.blocks, 0, default_font);
+                    // RTF ends every cell with a paragraph, which says nothing
+                    // if it is the only one or follows a table.
+                    if let [
+                        before @ ..,
+                        Block::Paragraph {
+                            inlines,
+                            align: Align::Default,
+                            para_props,
+                            ..
+                        },
+                    ] = &cell.blocks[..]
+                        && inlines.is_empty()
+                        && para_props.is_empty()
+                        && matches!(before, [] | [.., Block::Table { .. }])
+                    {
+                        cell.blocks.pop();
+                    }
+                }
+            }
+        }
+        Block::Raw { .. } => {}
+    }
+    block
+}
+
+fn normalize_inlines(inlines: &[Inline], default_font: Option<&str>) -> Vec<Inline> {
+    let mut nest = Nest {
+        frames: Vec::new(),
+        root: Vec::new(),
+        default_font,
+    };
+    nest.add_all(inlines, &mut Vec::new());
+    nest.close_to(0);
+    nest.root
+}
+
+/// Rebuilds formatting nesting the way the parser does.
+struct Nest<'a> {
+    frames: Vec<(Format, Vec<Inline>, Span)>,
+    root: Vec<Inline>,
+    default_font: Option<&'a str>,
+}
+
+impl Nest<'_> {
+    fn top(&mut self) -> &mut Vec<Inline> {
+        match self.frames.last_mut() {
+            Some((_, children, _)) => children,
+            None => &mut self.root,
+        }
+    }
+
+    fn close_to(&mut self, depth: usize) {
+        while self.frames.len() > depth {
+            if let Some((format, children, span)) = self.frames.pop() {
+                let wrapped = format.wrap(children, span);
+                self.top().push(wrapped);
+            }
+        }
+    }
+
+    fn sync(&mut self, active: &[Format], span: Span) {
+        let mut target = active.to_vec();
+        target.sort_by_key(Format::rank);
+        let open: Vec<Format> = self.frames.iter().map(|(f, ..)| f.clone()).collect();
+        let (keep, add) = plan(&open, &target);
+        self.close_to(keep);
+        for format in add {
+            self.frames.push((format, Vec::new(), span));
+        }
+    }
+
+    fn add_all(&mut self, inlines: &[Inline], active: &mut Vec<Format>) {
+        for inline in inlines {
+            if let Some((format, children)) = Format::of(inline) {
+                let mut inner = active.clone();
+                inner.retain(|f| f.rank() != format.rank());
+                let is_default =
+                    matches!(&format, Format::Font(n) if Some(&**n) == self.default_font);
+                if !is_default {
+                    inner.push(format);
+                }
+                self.add_all(children, &mut inner);
+                continue;
+            }
+            match inline {
+                Inline::Text { text, span } => {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    self.sync(active, *span);
+                    if let Some(Inline::Text { text: prev, .. }) = self.top().last_mut() {
+                        prev.push_str(text);
+                    } else {
+                        self.top().push(inline.clone());
+                    }
+                }
+                Inline::Link { .. } | Inline::Field { .. } => {
+                    self.close_to(0);
+                    let mut container = inline.clone();
+                    if let Inline::Link { children, .. } | Inline::Field { children, .. } =
+                        &mut container
+                    {
+                        let mut inner = Nest {
+                            frames: Vec::new(),
+                            root: Vec::new(),
+                            default_font: self.default_font,
+                        };
+                        inner.add_all(children, active);
+                        inner.close_to(0);
+                        *children = inner.root;
+                    }
+                    self.root.push(container);
+                }
+                Inline::Raw { rtf, span } => {
+                    if crate::words::raw_is_formatted(rtf) {
+                        self.sync(active, *span);
+                    } else if crate::words::raw_is_unknown_word(rtf) {
+                        self.close_to(0);
+                    }
+                    self.top().push(inline.clone());
+                }
+                Inline::Footnote {
+                    endnote,
+                    content,
+                    span,
+                } => {
+                    self.sync(active, *span);
+                    let content = normalize_blocks(content, 0, self.default_font);
+                    self.top().push(Inline::Footnote {
+                        endnote: *endnote,
+                        content,
+                        span: *span,
+                    });
+                }
+                Inline::Shape { text, span, .. } => {
+                    self.sync(active, *span);
+                    let normalized = normalize_blocks(text, 0, self.default_font);
+                    let mut shape = inline.clone();
+                    if let Inline::Shape { text, .. } = &mut shape {
+                        *text = normalized;
+                    }
+                    self.top().push(shape);
+                }
+                _ => {
+                    self.sync(active, inline.span());
+                    self.top().push(inline.clone());
+                }
+            }
+        }
+    }
+}
+
+impl From<(u8, u8, u8)> for Color {
+    fn from(rgb: (u8, u8, u8)) -> Self {
+        Color {
+            rgb: Some(rgb),
+            props: String::new(),
+        }
+    }
+}
+
+pub(crate) type FontName = Arc<str>;

@@ -1,0 +1,12 @@
+{
+  "description": "Definition list",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 2 },
+    { "path": "/0/0", "kind": "definition_term" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Term" } },
+    { "path": "/0/1", "kind": "definition_desc" },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Definition" } }
+  ]
+}

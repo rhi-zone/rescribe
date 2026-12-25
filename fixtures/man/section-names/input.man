@@ -1,0 +1,5 @@
+.SH NAME
+test \- check
+.SH SYNOPSIS
+.B test
+.I expression

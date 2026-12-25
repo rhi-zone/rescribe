@@ -1,0 +1,9 @@
+{
+  "description": "Link alias: [name]url defines the URL, before or after its use",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://hobix.com/" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "the site" } },
+    { "path": "/1", "kind": "textile:link-alias", "props": { "label": "hobix", "url": "http://hobix.com/" } }
+  ]
+}

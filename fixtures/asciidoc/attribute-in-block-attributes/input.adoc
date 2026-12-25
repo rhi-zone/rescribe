@@ -1,0 +1,6 @@
+:lang: rust
+
+[source,{lang}]
+----
+x
+----

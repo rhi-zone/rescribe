@@ -1,0 +1,8 @@
+{
+  "description": "Statistics cookies, as a fraction and a percentage",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "children_count": 4 },
+    { "path": "/0/1", "kind": "text", "props": { "content": "[1/2]", "org:source": "[1/2]" } },
+    { "path": "/0/3", "kind": "text", "props": { "content": "[50%]" } }
+  ]
+}

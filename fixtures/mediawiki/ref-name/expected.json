@@ -1,0 +1,8 @@
+{
+  "description": "Named reference and its reuse",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/1","kind":"footnote_def","props":{"label":"n"}},
+    {"path":"/0/3","kind":"footnote_ref","props":{"label":"n"}}
+  ]
+}

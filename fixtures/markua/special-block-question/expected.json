@@ -1,0 +1,8 @@
+{
+  "description": "Q> prefix produces a div node with class=question",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "question" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "This is a question." } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Only a leading space escapes closing braces; a tab before them is content",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "\t}}}\n}}}\n" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "CRLF and lone CR in the input are newlines (input stream preprocessing)",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "a\nb\nc" } }
+  ]
+}

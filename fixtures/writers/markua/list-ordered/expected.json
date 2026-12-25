@@ -1,0 +1,4 @@
+{
+  "description": "Ordered items are numbered",
+  "output_contains": ["1. first", "2. second"]
+}

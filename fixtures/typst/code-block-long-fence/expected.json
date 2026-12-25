@@ -1,0 +1,7 @@
+{
+  "description": "A longer fence can hold three backticks",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "```", "typst:fence": 4 } }
+  ]
+}

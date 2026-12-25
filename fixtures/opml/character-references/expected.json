@@ -1,0 +1,8 @@
+{
+  "description": "References and CDATA are resolved. A line feed written as a reference stays one, while a literal tab in an attribute is normalized to a space (XML 1.0 section 3.3.3)",
+  "category": "rare",
+  "metadata": { "title": "Q&A \u2014 <notes>" },
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a <b>bold</b> \"claim\"\nnext line" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "A content block on its own is a call without a name",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 1, "props": { "typst:call": "" } },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "strong" }
+  ]
+}

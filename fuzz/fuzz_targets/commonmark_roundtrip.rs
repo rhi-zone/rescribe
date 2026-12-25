@@ -7,27 +7,35 @@
 //!
 //! Direction: arbitrary_commonmark_ast → emit → parse → assert equality
 //!
-//! This is the definitive test per CLAUDE.md: starts from the format crate's
-//! own Ast type (not the IR). Covers the full surface area of what CommonMark
-//! can express, regardless of IR modeling completeness.
+//! Starting from an AST also catches what the parser would lose.
 
-use commonmark_fmt::ast::{Block, CmDoc, Inline, ListItem, ListKind, OrderedMarker, Span};
+use commonmark_fmt::ast::{
+    Block, CmDoc, CodeBlockStyle, EmphasisMarker, HardBreakStyle, HeadingStyle, Inline, ItemNumber,
+    LinkDef, LinkKind, ListItem, ListKind, OrderedMarker, Span, ThematicBreakMarker,
+};
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit as _, Parse as _};
 
 // ── Helpers to build a well-formed CmDoc from raw bytes ───────────────────────
 
-/// Map bytes to safe lowercase-alpha strings. Avoids all CommonMark special
-/// characters (`*`, `_`, `` ` ``, `[`, `~`, `<`, `\`) that would create
-/// syntax conflicts in emitted output and break the roundtrip assertion.
+/// Lowercase letters, for places with syntax of their own.
 fn safe_str(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| {
-            let c = (b % 26) + b'a';
-            c as char
-        })
-        .collect()
+    bytes.iter().map(|b| char::from(b % 26 + b'a')).collect()
+}
+
+/// Text with markup characters, whitespace, and characters outside ASCII, all of
+/// which the writer has to escape where they would mean something.
+fn any_text(bytes: &[u8]) -> String {
+    const CHARS: &[char] = &[
+        'a', 'b', 'x', '1', '9', ' ', '\t', '\n', '\u{a0}', '\u{e9}', '\u{20ac}', '\u{201c}', '*',
+        '_', '~', '`', '[', ']', '(', ')', '<', '>', '&', ';', '#', '-', '+', '=', '.', ':', '|',
+        '!', '\\', '"', '\'', '$', '/',
+    ];
+    if bytes.is_empty() {
+        return "x".to_string();
+    }
+    let chars = bytes.iter().map(|&b| CHARS[usize::from(b) % CHARS.len()]);
+    chars.collect()
 }
 
 fn safe_text(bytes: &[u8]) -> String {
@@ -70,34 +78,50 @@ impl<'a> Gen<'a> {
     }
 
     fn inline(&mut self, depth: u8) -> Inline {
-        // At depth > 0 (inside markup spans), only Text and Code — no HardBreak.
+        // At depth > 0 (inside markup spans), no HardBreak and no Link.
         // A HardBreak inside Emphasis/Strong/Link would be stripped by
         // strip_hard_breaks() when the span appears in a heading, potentially
         // leaving two Code spans adjacent (the HardBreak was their only separator).
-        let kind = self.byte() % if depth > 0 { 2 } else { 6 };
+        // Spans nest two deep. Three with only punctuation between them can't
+        // always be written.
+        let kind = match depth {
+            0 => self.byte() % 6,
+            1 => [0, 1, 3, 4][usize::from(self.byte() % 4)],
+            _ => self.byte() % 2,
+        };
         match kind {
             0 => Inline::Text {
-                content: safe_text(self.bytes(3)),
+                content: any_text(self.bytes(3)),
                 span: Span::NONE,
             },
             1 => Inline::Code {
                 content: safe_text(self.bytes(3)),
                 span: Span::NONE,
             },
-            2 => Inline::HardBreak { span: Span::NONE },
+            2 => Inline::HardBreak {
+                style: if self.byte() % 2 == 0 {
+                    HardBreakStyle::Spaces
+                } else {
+                    HardBreakStyle::Backslash
+                },
+                span: Span::NONE,
+            },
             3 => Inline::Emphasis {
-                inlines: fix_code_boundaries(self.inlines(depth + 1, 1)),
+                marker: EmphasisMarker::Asterisk,
+                inlines: self.inlines(depth + 1, 1),
                 span: Span::NONE,
             },
             4 => Inline::Strong {
-                inlines: fix_code_boundaries(self.inlines(depth + 1, 1)),
+                marker: EmphasisMarker::Asterisk,
+                inlines: self.inlines(depth + 1, 1),
                 span: Span::NONE,
             },
             // Link: safe URL only, no title to avoid title-escaping edge cases
             _ => Inline::Link {
-                inlines: fix_code_boundaries(self.inlines(depth + 1, 1)),
+                inlines: self.inlines(depth + 1, 1),
                 url: format!("https://example.com/{}", safe_text(self.bytes(2))),
                 title: None,
+                kind: LinkKind::Inline,
                 span: Span::NONE,
             },
         }
@@ -106,7 +130,7 @@ impl<'a> Gen<'a> {
     fn inlines(&mut self, depth: u8, min: usize) -> Vec<Inline> {
         if depth > 2 {
             return vec![Inline::Text {
-                content: safe_text(self.bytes(2)),
+                content: any_text(self.bytes(2)),
                 span: Span::NONE,
             }];
         }
@@ -157,10 +181,7 @@ impl<'a> Gen<'a> {
         } else {
             merged
         };
-        // Consecutive delimiter spans (Emphasis/Strong/Link) produce concatenated
-        // star runs at junctions (`****`, `***`) that violate CommonMark §6.4
-        // rule 9 (multiple-of-3 sum) and break roundtrip.  Separate them.
-        separate_delimiter_spans(merged)
+        separate_spans(merged, depth > 0)
     }
 
     fn block(&mut self, depth: u8) -> Block {
@@ -169,7 +190,7 @@ impl<'a> Gen<'a> {
         if depth > 2 {
             return Block::Paragraph {
                 inlines: vec![Inline::Text {
-                    content: safe_text(self.bytes(2)),
+                    content: any_text(self.bytes(2)),
                     span: Span::NONE,
                 }],
                 span: Span::NONE,
@@ -201,6 +222,7 @@ impl<'a> Gen<'a> {
                 };
                 Block::Heading {
                     level,
+                    style: HeadingStyle::Atx,
                     inlines,
                     span: Span::NONE,
                 }
@@ -217,6 +239,7 @@ impl<'a> Gen<'a> {
                 Block::CodeBlock {
                     language,
                     content,
+                    style: CodeBlockStyle::Backticks,
                     span: Span::NONE,
                 }
             }
@@ -225,21 +248,21 @@ impl<'a> Gen<'a> {
                 span: Span::NONE,
             },
             4 => {
-                // Tight unordered list (marker always `-` — pulldown-cmark
-                // doesn't preserve the original marker on reparse).
-                // Each item has exactly one block; multiple blocks per tight
+                // Tight unordered list. Each item has exactly one block; multiple blocks per tight
                 // item would emit as continuation lines and reparse as one
                 // paragraph with SoftBreaks.
+                let marker = ['-', '+', '*'][self.byte() as usize % 3];
                 let n = (self.byte() as usize % 3) + 1;
                 let items = (0..n)
                     .map(|_| ListItem {
                         blocks: vec![self.block(depth + 1)],
                         span: Span::NONE,
+                        number: None,
                         checked: None,
                     })
                     .collect();
                 Block::List {
-                    kind: ListKind::Unordered { marker: '-' },
+                    kind: ListKind::Unordered { marker },
                     items,
                     tight: true,
                     span: Span::NONE,
@@ -250,7 +273,15 @@ impl<'a> Gen<'a> {
                 let n = (self.byte() as usize % 3) + 1;
                 let start = (self.byte() as u64 % 9) + 1;
                 let items = (0..n)
-                    .map(|_| ListItem {
+                    .map(|i| ListItem {
+                        number: Some(ItemNumber {
+                            value: if i == 0 {
+                                start
+                            } else {
+                                (self.byte() % 10).into()
+                            },
+                            digits: self.byte() % 3 + 1,
+                        }),
                         blocks: vec![self.block(depth + 1)],
                         span: Span::NONE,
                         checked: None,
@@ -266,7 +297,11 @@ impl<'a> Gen<'a> {
                     span: Span::NONE,
                 }
             }
-            _ => Block::ThematicBreak { span: Span::NONE },
+            // Underscores, as the others are changed next to a bullet like them.
+            _ => Block::ThematicBreak {
+                marker: ThematicBreakMarker::Underscore,
+                span: Span::NONE,
+            },
         }
     }
 
@@ -274,7 +309,7 @@ impl<'a> Gen<'a> {
         if depth > 2 {
             return vec![Block::Paragraph {
                 inlines: vec![Inline::Text {
-                    content: safe_text(self.bytes(2)),
+                    content: any_text(self.bytes(2)),
                     span: Span::NONE,
                 }],
                 span: Span::NONE,
@@ -308,76 +343,22 @@ impl<'a> Gen<'a> {
 /// % 2 at depth > 0), stripping is only needed at the top (depth=0) level.
 ///
 /// After stripping, two Code/Emphasis spans that were only separated by a
-/// HardBreak may be adjacent.  Re-apply separate_delimiter_spans.
+/// HardBreak may be adjacent.  Re-apply separate_spans.
 fn strip_hard_breaks(inlines: Vec<Inline>) -> Vec<Inline> {
     let stripped: Vec<Inline> = inlines
         .into_iter()
         .filter(|i| !matches!(i, Inline::HardBreak { .. }))
         .collect();
-    separate_delimiter_spans(merge_text(stripped))
+    separate_spans(merge_text(stripped), false)
 }
 
-/// Ensure the first inline of an Emphasis/Strong/Link is not a Code span.
-///
-/// CommonMark §6.1: an opening `*`/`**` before a code span (`` ` ``,
-/// punctuation) is only left-flanking when preceded by whitespace or
-/// punctuation — not a letter.  Since the span can be preceded by
-/// Text("abc...") in the parent sequence, a leading Code blocks the opening
-/// delimiter.  Prepend a Text "x" if necessary.
-fn no_leading_code(mut inlines: Vec<Inline>) -> Vec<Inline> {
-    if matches!(inlines.first(), Some(Inline::Code { .. })) {
-        inlines.insert(
-            0,
-            Inline::Text {
-                content: "x".to_string(),
-                span: Span::NONE,
-            },
-        );
-    }
-    inlines
-}
-
-/// Ensure the last inline of an Emphasis/Strong/Link is not a Code span.
-///
-/// CommonMark §6.1: a closing `*`/`**` directly after a code span (`` ` ``,
-/// punctuation) is only right-flanking when followed by whitespace or
-/// punctuation — not a letter.  Since a delimited span can be followed by
-/// Text("abc...") in the parent sequence, a trailing Code would block the
-/// closing delimiter.  Append a Text "x" if necessary.
-fn no_trailing_code(mut inlines: Vec<Inline>) -> Vec<Inline> {
-    if matches!(inlines.last(), Some(Inline::Code { .. })) {
-        inlines.push(Inline::Text {
-            content: "x".to_string(),
-            span: Span::NONE,
-        });
-    }
-    inlines
-}
-
-fn fix_code_boundaries(inlines: Vec<Inline>) -> Vec<Inline> {
-    no_trailing_code(no_leading_code(inlines))
-}
-
-/// Insert Text("x") between consecutive delimiter spans.
-///
-/// Adjacent Emphasis/Strong/Link produce star-run junctions (`****`, `***`)
-/// that violate CommonMark §6.4 rule 9 (multiple-of-3 sum).
-///
-/// Adjacent Code spans produce backtick-run junctions (`` ` `` + `` ` `` =
-/// ```` `` ````) — the parser sees the merged backtick run as a 2-backtick
-/// delimiter and swallows content across the span boundary.
-///
-/// Insert a Text("x") separator between any two consecutive spans to prevent
-/// these concatenated-delimiter issues.
-fn separate_delimiter_spans(inlines: Vec<Inline>) -> Vec<Inline> {
+/// Insert Text("x") between code spans side by side, which can't be written:
+/// their backticks would make one run. With `all`, do so between spans of any
+/// kind, as inside another span not every combination can be written.
+fn separate_spans(inlines: Vec<Inline>, all: bool) -> Vec<Inline> {
+    let is_code = |i: &Inline| matches!(i, Inline::Code { .. });
     let is_span = |i: &Inline| {
-        matches!(
-            i,
-            Inline::Emphasis { .. }
-                | Inline::Strong { .. }
-                | Inline::Link { .. }
-                | Inline::Code { .. }
-        )
+        is_code(i) || all && !matches!(i, Inline::Text { .. } | Inline::HardBreak { .. })
     };
     let mut out: Vec<Inline> = Vec::new();
     for inline in inlines {
@@ -412,6 +393,42 @@ fn merge_text(inlines: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
+/// The writer may have to use the other marker for emphasis.
+fn same_markers(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => {
+                same_inline_markers(inlines);
+            }
+            Block::Blockquote { blocks, .. } => same_markers(blocks),
+            Block::List { items, .. } => {
+                for item in items {
+                    same_markers(&mut item.blocks);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn same_inline_markers(inlines: &mut [Inline]) {
+    for inline in inlines {
+        match inline {
+            Inline::Emphasis {
+                marker, inlines, ..
+            }
+            | Inline::Strong {
+                marker, inlines, ..
+            } => {
+                *marker = EmphasisMarker::Asterisk;
+                same_inline_markers(inlines);
+            }
+            Inline::Link { inlines, .. } => same_inline_markers(inlines),
+            _ => {}
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     if data.is_empty() {
         return;
@@ -425,9 +442,18 @@ fuzz_target!(|data: &[u8]| {
     // Use g.blocks() to get the same consecutive-list filter applied to
     // nested block sequences.
     let blocks = g.blocks(0, 1);
+    // Two labels, so that some are repeated.
+    let link_defs = (0..g.byte() % 4)
+        .map(|_| LinkDef {
+            label: ["r", "s"][usize::from(g.byte() % 2)].to_string(),
+            url: format!("/{}", safe_text(g.bytes(2))),
+            title: (g.byte() % 2 == 0).then(|| any_text(g.bytes(2)).replace('\n', " ")),
+            span: Span::NONE,
+        })
+        .collect();
     let doc = CmDoc {
         blocks,
-        link_defs: vec![],
+        link_defs,
         frontmatter: None,
     };
 
@@ -435,7 +461,8 @@ fuzz_target!(|data: &[u8]| {
     let emitted = doc.emit();
 
     // Parse back — must not panic.
-    let (reparsed, _diags) = CmDoc::parse(&emitted);
+    let (mut reparsed, _diags) = CmDoc::parse(&emitted);
+    same_markers(&mut reparsed.blocks);
 
     // Structural equality after strip_spans.
     // parse(emit(doc)).strip_spans() == doc.strip_spans()

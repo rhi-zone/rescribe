@@ -1,5 +1,11 @@
 {
-  "description": "an unclosed <para> tag does not panic the parser; it recovers best-effort (nesting the rest of the content under the still-open element) and reports diagnostics",
+  "description": "an element without an end tag ends where the element around it does, so the second <para> is inside the first and no text is lost",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0",       "kind": "div", "props": { "docbook:tag": "article" }, "children_count": 1 },
+    { "path": "/0/0",     "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0/0",   "kind": "text", "props": { "content": "Unclosed" } },
+    { "path": "/0/0/1",   "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Another" } }
+  ]
 }

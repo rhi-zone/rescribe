@@ -1,0 +1,9 @@
+{
+  "description": "A note anchored in the text of a shape",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/0/0/1", "kind": "footnote_ref" },
+    { "path": "/0/0/0/1/0/0", "kind": "text", "props": { "content": "n" } }
+  ]
+}

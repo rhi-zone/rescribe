@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <body><question-wrap><question id="q1"><label>1</label><p>What is two plus two?</p><option><p>Four</p></option><option><p>Five</p></option></question><answer pointer-to-question="q1"><p>Four.</p></answer><explanation pointer-to-explained="q1"><p>By counting.</p></explanation></question-wrap></body>
+</article>

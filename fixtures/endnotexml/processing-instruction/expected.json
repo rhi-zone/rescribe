@@ -1,0 +1,8 @@
+{
+  "description": "A processing instruction is a raw block",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_block", "props": { "format": "endnotexml", "content": "<?xml-stylesheet href=\"a.css\"?>" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "T" } }
+  ]
+}

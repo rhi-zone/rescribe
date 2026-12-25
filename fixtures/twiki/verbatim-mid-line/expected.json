@@ -1,0 +1,10 @@
+{
+  "description": "<verbatim> starts anywhere in a line, and its content may have blank lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "code_block", "props": { "content": "int *a*;\n\n| b |" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "end" } }
+  ]
+}

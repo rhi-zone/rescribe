@@ -1,107 +1,95 @@
 //! AST types for MultiMarkdown documents.
 //!
-//! `MmdBlock`/`MmdInline` deliberately mirror `commonmark_fmt::{Block,
-//! Inline}` variant-for-variant (same shapes, same feature gates) — every
-//! construct commonmark-fmt already models is represented here by wrapping
-//! its recursive children in `MmdBlock`/`MmdInline` instead of `Block`/
-//! `Inline`, so a citation or cross-reference can appear anywhere plain
-//! CommonMark text can (inside a blockquote, a table cell, a footnote, list
-//! item, ...), not just at the top level. `commonmark_fmt::Span`,
-//! `ListKind`, `OrderedMarker`, and (when the `tables` feature is on)
-//! `ColumnAlignment` are reused directly — there is nothing MMD-specific
-//! about them.
-//!
-//! Two variants have no commonmark-fmt equivalent — the genuinely
-//! MMD-unique constructs this crate exists to add:
-//! - [`MmdInline::Citation`] — `[locator][#refname]` / `[][#refname]`
-//! - [`MmdInline::CrossReference`] — `[HeaderAnchor]` / `[Header Text][]`
-//!
-//! and one block variant, [`MmdBlock::CitationDefinition`], for
-//! `[#refname]: citation text` definition lines (the citation analogue of
-//! commonmark-fmt's `Block::FootnoteDefinition`).
-//!
-//! See `crate::transform` for the two directions of conversion between this
-//! type and `commonmark_fmt::CmDoc`.
+//! These follow the types of `commonmark_fmt::ast`, with MultiMarkdown's own
+//! constructs added wherever inlines or blocks can be. Spans are half-open byte
+//! ranges into the input and cover the whole construct, delimiters included.
 
-pub use commonmark_fmt::ColumnAlignment;
-pub use commonmark_fmt::{LinkDef, ListKind, OrderedMarker};
+pub use crate::options::*;
+pub use commonmark_fmt::FrontMatter;
 pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
 /// A parsed MultiMarkdown document.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct MmdDoc {
-    /// Document metadata (`Key: value` lines at the top of the document).
     pub metadata: Vec<MetadataEntry>,
-    /// How the metadata block, if any, was delimited in the source — needed
-    /// so the writer reproduces the same style rather than always picking
-    /// one.
     pub metadata_style: MetadataStyle,
+    /// YAML or TOML that isn't MultiMarkdown metadata. Documents have one or the
+    /// other.
+    pub front_matter: Option<FrontMatter>,
     pub blocks: Vec<MmdBlock>,
+    /// Link reference definitions in source order, wherever in the document they
+    /// appeared. Spans say where; the emitter puts a definition without one, and
+    /// those after it, at the end.
     pub link_defs: Vec<LinkDef>,
 }
 
 impl MmdDoc {
+    /// Return a copy of this document with all spans set to [`Span::NONE`].
     pub fn strip_spans(&self) -> MmdDoc {
-        MmdDoc {
-            metadata: self.metadata.clone(),
-            metadata_style: self.metadata_style,
-            blocks: self.blocks.iter().map(|b| b.strip_spans()).collect(),
-            link_defs: self.link_defs.clone(),
+        let mut doc = self.clone();
+        for entry in &mut doc.metadata {
+            entry.span = Span::NONE;
+        }
+        if let Some(front_matter) = &mut doc.front_matter {
+            front_matter.span = Span::NONE;
+        }
+        for def in &mut doc.link_defs {
+            def.span = Span::NONE;
+        }
+        clear_spans(doc.blocks.iter_mut().collect(), Vec::new());
+        doc
+    }
+}
+
+/// The derived drop would recurse once per nesting level, which overflows the
+/// stack on input such as a line of 100,000 `>`.
+impl Drop for MmdDoc {
+    fn drop(&mut self) {
+        let mut blocks = std::mem::take(&mut self.blocks);
+        let mut inlines = Vec::new();
+        loop {
+            if let Some(block) = blocks.pop() {
+                block.into_children(&mut blocks, &mut inlines);
+            } else if let Some(mut inline) = inlines.pop() {
+                if let Some(children) = inline.children_mut() {
+                    inlines.append(children);
+                }
+            } else {
+                break;
+            }
         }
     }
 }
 
-/// How a document's metadata block was delimited.
-///
-/// MultiMarkdown's metadata grammar is distinct from CommonMark/YAML
-/// frontmatter: the block never *requires* `---`/`...` delimiters (a bare
-/// `Key: value` run at the very top of the document, ended by a blank
-/// line, is the default form) — delimiters are an optional, purely
-/// cosmetic addition for YAML-tooling compatibility. See
-/// `crate::metadata`'s module doc for the full grammar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MetadataStyle {
-    /// No metadata block present.
-    #[default]
-    None,
-    /// `Key: value` lines with no delimiters.
-    Bare,
-    /// `---` ... `Key: value` ... `---` (or `...`).
-    Delimited,
-}
-
-/// One `Key: value` metadata entry.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MetadataEntry {
-    pub key: String,
-    pub value: String,
-}
-
 /// A block-level node.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub enum MmdBlock {
     Paragraph {
         inlines: Vec<MmdInline>,
         span: Span,
     },
     Heading {
+        /// 1 to 6.
         level: u8,
+        style: HeadingStyle,
         inlines: Vec<MmdInline>,
-        /// `### Overview [MultiMarkdownOverview] ##` — an explicit
-        /// cross-reference anchor label trailing the heading text
-        /// (MMD-unique). `None` when the heading has no explicit anchor
-        /// (it may still be addressable by its exact text, per MMD's
-        /// "reference unlabeled headers by their text" fallback — that
-        /// resolution is a caller concern, not modeled here).
+        /// The label at the end: `# Text [label]`. A heading without one is
+        /// referred to by its text.
         anchor: Option<String>,
         span: Span,
     },
     CodeBlock {
+        /// The whole info string, with escapes and entities resolved.
         language: Option<String>,
+        /// Ends with a newline unless empty.
         content: String,
+        style: CodeBlockStyle,
         span: Span,
     },
     HtmlBlock {
+        /// Ends with a newline.
         content: String,
         span: Span,
     },
@@ -112,10 +100,13 @@ pub enum MmdBlock {
     List {
         kind: ListKind,
         items: Vec<MmdListItem>,
+        /// Items of tight lists hold `Paragraph`s too, though they are rendered
+        /// without paragraph tags.
         tight: bool,
         span: Span,
     },
     ThematicBreak {
+        marker: ThematicBreakMarker,
         span: Span,
     },
     Table {
@@ -124,6 +115,7 @@ pub enum MmdBlock {
         rows: Vec<MmdTableRow>,
         span: Span,
     },
+    /// `[^label]: content`
     FootnoteDefinition {
         label: String,
         blocks: Vec<MmdBlock>,
@@ -131,161 +123,58 @@ pub enum MmdBlock {
     },
     DefinitionList {
         items: Vec<MmdDefinitionListItem>,
+        /// As for [`MmdBlock::List`].
         tight: bool,
         span: Span,
     },
-    /// `[#refname]: citation text` — a citation definition (MMD-unique; the
-    /// citation counterpart of `FootnoteDefinition`). Only recognized when
-    /// it is a paragraph's entire leading text — see `crate::citation`.
-    CitationDefinition {
+    /// `[#label]: content`, or the same with another [`NoteKind`]'s sigil.
+    NoteDefinition {
+        kind: NoteKind,
         label: String,
         content: Vec<MmdInline>,
         span: Span,
     },
 }
 
-impl MmdBlock {
-    pub fn strip_spans(&self) -> MmdBlock {
-        match self {
-            MmdBlock::Paragraph { inlines, .. } => MmdBlock::Paragraph {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdBlock::Heading {
-                level,
-                inlines,
-                anchor,
-                ..
-            } => MmdBlock::Heading {
-                level: *level,
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                anchor: anchor.clone(),
-                span: Span::NONE,
-            },
-            MmdBlock::CodeBlock {
-                language, content, ..
-            } => MmdBlock::CodeBlock {
-                language: language.clone(),
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            MmdBlock::HtmlBlock { content, .. } => MmdBlock::HtmlBlock {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            MmdBlock::Blockquote { blocks, .. } => MmdBlock::Blockquote {
-                blocks: blocks.iter().map(|b| b.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdBlock::List {
-                kind, items, tight, ..
-            } => MmdBlock::List {
-                kind: kind.clone(),
-                items: items.iter().map(|i| i.strip_spans()).collect(),
-                tight: *tight,
-                span: Span::NONE,
-            },
-            MmdBlock::ThematicBreak { .. } => MmdBlock::ThematicBreak { span: Span::NONE },
-            MmdBlock::Table {
-                alignments,
-                head,
-                rows,
-                ..
-            } => MmdBlock::Table {
-                alignments: alignments.clone(),
-                head: head.strip_spans(),
-                rows: rows.iter().map(|r| r.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdBlock::FootnoteDefinition { label, blocks, .. } => MmdBlock::FootnoteDefinition {
-                label: label.clone(),
-                blocks: blocks.iter().map(|b| b.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdBlock::DefinitionList { items, tight, .. } => MmdBlock::DefinitionList {
-                items: items.iter().map(|i| i.strip_spans()).collect(),
-                tight: *tight,
-                span: Span::NONE,
-            },
-            MmdBlock::CitationDefinition { label, content, .. } => MmdBlock::CitationDefinition {
-                label: label.clone(),
-                content: content.iter().map(|i| i.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-        }
-    }
-}
-
+/// A header or body row of a [`MmdBlock::Table`].
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct MmdTableRow {
     pub cells: Vec<MmdTableCell>,
     pub span: Span,
 }
 
-impl MmdTableRow {
-    pub fn strip_spans(&self) -> MmdTableRow {
-        MmdTableRow {
-            cells: self.cells.iter().map(|c| c.strip_spans()).collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
+/// A table cell. Cells added to complete a short row have an empty span at the
+/// end of that row.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct MmdTableCell {
     pub inlines: Vec<MmdInline>,
     pub span: Span,
 }
 
-impl MmdTableCell {
-    pub fn strip_spans(&self) -> MmdTableCell {
-        MmdTableCell {
-            inlines: self.inlines.iter().map(|i| i.strip_spans()).collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
+/// A term and its definitions; a term can have several.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct MmdDefinitionListItem {
     pub term: Vec<MmdInline>,
     pub definitions: Vec<Vec<MmdBlock>>,
     pub span: Span,
 }
 
-impl MmdDefinitionListItem {
-    pub fn strip_spans(&self) -> MmdDefinitionListItem {
-        MmdDefinitionListItem {
-            term: self.term.iter().map(|i| i.strip_spans()).collect(),
-            definitions: self
-                .definitions
-                .iter()
-                .map(|def| def.iter().map(|b| b.strip_spans()).collect())
-                .collect(),
-            span: Span::NONE,
-        }
-    }
-}
-
+/// An item of a [`MmdBlock::List`].
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct MmdListItem {
     pub blocks: Vec<MmdBlock>,
     pub span: Span,
+    /// Checkbox state; `None` for ordinary items.
     pub checked: Option<bool>,
-}
-
-impl MmdListItem {
-    pub fn strip_spans(&self) -> MmdListItem {
-        MmdListItem {
-            blocks: self.blocks.iter().map(|b| b.strip_spans()).collect(),
-            span: Span::NONE,
-            checked: self.checked,
-        }
-    }
 }
 
 /// An inline node.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub enum MmdInline {
     Text {
         content: String,
@@ -295,17 +184,31 @@ pub enum MmdInline {
         span: Span,
     },
     HardBreak {
+        style: HardBreakStyle,
         span: Span,
     },
     Emphasis {
+        marker: EmphasisMarker,
         inlines: Vec<MmdInline>,
         span: Span,
     },
     Strong {
+        marker: EmphasisMarker,
         inlines: Vec<MmdInline>,
         span: Span,
     },
+    /// `~~text~~`
     Strikethrough {
+        inlines: Vec<MmdInline>,
+        span: Span,
+    },
+    Superscript {
+        style: ScriptStyle,
+        inlines: Vec<MmdInline>,
+        span: Span,
+    },
+    Subscript {
+        style: ScriptStyle,
         inlines: Vec<MmdInline>,
         span: Span,
     },
@@ -321,118 +224,259 @@ pub enum MmdInline {
         inlines: Vec<MmdInline>,
         url: String,
         title: Option<String>,
+        kind: LinkKind,
         span: Span,
     },
     Image {
-        alt: String,
+        /// The image description. Alt text is its [`plain_text`].
+        inlines: Vec<MmdInline>,
         url: String,
         title: Option<String>,
+        kind: LinkKind,
         span: Span,
     },
+    /// `[^label]`
     FootnoteReference {
         label: String,
         span: Span,
     },
+    /// `$math$` or `\\(math\\)`; `source` is verbatim.
     InlineMath {
         source: String,
+        style: MathStyle,
         span: Span,
     },
+    /// `$$math$$` or `\\[math\\]`; `source` is verbatim.
     DisplayMath {
         source: String,
+        style: MathStyle,
         span: Span,
     },
-    /// `[locator][#refname]` or `[][#refname]` (MMD-unique). `locator` is
-    /// `None` for the empty-brackets form.
+    /// `[locator][#label]`. The locator is empty in `[][#label]`.
     Citation {
-        locator: Option<String>,
+        locator: Vec<MmdInline>,
         label: String,
         span: Span,
     },
-    /// `[HeaderAnchor]` (shortcut) or `[Header Text][]` (collapsed)
-    /// (MMD-unique). `target` is the raw label text, captured verbatim —
-    /// resolving it against an actual heading anchor is a caller concern
-    /// (e.g. the rescribe IR adapter), not this crate's.
+    /// `[#text]`, or the same with another [`NoteKind`]'s sigil. The text is the
+    /// label of a definition or, if there is none by that label, the content of
+    /// the note itself.
+    Note {
+        kind: NoteKind,
+        inlines: Vec<MmdInline>,
+        span: Span,
+    },
+    /// `[target]`, or `[target][]` if `collapsed`. The target is a heading's
+    /// label or text. If there is no such heading, this is only text in
+    /// brackets.
     CrossReference {
-        target: String,
-        /// `true` for the `[target][]` collapsed form, `false` for the bare
-        /// `[target]` shortcut form.
+        inlines: Vec<MmdInline>,
         collapsed: bool,
         span: Span,
     },
 }
 
-impl MmdInline {
-    pub fn strip_spans(&self) -> MmdInline {
+/// The text of `inlines` without markup. Line breaks become spaces; raw HTML and
+/// footnote references are left out.
+pub fn plain_text(inlines: &[MmdInline]) -> String {
+    let mut out = String::new();
+    let mut stack = vec![inlines.iter()];
+    while let Some(iter) = stack.last_mut() {
+        let Some(inline) = iter.next() else {
+            stack.pop();
+            continue;
+        };
+        match inline {
+            MmdInline::Text { content, .. } | MmdInline::Code { content, .. } => {
+                out.push_str(content);
+            }
+            MmdInline::InlineMath { source, .. } | MmdInline::DisplayMath { source, .. } => {
+                out.push_str(source);
+            }
+            MmdInline::SoftBreak { .. } | MmdInline::HardBreak { .. } => out.push(' '),
+            MmdInline::HtmlInline { .. } | MmdInline::FootnoteReference { .. } => {}
+            _ => stack.extend(inline.children().map(|c| c.iter())),
+        }
+    }
+    out
+}
+
+impl MmdBlock {
+    pub fn span(&self) -> Span {
         match self {
-            MmdInline::Text { content, .. } => MmdInline::Text {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::SoftBreak { .. } => MmdInline::SoftBreak { span: Span::NONE },
-            MmdInline::HardBreak { .. } => MmdInline::HardBreak { span: Span::NONE },
-            MmdInline::Emphasis { inlines, .. } => MmdInline::Emphasis {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdInline::Strong { inlines, .. } => MmdInline::Strong {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdInline::Strikethrough { inlines, .. } => MmdInline::Strikethrough {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            MmdInline::Code { content, .. } => MmdInline::Code {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::HtmlInline { content, .. } => MmdInline::HtmlInline {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::Link {
-                inlines,
-                url,
-                title,
-                ..
-            } => MmdInline::Link {
-                inlines: inlines.iter().map(|i| i.strip_spans()).collect(),
-                url: url.clone(),
-                title: title.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::Image {
-                alt, url, title, ..
-            } => MmdInline::Image {
-                alt: alt.clone(),
-                url: url.clone(),
-                title: title.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::FootnoteReference { label, .. } => MmdInline::FootnoteReference {
-                label: label.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::InlineMath { source, .. } => MmdInline::InlineMath {
-                source: source.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::DisplayMath { source, .. } => MmdInline::DisplayMath {
-                source: source.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::Citation { locator, label, .. } => MmdInline::Citation {
-                locator: locator.clone(),
-                label: label.clone(),
-                span: Span::NONE,
-            },
-            MmdInline::CrossReference {
-                target, collapsed, ..
-            } => MmdInline::CrossReference {
-                target: target.clone(),
-                collapsed: *collapsed,
-                span: Span::NONE,
-            },
+            MmdBlock::Paragraph { span, .. }
+            | MmdBlock::Heading { span, .. }
+            | MmdBlock::CodeBlock { span, .. }
+            | MmdBlock::HtmlBlock { span, .. }
+            | MmdBlock::Blockquote { span, .. }
+            | MmdBlock::List { span, .. }
+            | MmdBlock::ThematicBreak { span, .. }
+            | MmdBlock::Table { span, .. }
+            | MmdBlock::FootnoteDefinition { span, .. }
+            | MmdBlock::DefinitionList { span, .. }
+            | MmdBlock::NoteDefinition { span, .. } => *span,
+        }
+    }
+
+    /// Return a copy with all spans set to [`Span::NONE`].
+    pub fn strip_spans(&self) -> MmdBlock {
+        let mut block = self.clone();
+        clear_spans(vec![&mut block], Vec::new());
+        block
+    }
+
+    fn into_children(self, blocks: &mut Vec<MmdBlock>, inlines: &mut Vec<MmdInline>) {
+        match self {
+            MmdBlock::Paragraph { inlines: c, .. }
+            | MmdBlock::Heading { inlines: c, .. }
+            | MmdBlock::NoteDefinition { content: c, .. } => inlines.extend(c),
+            MmdBlock::Blockquote { blocks: c, .. }
+            | MmdBlock::FootnoteDefinition { blocks: c, .. } => blocks.extend(c),
+            MmdBlock::List { items, .. } => {
+                blocks.extend(items.into_iter().flat_map(|i| i.blocks));
+            }
+            MmdBlock::Table { head, rows, .. } => {
+                for row in std::iter::once(head).chain(rows) {
+                    inlines.extend(row.cells.into_iter().flat_map(|c| c.inlines));
+                }
+            }
+            MmdBlock::DefinitionList { items, .. } => {
+                for item in items {
+                    inlines.extend(item.term);
+                    blocks.extend(item.definitions.into_iter().flatten());
+                }
+            }
+            MmdBlock::CodeBlock { .. }
+            | MmdBlock::HtmlBlock { .. }
+            | MmdBlock::ThematicBreak { .. } => {}
+        }
+    }
+}
+
+impl MmdInline {
+    /// Return a copy with all spans set to [`Span::NONE`].
+    pub fn strip_spans(&self) -> MmdInline {
+        let mut inline = self.clone();
+        clear_spans(Vec::new(), vec![&mut inline]);
+        inline
+    }
+
+    fn children(&self) -> Option<&Vec<MmdInline>> {
+        match self {
+            MmdInline::Emphasis { inlines, .. }
+            | MmdInline::Strong { inlines, .. }
+            | MmdInline::Strikethrough { inlines, .. }
+            | MmdInline::Superscript { inlines, .. }
+            | MmdInline::Subscript { inlines, .. }
+            | MmdInline::Link { inlines, .. }
+            | MmdInline::Image { inlines, .. }
+            | MmdInline::Citation {
+                locator: inlines, ..
+            }
+            | MmdInline::Note { inlines, .. }
+            | MmdInline::CrossReference { inlines, .. } => Some(inlines),
+            _ => None,
+        }
+    }
+
+    fn children_mut(&mut self) -> Option<&mut Vec<MmdInline>> {
+        match self {
+            MmdInline::Emphasis { inlines, .. }
+            | MmdInline::Strong { inlines, .. }
+            | MmdInline::Strikethrough { inlines, .. }
+            | MmdInline::Superscript { inlines, .. }
+            | MmdInline::Subscript { inlines, .. }
+            | MmdInline::Link { inlines, .. }
+            | MmdInline::Image { inlines, .. }
+            | MmdInline::Citation {
+                locator: inlines, ..
+            }
+            | MmdInline::Note { inlines, .. }
+            | MmdInline::CrossReference { inlines, .. } => Some(inlines),
+            _ => None,
+        }
+    }
+
+    fn span_mut(&mut self) -> &mut Span {
+        match self {
+            MmdInline::Text { span, .. }
+            | MmdInline::SoftBreak { span }
+            | MmdInline::HardBreak { span, .. }
+            | MmdInline::Emphasis { span, .. }
+            | MmdInline::Strong { span, .. }
+            | MmdInline::Strikethrough { span, .. }
+            | MmdInline::Superscript { span, .. }
+            | MmdInline::Subscript { span, .. }
+            | MmdInline::Code { span, .. }
+            | MmdInline::HtmlInline { span, .. }
+            | MmdInline::Link { span, .. }
+            | MmdInline::Image { span, .. }
+            | MmdInline::FootnoteReference { span, .. }
+            | MmdInline::InlineMath { span, .. }
+            | MmdInline::DisplayMath { span, .. }
+            | MmdInline::Citation { span, .. }
+            | MmdInline::Note { span, .. }
+            | MmdInline::CrossReference { span, .. } => span,
+        }
+    }
+}
+
+fn clear_spans<'a>(mut blocks: Vec<&'a mut MmdBlock>, mut inlines: Vec<&'a mut MmdInline>) {
+    while let Some(block) = blocks.pop() {
+        match block {
+            MmdBlock::Paragraph { inlines: c, span }
+            | MmdBlock::Heading {
+                inlines: c, span, ..
+            }
+            | MmdBlock::NoteDefinition {
+                content: c, span, ..
+            } => {
+                *span = Span::NONE;
+                inlines.extend(c);
+            }
+            MmdBlock::Blockquote { blocks: c, span }
+            | MmdBlock::FootnoteDefinition {
+                blocks: c, span, ..
+            } => {
+                *span = Span::NONE;
+                blocks.extend(c);
+            }
+            MmdBlock::List { items, span, .. } => {
+                *span = Span::NONE;
+                for item in items {
+                    item.span = Span::NONE;
+                    blocks.extend(&mut item.blocks);
+                }
+            }
+            MmdBlock::CodeBlock { span, .. }
+            | MmdBlock::HtmlBlock { span, .. }
+            | MmdBlock::ThematicBreak { span, .. } => *span = Span::NONE,
+            MmdBlock::Table {
+                head, rows, span, ..
+            } => {
+                *span = Span::NONE;
+                for row in std::iter::once(head).chain(rows) {
+                    row.span = Span::NONE;
+                    for cell in &mut row.cells {
+                        cell.span = Span::NONE;
+                        inlines.extend(&mut cell.inlines);
+                    }
+                }
+            }
+            MmdBlock::DefinitionList { items, span, .. } => {
+                *span = Span::NONE;
+                for item in items {
+                    item.span = Span::NONE;
+                    inlines.extend(&mut item.term);
+                    blocks.extend(item.definitions.iter_mut().flatten());
+                }
+            }
+        }
+    }
+    while let Some(inline) = inlines.pop() {
+        *inline.span_mut() = Span::NONE;
+        if let Some(children) = inline.children_mut() {
+            inlines.extend(children);
         }
     }
 }

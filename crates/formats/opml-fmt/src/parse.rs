@@ -1,441 +1,423 @@
-//! OPML parser using `quick-xml`'s pull-based `Reader`.
-//!
-//! Drives `quick_xml::Reader` directly into [`OpmlDoc`] in a single pass —
-//! no intermediate generic-XML tree, no event-layer indirection. This is
-//! why [`crate::events()`] (see `events.rs`) can *also* drive the same
-//! reader directly and be a genuinely independent implementation rather
-//! than a walk over this function's output: both hit `quick_xml::Reader`
-//! from scratch, they just build different things from what it yields.
-//!
-//! Structure recognized: `<opml version="...">`, `<head>` with the fixed
-//! OPML 2.0 child-element set (anything else captured in [`Head::extra`]),
-//! and `<body>` containing a tree of `<outline>` elements. Content outside
-//! that shape (stray top-level comments/PIs, elements before/after
-//! `<opml>`) is not modeled by this crate — see the module docs on
-//! [`crate::ast`] for what *is* covered, and `opml-fmt`'s README/CLAUDE.md
-//! entry for this known scope limit.
-
-use quick_xml::Reader;
-use quick_xml::events::Event as XmlEvent;
+//! The AST reader. Tokens go straight into the tree, with one frame per open
+//! element.
 
 use crate::ast::*;
+use crate::encoding::{Window, read_all};
+use crate::structure::{Kind, Structure};
+use crate::xml::{Attrs, Cursor, Token, warn_unclosed};
 
-/// Parse an OPML document from bytes (assumed UTF-8).
-///
-/// Never panics: malformed XML is reported via `Diagnostic`s and parsing
-/// stops at the point of failure, returning whatever tree was built so far.
 pub(crate) fn parse(input: &[u8]) -> (OpmlDoc, Vec<Diagnostic>) {
-    let mut reader = Reader::from_reader(input);
-    reader.config_mut().trim_text(true);
+    let mut builder = Builder::default();
+    read_all(input, |window| {
+        builder.read(window);
+    });
+    builder.finish()
+}
 
-    let mut diagnostics = Vec::new();
-    let mut xml_decl = None;
-    let mut version = String::new();
-    let mut head = Head::default();
-    let mut body = Body::default();
+/// Parse text that has already been converted to UTF-8, so that the encoding
+/// named in its XML declaration no longer applies.
+#[cfg(feature = "rescribe")]
+pub(crate) fn parse_str(input: &str) -> (OpmlDoc, Vec<Diagnostic>) {
+    let builder = Builder {
+        cursor: Cursor::transcoded(),
+        ..Builder::default()
+    };
+    run(builder, Window::whole(input.as_bytes()))
+}
 
-    #[derive(PartialEq)]
-    enum Section {
-        None,
-        Head,
-        Body,
-    }
-    let mut section = Section::None;
-    let mut doc_start = 0usize;
-    let mut doc_end = 0usize;
+/// Parse a piece of XML that isn't a whole document.
+#[cfg(feature = "rescribe")]
+pub(crate) fn parse_fragment(input: &str) -> Vec<XmlNode> {
+    let builder = Builder {
+        cursor: Cursor::fragment(),
+        structure: Structure::fragment(),
+        ..Builder::default()
+    };
+    run(builder, Window::whole(input.as_bytes())).0.prolog
+}
 
-    // Stack of in-progress <outline> frames; top of stack is the innermost
-    // currently-open outline. A frame's completed children accumulate in
-    // `children` until the matching End tag pops it.
-    struct OutlineFrame {
-        attrs: Vec<(String, String)>,
-        children: Vec<Outline>,
-        start: usize,
-    }
-    let mut outline_stack: Vec<OutlineFrame> = Vec::new();
+#[cfg(feature = "rescribe")]
+fn run(mut builder: Builder, window: Window<'_>) -> (OpmlDoc, Vec<Diagnostic>) {
+    builder.read(window);
+    builder.finish()
+}
 
-    // Name of a <head> child element currently being read (accumulating
-    // text until its End tag), if any.
-    let mut head_field: Option<(String, String, usize)> = None;
+enum Frame {
+    Opml(Opml),
+    Head(Head),
+    Body(Body),
+    Outline(Outline),
+    Other(Element),
+}
 
-    let mut buf = Vec::new();
+#[derive(Default)]
+pub(crate) struct Builder {
+    cursor: Cursor,
+    structure: Structure,
+    frames: Vec<Frame>,
+    doc: OpmlDoc,
+    diagnostics: Vec<Diagnostic>,
+}
 
-    macro_rules! push_outline {
-        ($o:expr) => {
-            if let Some(frame) = outline_stack.last_mut() {
-                frame.children.push($o);
-            } else {
-                body.outlines.push($o);
-            }
-        };
-    }
-
-    loop {
-        let pos = reader.buffer_position() as usize;
-        match reader.read_event_into(&mut buf) {
-            Ok(XmlEvent::Decl(decl)) => {
-                let v = decl
-                    .version()
-                    .map(|v| String::from_utf8_lossy(&v).into_owned())
-                    .unwrap_or_else(|_| "1.0".to_string());
-                let encoding = decl
-                    .encoding()
-                    .and_then(|e| e.ok())
-                    .map(|e| String::from_utf8_lossy(&e).into_owned());
-                let standalone = decl
-                    .standalone()
-                    .and_then(|s| s.ok())
-                    .map(|s| String::from_utf8_lossy(&s).into_owned());
-                xml_decl = Some(XmlDecl {
-                    version: v,
+impl Builder {
+    /// Read all complete tokens in `window`. Returns how many bytes to drop
+    /// from its front before the next call.
+    pub(crate) fn read(&mut self, window: Window<'_>) -> usize {
+        while let Some((token, span)) = self.cursor.next(
+            window,
+            self.structure.in_layout(),
+            &self.structure.nesting,
+            &mut self.diagnostics,
+        ) {
+            match token {
+                Token::Decl {
+                    version,
                     encoding,
                     standalone,
-                });
-            }
-            Ok(XmlEvent::Start(e)) => {
-                let name = local_name(&e);
-                match name.as_str() {
-                    "opml" => {
-                        doc_start = pos;
-                        version = attr_value(&e, "version").unwrap_or_else(|| "2.0".to_string());
-                    }
-                    "head" if section == Section::None => {
-                        section = Section::Head;
-                        head.span.start = pos;
-                    }
-                    "body" if section != Section::Body => {
-                        section = Section::Body;
-                        body.span.start = pos;
-                    }
-                    "outline" if section == Section::Body => {
-                        let attrs = read_attrs(&e, &mut diagnostics, pos);
-                        outline_stack.push(OutlineFrame {
+                } => {
+                    self.doc.xml_decl = Some(XmlDecl {
+                        version: version.into_owned(),
+                        encoding: encoding.map(|e| e.into_owned()),
+                        standalone: standalone.map(|s| s.into_owned()),
+                        span,
+                    });
+                }
+                Token::Start {
+                    raw_name,
+                    name,
+                    attrs,
+                    self_closing,
+                } => {
+                    let kind = self
+                        .structure
+                        .open(raw_name, &attrs, span, &mut self.diagnostics);
+                    let attrs = owned(attrs);
+                    self.frames.push(match kind {
+                        Kind::Opml => Frame::Opml(Opml {
                             attrs,
                             children: Vec::new(),
-                            start: pos,
-                        });
-                    }
-                    other if section == Section::Head => {
-                        head_field = Some((other.to_string(), String::new(), pos));
-                    }
-                    _ => {
-                        diagnostics.push(Diagnostic {
-                            message: format!("unexpected element <{name}>"),
-                            span: Span {
-                                start: pos,
-                                end: pos,
-                            },
-                            severity: rescribe_format_api::Severity::Warning,
-                            code: "",
-                        });
-                    }
-                }
-            }
-            Ok(XmlEvent::Empty(e)) => {
-                let name = local_name(&e);
-                match name.as_str() {
-                    "outline" if section == Section::Body => {
-                        let attrs = read_attrs(&e, &mut diagnostics, pos);
-                        push_outline!(Outline {
+                            self_closing,
+                            span,
+                        }),
+                        Kind::Head => Frame::Head(Head {
                             attrs,
                             children: Vec::new(),
-                            self_closing: true,
-                            span: Span {
-                                start: pos,
-                                end: reader.buffer_position() as usize,
-                            },
-                        });
-                    }
-                    other if section == Section::Head => {
-                        assign_head_field(&mut head, other, String::new());
-                    }
-                    _ => {}
-                }
-            }
-            Ok(XmlEvent::Text(t)) => {
-                if let Some((_, text, _)) = &mut head_field {
-                    let content = t
-                        .decode()
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|_| String::from_utf8_lossy(t.as_ref()).into_owned());
-                    text.push_str(&content);
-                }
-            }
-            Ok(XmlEvent::End(e)) => {
-                let name = end_local_name(&e);
-                match name.as_str() {
-                    "opml" => {
-                        doc_end = reader.buffer_position() as usize;
-                    }
-                    "head" => {
-                        head.span.end = reader.buffer_position() as usize;
-                        section = Section::None;
-                    }
-                    "body" => {
-                        body.span.end = reader.buffer_position() as usize;
-                    }
-                    "outline" => {
-                        if let Some(frame) = outline_stack.pop() {
-                            push_outline!(Outline {
-                                attrs: frame.attrs,
-                                children: frame.children,
-                                self_closing: false,
-                                span: Span {
-                                    start: frame.start,
-                                    end: reader.buffer_position() as usize,
-                                },
-                            });
-                        } else {
-                            diagnostics.push(Diagnostic {
-                                message: "unexpected closing tag </outline>".to_string(),
-                                span: Span {
-                                    start: pos,
-                                    end: pos,
-                                },
-                                severity: rescribe_format_api::Severity::Warning,
-                                code: "",
-                            });
-                        }
-                    }
-                    _ => {
-                        if let Some((field_name, text, _)) = head_field.take()
-                            && field_name == name
-                        {
-                            assign_head_field(&mut head, &field_name, text);
-                        }
+                            self_closing,
+                            span,
+                        }),
+                        Kind::Body => Frame::Body(Body {
+                            attrs,
+                            children: Vec::new(),
+                            self_closing,
+                            span,
+                        }),
+                        Kind::Outline => Frame::Outline(Outline {
+                            attrs,
+                            children: Vec::new(),
+                            self_closing,
+                            span,
+                        }),
+                        Kind::Other => Frame::Other(Element {
+                            name: name.into_owned(),
+                            attrs,
+                            children: Vec::new(),
+                            self_closing,
+                            span,
+                        }),
+                    });
+                    if self_closing {
+                        self.close(span.end);
                     }
                 }
-            }
-            Ok(XmlEvent::Eof) => break,
-            Ok(_) => {} // Comments, PIs, CDATA: not modeled at this level; see module docs.
-            Err(e) => {
-                diagnostics.push(Diagnostic {
-                    message: format!("XML parse error: {e}"),
-                    span: Span {
-                        start: pos,
-                        end: pos,
-                    },
-                    severity: rescribe_format_api::Severity::Warning,
-                    code: "",
-                });
-                break;
+                Token::End { raw_name } => {
+                    for _ in 1..self.structure.nesting.closed_by(raw_name) {
+                        warn_unclosed(&mut self.diagnostics, span.start);
+                        self.close(span.start);
+                    }
+                    self.close(span.end);
+                }
+                Token::Leaf(kind, content) => self.attach(XmlNode::Leaf(Leaf {
+                    kind,
+                    content: content.into_owned(),
+                    span,
+                })),
             }
         }
-        buf.clear();
+        self.cursor.advance_window()
     }
 
-    // Recover from truncated input: close any still-open outlines.
-    while let Some(frame) = outline_stack.pop() {
-        diagnostics.push(Diagnostic {
-            message: "unclosed element <outline>".to_string(),
-            span: Span::NONE,
-            severity: rescribe_format_api::Severity::Warning,
-            code: "",
-        });
-        let o = Outline {
-            attrs: frame.attrs,
-            children: frame.children,
-            self_closing: false,
-            span: Span::NONE,
-        };
-        if let Some(parent) = outline_stack.last_mut() {
-            parent.children.push(o);
-        } else {
-            body.outlines.push(o);
+    pub(crate) fn finish(mut self) -> (OpmlDoc, Vec<Diagnostic>) {
+        let end = self.cursor.pos();
+        while !self.frames.is_empty() {
+            warn_unclosed(&mut self.diagnostics, end);
+            self.close(end);
         }
+        self.structure.check_complete(end, &mut self.diagnostics);
+        self.doc.span = Span::new(0, end);
+        (self.doc, self.diagnostics)
     }
 
-    if version.is_empty() {
-        version = "2.0".to_string();
-    }
-
-    (
-        OpmlDoc {
-            xml_decl,
-            version,
-            head,
-            body,
-            span: Span {
-                start: doc_start,
-                end: doc_end,
-            },
-        },
-        diagnostics,
-    )
-}
-
-fn assign_head_field(head: &mut Head, name: &str, value: String) {
-    match name {
-        "title" => head.title = Some(value),
-        "dateCreated" => head.date_created = Some(value),
-        "dateModified" => head.date_modified = Some(value),
-        "ownerName" => head.owner_name = Some(value),
-        "ownerEmail" => head.owner_email = Some(value),
-        "ownerId" => head.owner_id = Some(value),
-        "docs" => head.docs = Some(value),
-        "expansionState" => head.expansion_state = Some(value),
-        "vertScrollState" => head.vert_scroll_state = Some(value),
-        "windowTop" => head.window_top = Some(value),
-        "windowLeft" => head.window_left = Some(value),
-        "windowBottom" => head.window_bottom = Some(value),
-        "windowRight" => head.window_right = Some(value),
-        other => head.extra.push((other.to_string(), value)),
-    }
-}
-
-fn local_name(e: &quick_xml::events::BytesStart<'_>) -> String {
-    String::from_utf8_lossy(e.local_name().as_ref()).into_owned()
-}
-
-fn end_local_name(e: &quick_xml::events::BytesEnd<'_>) -> String {
-    String::from_utf8_lossy(e.local_name().as_ref()).into_owned()
-}
-
-fn attr_value(e: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
-    e.attributes().flatten().find_map(|a| {
-        if a.key.local_name().as_ref() == name.as_bytes() {
-            Some(
-                a.unescape_value()
-                    .map(|v| v.into_owned())
-                    .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned()),
-            )
-        } else {
-            None
-        }
-    })
-}
-
-fn read_attrs(
-    e: &quick_xml::events::BytesStart<'_>,
-    diagnostics: &mut Vec<Diagnostic>,
-    pos: usize,
-) -> Vec<(String, String)> {
-    let mut attrs = Vec::new();
-    for attr in e.attributes() {
-        match attr {
-            Ok(attr) => {
-                let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
-                let value = attr
-                    .unescape_value()
-                    .map(|v| v.into_owned())
-                    .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
-                attrs.push((key, value));
+    /// Close the innermost open element.
+    fn close(&mut self, end: usize) {
+        self.structure.nesting.pop();
+        match self.frames.pop() {
+            Some(Frame::Opml(mut opml)) => {
+                opml.span.end = end;
+                self.doc.opml = Some(opml);
             }
-            Err(e) => diagnostics.push(Diagnostic {
-                message: format!("attribute parse error: {e}"),
-                span: Span {
-                    start: pos,
-                    end: pos,
-                },
-                severity: rescribe_format_api::Severity::Warning,
-                code: "",
-            }),
+            Some(Frame::Head(mut head)) => {
+                head.span.end = end;
+                self.attach_to_opml(OpmlItem::Head(head));
+            }
+            Some(Frame::Body(mut body)) => {
+                body.span.end = end;
+                self.attach_to_opml(OpmlItem::Body(body));
+            }
+            Some(Frame::Outline(mut outline)) => {
+                outline.span.end = end;
+                match self.frames.last_mut() {
+                    Some(Frame::Outline(parent)) => &mut parent.children,
+                    Some(Frame::Body(parent)) => &mut parent.children,
+                    _ => unreachable!("Structure::open allows outlines nowhere else"),
+                }
+                .push(OutlineItem::Outline(outline));
+            }
+            Some(Frame::Other(mut element)) => {
+                element.span.end = end;
+                self.attach(XmlNode::Element(element));
+            }
+            None => {}
         }
     }
+
+    fn attach_to_opml(&mut self, item: OpmlItem) {
+        match self.frames.last_mut() {
+            Some(Frame::Opml(opml)) => opml.children.push(item),
+            _ => unreachable!("Structure::open allows head and body nowhere else"),
+        }
+    }
+
+    fn attach(&mut self, node: XmlNode) {
+        match self.frames.last_mut() {
+            Some(Frame::Opml(opml)) => opml.children.push(OpmlItem::Node(node)),
+            Some(Frame::Head(head)) => head.children.push(node),
+            Some(Frame::Body(body)) => body.children.push(OutlineItem::Node(node)),
+            Some(Frame::Outline(outline)) => outline.children.push(OutlineItem::Node(node)),
+            Some(Frame::Other(element)) => element.children.push(node),
+            None if self.doc.opml.is_some() => self.doc.epilog.push(node),
+            None => self.doc.prolog.push(node),
+        }
+    }
+}
+
+fn owned(attrs: Attrs<'_>) -> OwnedAttrs {
     attrs
+        .into_iter()
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_minimal_document() {
-        let (doc, diags) = parse(
-            br#"<?xml version="1.0"?>
-<opml version="2.0">
-  <head><title>Test</title></head>
-  <body>
-    <outline text="Item 1"/>
-    <outline text="Item 2"/>
-  </body>
-</opml>"#,
-        );
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert_eq!(doc.version, "2.0");
-        assert_eq!(doc.head.title.as_deref(), Some("Test"));
-        assert_eq!(doc.body.outlines.len(), 2);
-        assert_eq!(doc.body.outlines[0].text(), Some("Item 1"));
+    fn clean(input: &str) -> OpmlDoc {
+        let (doc, diagnostics) = parse(input.as_bytes());
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        doc
     }
 
     #[test]
-    fn parses_nested_outlines() {
-        let (doc, diags) = parse(
-            br#"<opml version="2.0"><body>
-    <outline text="Parent">
-      <outline text="Child 1"/>
-      <outline text="Child 2"/>
-    </outline>
-  </body></opml>"#,
+    fn reads_nested_outlines_and_head_fields() {
+        let doc = clean(
+            "<?xml version=\"1.0\"?>\n<opml version=\"2.0\">\n <head><title>A &amp; B</title>\n\
+             <ownerEmail>a@example.com</ownerEmail></head>\n <body>\n  <outline text=\"P\">\n\
+             <outline text=\"C\" isComment=\"true\"/></outline>\n </body>\n</opml>",
         );
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert_eq!(doc.body.outlines.len(), 1);
-        let parent = &doc.body.outlines[0];
-        assert_eq!(parent.text(), Some("Parent"));
-        assert_eq!(parent.children.len(), 2);
-        assert_eq!(parent.children[0].text(), Some("Child 1"));
+        assert_eq!(doc.version(), Some("2.0"));
+        let head = doc.head().unwrap();
+        assert_eq!(head.title().as_deref(), Some("A & B"));
+        assert_eq!(head.owner_email().as_deref(), Some("a@example.com"));
+        let parent = doc.outlines().next().unwrap();
+        assert_eq!(parent.children.len(), 1);
+        let child = parent.outlines().next().unwrap();
+        assert_eq!(child.is_comment(), Some(true));
+        assert!(child.self_closing);
     }
 
     #[test]
-    fn parses_all_head_fields() {
-        let (doc, diags) = parse(
-            br#"<opml version="2.0"><head>
-    <title>T</title>
-    <dateCreated>Mon, 1 Jan 2024 00:00:00 GMT</dateCreated>
-    <dateModified>Tue, 2 Jan 2024 00:00:00 GMT</dateModified>
-    <ownerName>Alice</ownerName>
-    <ownerEmail>alice@example.com</ownerEmail>
-    <ownerId>http://example.com/alice</ownerId>
-    <docs>http://dev.opml.org/spec2.html</docs>
-    <expansionState>1,3</expansionState>
-    <vertScrollState>1</vertScrollState>
-    <windowTop>1</windowTop>
-    <windowLeft>2</windowLeft>
-    <windowBottom>3</windowBottom>
-    <windowRight>4</windowRight>
-  </head><body/></opml>"#,
+    fn spans_cover_whole_elements() {
+        let input =
+            "<opml version=\"2.0\"><head/><body><outline text=\"A\"> x </outline></body></opml>";
+        let doc = clean(input);
+        let outline = doc.outlines().next().unwrap();
+        assert_eq!(
+            &input[outline.span.start..outline.span.end],
+            "<outline text=\"A\"> x </outline>"
         );
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert_eq!(doc.head.owner_email.as_deref(), Some("alice@example.com"));
-        assert_eq!(doc.head.expansion_state.as_deref(), Some("1,3"));
-        assert_eq!(doc.head.window_right.as_deref(), Some("4"));
+        let OutlineItem::Node(XmlNode::Leaf(text)) = &outline.children[0] else {
+            panic!("{outline:?}");
+        };
+        assert_eq!(&input[text.span.start..text.span.end], "x");
     }
 
     #[test]
-    fn preserves_unknown_outline_attributes() {
-        let (doc, _) = parse(
-            br#"<opml version="2.0"><body>
-    <outline text="X" isComment="true" myApp:custom="value"/>
-  </body></opml>"#,
-        );
-        let o = &doc.body.outlines[0];
-        assert_eq!(o.is_comment(), Some(true));
-        assert_eq!(o.attr("myApp:custom"), Some("value"));
+    fn keeps_malformed_markup_as_text() {
+        let input = "<opml version=\"2.0\"><head><title>A</%itle></head><body>\
+                     <outline )ext=\"B\"/></x><outline text=\"C\"/></body></op";
+        let (doc, diagnostics) = parse(input.as_bytes());
+        assert!(!diagnostics.is_empty());
+        assert_eq!(doc.head().unwrap().title().as_deref(), Some("A</%itle>"));
+        let body = doc.body().unwrap();
+        let OutlineItem::Node(XmlNode::Leaf(text)) = &body.children[0] else {
+            panic!("{body:?}");
+        };
+        assert_eq!(text.content, "<outline )ext=\"B\"/></x>");
+        assert_eq!(doc.outlines().next().unwrap().text(), Some("C"));
     }
 
     #[test]
-    fn preserves_unknown_head_elements() {
-        let (doc, _) = parse(
-            br#"<opml version="2.0"><head><title>T</title><futureField>abc</futureField></head><body/></opml>"#,
+    fn decodes_the_declared_encoding() {
+        let read = |label: &str, bytes: &[u8]| {
+            let mut input = format!("<?xml version=\"1.0\" encoding=\"{label}\"?>").into_bytes();
+            input.extend_from_slice(b"<opml version=\"1.0\"><head/><body><outline text=\"");
+            input.extend_from_slice(bytes);
+            input.extend_from_slice(b"\"/></body></opml>");
+            let (doc, diagnostics) = parse(&input);
+            let text = doc.outlines().next().unwrap().text().unwrap().to_string();
+            (text, diagnostics.len(), doc.xml_decl.unwrap().encoding)
+        };
+        let label = |s: &str| Some(s.to_string());
+        assert_eq!(
+            read("ISO-8859-1", b"caf\xE9"),
+            ("caf\u{E9}".into(), 0, label("ISO-8859-1"))
         );
         assert_eq!(
-            doc.head.extra,
-            vec![("futureField".to_string(), "abc".to_string())]
+            read("ISO-8859-1", b"\x93"),
+            ("\u{201C}".into(), 1, label("ISO-8859-1"))
+        );
+        assert_eq!(
+            read("windows-1251", b"\xE9"),
+            ("\u{439}".into(), 0, label("windows-1251"))
+        );
+        assert_eq!(
+            read("UTF-7", b"\xC3\xA9"),
+            ("\u{E9}".into(), 1, label("UTF-8"))
+        );
+        assert_eq!(
+            read("UTF-16", b"\xC3\xA9"),
+            ("\u{E9}".into(), 1, label("UTF-8"))
         );
     }
 
     #[test]
-    fn recovers_from_truncated_input() {
-        let (doc, diags) = parse(br#"<opml version="2.0"><body><outline text="X">"#);
-        assert!(!diags.is_empty());
-        assert_eq!(doc.body.outlines.len(), 1);
+    fn a_byte_order_mark_decides_the_encoding() {
+        let input = "\u{FEFF}<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\
+                     <opml version=\"1.0\"><head/><body><outline text=\"\u{E9}\"/></body></opml>";
+        let (doc, diagnostics) = parse(input.as_bytes());
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(doc.outlines().next().unwrap().text(), Some("\u{E9}"));
     }
 
     #[test]
-    fn no_head_element() {
-        let (doc, diags) = parse(br#"<opml version="2.0"><body><outline text="X"/></body></opml>"#);
-        assert!(diags.is_empty(), "diagnostics: {diags:?}");
-        assert!(doc.head.is_empty());
-        assert_eq!(doc.body.outlines.len(), 1);
+    fn expands_declared_entities() {
+        let doc = clean(
+            "<!DOCTYPE opml [<?note don't?><!ENTITY c \"Ac&#109;e &lt;&d;\"><!ENTITY d '&amp; Co'>]>\
+             <opml version=\"2.0\"><head><title>x&c;</title></head>\
+             <body><outline text=\"&c;, Inc\"/></body></opml>",
+        );
+        assert_eq!(doc.head().unwrap().title().as_deref(), Some("xAcme <& Co"));
+        let text = doc.outlines().next().unwrap().text();
+        assert_eq!(text, Some("Acme <& Co, Inc"));
+    }
+
+    #[test]
+    fn keeps_references_it_cannot_resolve() {
+        let input = "<!DOCTYPE opml [<!ENTITY m '<b/>'><!ENTITY f SYSTEM 'f'><!ENTITY r '&r;'>\
+                     <!ENTITY n '&nope;'>]>\
+                     <opml version=\"2.0\"><head><title>a &nope; b</title></head>\
+                     <body><outline text=\"&m; &amp;m; &f;&r;&n;\"/></body></opml>";
+        let (doc, diagnostics) = parse(input.as_bytes());
+        assert_eq!(diagnostics.len(), 5, "{diagnostics:?}");
+        let kinds: Vec<_> = doc.head().unwrap().children[0]
+            .as_element()
+            .unwrap()
+            .children
+            .iter()
+            .map(|node| match node {
+                XmlNode::Leaf(leaf) => (leaf.kind, leaf.content.as_str()),
+                XmlNode::Element(_) => panic!("{node:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (LeafKind::Text, "a "),
+                (LeafKind::EntityRef, "nope"),
+                (LeafKind::Text, " b")
+            ]
+        );
+        let value = &doc.outlines().next().unwrap().attrs[0].1;
+        assert_eq!(*value, "&m; &m; &f;&r;&n;");
+        assert_eq!(value.references().collect::<Vec<_>>(), ["m", "f", "r", "n"]);
+        let xml = String::from_utf8(crate::emit::emit(&doc)).unwrap();
+        assert!(xml.contains("text=\"&m; &amp;m; &f;&r;&n;\""), "{xml}");
+        assert!(xml.contains("<title>a &nope; b</title>"), "{xml}");
+    }
+
+    #[test]
+    fn entities_cannot_multiply_the_input_without_limit() {
+        let input = format!(
+            "<!DOCTYPE opml [<!ENTITY a '{}'>]><opml version=\"2.0\"><head><title>{}</title>\
+             </head><body/></opml>",
+            "x".repeat(100_000),
+            "&a;".repeat(100_000)
+        );
+        let (doc, _) = parse(input.as_bytes());
+        assert!(doc.head().unwrap().title().unwrap().len() < 20 * input.len());
+    }
+
+    #[test]
+    fn reports_what_xml_and_opml_forbid() {
+        let count = |input: &str| parse(input.as_bytes()).1.len();
+        let valid = "<opml version=\"2.0\"><head/><body/></opml>";
+        assert_eq!(count(valid), 0);
+        for bad in [
+            "<opml version=\"2.0\"><head/><body>\u{1}</body></opml>",
+            "<opml version=\"2.0\"><head/><body>]]></body></opml>",
+            "<opml version=\"2.0\"><head/><body><!--a--b--></body></opml>",
+            "<opml version=\"2.0\"><head/><body/><\u{D7}/></opml>",
+            "<opml version=\"2.0\"><head/><body/></opml><b/>",
+            "<opml version=\"2.0\"><head/><body/></opml>text",
+            "<opml version=\"2.0\"><head/><body/></opml><!DOCTYPE opml>",
+            "<opml version=\"2.0\"><head/><body/></opml><?xml version=\"1.0\"?>",
+            "<?xml version=\"banana\"?><opml version=\"2.0\"><head/><body/></opml>",
+            "<?xml version=\"1.0\" standalone=\"maybe\"?><opml version=\"2.0\"><head/><body/></opml>",
+            "<?xml encoding=\"UTF-8\"?><opml version=\"2.0\"><head/><body/></opml>",
+            "<opml><head/><body/></opml>",
+            "<opml version=\"2.0\"><body/></opml>",
+            "<opml version=\"2.0\"><head/></opml>",
+            "<opml version=\"2.0\"><head><docs/><docs/></head><body/></opml>",
+            "<opml version=\"2.0\"><head/><body><outline/></body></opml>",
+        ] {
+            assert_eq!(count(bad), 1, "{bad}");
+        }
+    }
+
+    #[test]
+    fn deep_nesting_does_not_recurse() {
+        let input = format!(
+            "<opml version=\"2.0\"><body>{}{}",
+            "<outline text=\"x\">".repeat(200_000),
+            "<b>".repeat(200_000)
+        );
+        let (doc, diagnostics) = parse(input.as_bytes());
+        assert!(diagnostics.len() < 2000);
+        let copy = doc.clone();
+        assert_eq!(doc, copy);
+        assert!(format!("{doc:?}").len() > 200_000);
+        assert_eq!(doc.strip_spans(), copy.strip_spans());
+        drop(copy);
+        drop(doc);
     }
 }

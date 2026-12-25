@@ -29,7 +29,13 @@ Creole 1.0 is a lightweight wiki markup standard defined at wikicreole.org.
 - [x] table — `table`
 - [x] forced line break (`\\`) — `line-break`
 - [x] definition list (`;` term / `:` description) — `definition-list`
-- [x] blockquote (`>` prefix) — `blockquote`
+- [x] indented paragraph with `>` (Additions), nested — `blockquote`, `blockquote-nested`
+- [x] indented paragraph with `:` (Additions) — `blockquote-colon`
+- [x] definition on its title's line; several definitions — `rare-definition-same-line`, `rare-definition-several`
+- [x] heading with unbalanced or no closing signs — `rare-heading-unbalanced`
+- [x] list item over several lines — `comp-list-multiline`
+- [x] vertical table headers — `rare-table-vertical-header`
+- [x] closing braces and markup in a preformatted block — `rare-code-block-braces`, `rare-code-block-markup`, `rare-code-block-tab-before-braces`
 
 ## Inline constructs
 
@@ -37,10 +43,20 @@ Creole 1.0 is a lightweight wiki markup standard defined at wikicreole.org.
 - [x] italic (`//text//`) — `italic`
 - [x] inline nowiki / code (`{{{text}}}`) — `rare-code-inline`
 - [x] link (`[[url]]` / `[[url|text]]`) — `link`
-- [x] bare URL (auto-link) — `rare-link-bare`
+- [x] link without description — `rare-link-bare`
+- [x] free-standing URL — `link-free`
+- [x] link description is literal; image in link — `rare-link-description-literal`, `comp-image-in-link`
+- [x] inline nowiki ending in braces — `rare-nowiki-trailing-brace`
+- [x] placeholder (`<<<…>>>`) — `rare-placeholder`
+- [x] monospace (`##text##`, Additions) — `monospace`
+- [x] superscript (`^^text^^`, Additions) — `superscript`
+- [x] subscript (`,,text,,`, Additions) — `subscript`
+- [x] underline (`__text__`, Additions) — `underline`
+- [x] plug-in (`<<body>>`, Additions) — `plugin`
+- [x] alternate link syntax (`[[text -> url]]`, Additions) — `link-arrow`, `rare-link-arrow-with-pipe`
 - [x] image (`{{url}}` / `{{url|alt}}`) — `rare-image`
 - [x] bold+italic combined — `bold-italic`
-- [x] escape character (`~`) — `escape`
+- [x] escape character (`~`) — `escape`, `escape-url`, `rare-escape-blank`
 
 ## Properties
 
@@ -56,6 +72,14 @@ Creole 1.0 is a lightweight wiki markup standard defined at wikicreole.org.
 - [x] inline markup inside list items — `comp-inline-in-list`
 - [x] list immediately following heading — `comp-list-after-heading`
 - [x] multiple paragraphs with mixed inline — `comp-mixed-paragraphs`
+- [x] bold/italics across lines, not paragraphs — `comp-italic-across-lines`
+- [x] bold at line start versus nested list — `rare-bold-at-line-start`
+- [x] list directly after a definition — `comp-list-after-definition`
+- [x] mixed nested lists — `comp-list-mixed`
+- [x] pipes inside links and nowiki in cells — `comp-table-pipes`
+- [x] link inside italics — `comp-link-in-italic`
+- [x] rule interrupting a paragraph — `rare-rule-in-paragraph`
+- [x] whole page — `e2e-page`
 
 ## Adversarial
 
@@ -64,11 +88,16 @@ Creole 1.0 is a lightweight wiki markup standard defined at wikicreole.org.
 - [x] unclosed `{{{` preformatted block — `adv-unclosed-nowiki`
 - [x] link with no closing `]]` — `adv-unclosed-link`
 - [x] image with no closing `}}` — `adv-unclosed-image`
+- [x] plug-in with no closing `>>` — `adv-unclosed-plugin`
 - [x] table row with missing closing `|` — `adv-table-missing-pipe`
+- [x] seven equal signs — `adv-heading-level-7`
+- [x] five hyphens — `adv-rule-five-hyphens`
 
 ## Pathological
 
 - [x] deeply nested lists (5+ levels) — `path-deep-list`
 - [x] very wide table (20+ columns) — `path-wide-table`
-- [x] heading containing inline markup — `path-heading-inline`
+- [x] heading containing inline markup — `path-heading-inline`; Creole 1.0 leaves open whether
+  headings parse markup, and these fixtures keep it literal
 - [x] paragraph with many consecutive inline spans — `path-many-inlines`
+- [x] deeply nested bold and italics — `path-deep-emphasis`

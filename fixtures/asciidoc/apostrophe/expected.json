@@ -1,0 +1,9 @@
+{
+  "description": "An apostrophe between letters is typographic unless it is escaped",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "It" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "’" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "s Sam's" } }
+  ]
+}

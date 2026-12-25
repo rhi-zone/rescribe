@@ -1,0 +1,7 @@
+{
+  "description": "Emphasis and strong emphasis, with their delimiters",
+  "assertions": [
+    { "path": "/0/0", "kind": "emphasis", "props": { "md:emphasis_marker": "*" } },
+    { "path": "/0/2", "kind": "strong", "props": { "md:strong_marker": "__" } }
+  ]
+}

@@ -1,7 +1,5 @@
-//! Pandoc oracle harness for BBCode.
-//!
-//! **Pandoc cannot read BBCode**, so there is no oracle comparison here.
-//! This file provides a `parse_sample_no_panic` integration test only.
+//! Smoke test: all APIs accept a sample of every tag. Pandoc can't read BBCode,
+//! so nothing is compared with it.
 
 #[test]
 fn parse_sample_no_panic() {

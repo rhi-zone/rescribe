@@ -1,0 +1,8 @@
+{
+  "description": "Image options and a caption with markup",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/0","kind":"image","props":{"url":"My_photo.jpg","alt":"A nice photo","mediawiki:target":"File:My photo.jpg","mediawiki:options":"thumb|200px|alt=Alt"},"children_count":3},
+    {"path":"/0/0/1","kind":"emphasis"}
+  ]
+}

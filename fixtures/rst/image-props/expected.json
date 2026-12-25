@@ -1,7 +1,7 @@
 {
-  "description": "Image directive with alt text; width and height options present in source but not yet modeled in IR",
+  "description": "Image directive with alt text; width and height options are preserved",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "image", "props": { "url": "banner.png", "alt": "Site banner" } }
+    { "path": "/0", "kind": "image", "props": { "url": "banner.png", "alt": "Site banner", "rst:options": { "width": "200px", "height": "80px" } } }
   ]
 }

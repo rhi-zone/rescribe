@@ -1,0 +1,8 @@
+{
+  "description": "- marks a list with square bullets",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false, "jira:list-marker": "-" }, "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "two" } }
+  ]
+}

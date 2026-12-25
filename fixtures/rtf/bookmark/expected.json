@@ -1,0 +1,11 @@
+{
+  "description": "Bookmark ends are kept at their places",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "rtf", "content": "{\\*\\bkmkstart m}" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "format": "rtf", "content": "{\\*\\bkmkend m}" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "c" } }
+  ]
+}

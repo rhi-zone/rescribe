@@ -1,5 +1,8 @@
 {
   "description": "Unclosed {{{ block handled gracefully (no panic)",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "code_block", "props": { "xwiki:verbatim": true, "xwiki:unclosed": true } }
+  ]
 }

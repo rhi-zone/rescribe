@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <number>3</number>
+      <num-vols>2</num-vols>
+      <edition>4th</edition>
+      <section>B</section>
+      <pub-location>Boston</pub-location>
+      <publisher>ACME</publisher>
+      <accession-num>A1</accession-num>
+      <call-num>QA76</call-num>
+      <work-type>PhD thesis</work-type>
+      <reviewed-item>Another Book</reviewed-item>
+      <access-date>May 1</access-date>
+    </record>
+  </records>
+</xml>

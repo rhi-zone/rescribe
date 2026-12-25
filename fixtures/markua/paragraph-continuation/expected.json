@@ -1,0 +1,8 @@
+{
+  "description": "A line with only ^ marks the next paragraph as continuing, like {class: continued-para}",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/1", "kind": "paragraph", "props": { "classes": "continued-para" } }
+  ]
+}

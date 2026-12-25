@@ -1,0 +1,9 @@
+{
+  "description": "A cell holding only a caret continues the cell above",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "rowspan": 2 } },
+    { "path": "/0/1", "kind": "table_row", "children_count": 1 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "six" } }
+  ]
+}

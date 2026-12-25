@@ -1,0 +1,4 @@
+{
+  "description": "A paragraph after raw HTML is not taken into it",
+  "output_contains": ["<div>\n\na\n"]
+}

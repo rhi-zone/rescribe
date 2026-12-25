@@ -1,0 +1,9 @@
+{
+  "description": "Formulas belong to the table above them; a rule with no rows below it makes no header",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "table", "props": { "org:tblfm": "@2$2=vsum($1)\n$1=1", "org:rules": "2" }, "children_count": 2 },
+    { "path": "/0/0/0", "kind": "table_cell" },
+    { "path": "/0/1/1", "kind": "table_cell", "children_count": 0 }
+  ]
+}

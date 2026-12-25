@@ -1,367 +1,379 @@
-//! Streaming-API cross-checks for xwiki. Split out of the former monolithic
-//! `streaming_apis.rs` (see `crates/rescribe-fixtures/tests/streaming_apis.rs`
-//! for the harness overview and `common.rs` for shared helpers) so concurrent
-//! per-format edits stop colliding on one file.
+//! Streaming-API cross-checks for xwiki.
 
-#[allow(unused_imports)]
-use crate::common::{assert_streaming_parser_is_incremental, find_input, fixtures_root};
-#[allow(unused_imports)]
+use std::borrow::Cow;
+
 use rescribe_fixtures::streaming_harness::{
-    CAPABILITIES, NOT_YET_AUDITED, ObservableSink, adversarial_chunkings, assert_or_known_failure,
+    ObservableSink, adversarial_chunkings, assert_or_known_failure,
 };
-#[allow(unused_imports)]
-use rescribe_format_api::{Emit, Events, Handler, Parse, StreamingParse, StreamingWrite};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
+use rescribe_format_api::Emit as _;
+use xwiki::{Block, Event, Inline, OwnedEvent, Params, StreamingParser, Writer};
 
-// ---------------------------------------------------------------------------
-// xwiki: events() is a genuine lazy pull-iterator over &XwikiDoc (unlike
-// zimwiki/markua/muse-fmt below, which eagerly materialize a Vec/VecDeque of
-// events before iteration begins). StreamingParser and Writer are both
-// confirmed-fake buffer-then-finish wrappers.
-// ---------------------------------------------------------------------------
-//
-// xwiki::events::events() takes `&XwikiDoc`, not `&str` — EventIter::next()
-// (crates/formats/xwiki/src/events.rs:168-385) is a true frame-stack walker
-// pulled on demand, so this check validates that walk directly against an
-// independently hand-written projection.
-mod xwiki_events_check {
-    use super::{find_input, fixtures_root};
-    use std::borrow::Cow;
-    use xwiki::{Block, Event, Inline, XwikiDoc};
+use crate::common::{find_input, fixtures_root};
 
-    /// Reconstruct the exact [`xwiki::Event`] sequence `events()` must produce
-    /// for `doc`.
-    ///
-    /// One non-obvious mapping: `Inline::Link { url, label, .. }` stores `label`
-    /// as a plain `String` (not nested inlines), but the event vocabulary only
-    /// has `StartLink`/`EndLink` with no leaf "link text" event — confirmed by
-    /// reading `EventIter::next()`'s `Inline::Link` arm (events.rs:361-368),
-    /// which emits `StartLink`, queues a single `Text(label)` as `self.pending`,
-    /// and closes with `EndLink`. The projection below mirrors that exactly.
-    fn xwiki_ast_to_events(doc: &XwikiDoc) -> Vec<Event<'_>> {
-        let mut out = Vec::new();
-        for b in &doc.blocks {
-            xwiki_block_events(b, &mut out);
-        }
-        out
-    }
+/// Name and content of every xwiki fixture's input.
+fn inputs() -> Vec<(String, String)> {
+    let root = fixtures_root().join("xwiki");
+    let inputs: Vec<_> = std::fs::read_dir(root)
+        .expect("fixtures/xwiki dir")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| {
+            let input = std::fs::read_to_string(find_input(&path)?).expect("read fixture input");
+            Some((path.file_name()?.to_string_lossy().into_owned(), input))
+        })
+        .collect();
+    assert!(inputs.len() > 20, "found only {} fixtures", inputs.len());
+    inputs
+}
 
-    fn xwiki_block_events<'a>(b: &'a Block, out: &mut Vec<Event<'a>>) {
-        match b {
-            Block::Heading { level, inlines, .. } => {
-                out.push(Event::StartHeading { level: *level });
-                xwiki_inline_events(inlines, out);
-                out.push(Event::EndHeading);
-            }
-            Block::Paragraph { inlines, .. } => {
-                out.push(Event::StartParagraph);
-                xwiki_inline_events(inlines, out);
-                out.push(Event::EndParagraph);
-            }
-            Block::CodeBlock {
-                content, language, ..
-            } => out.push(Event::CodeBlock {
-                language: language.clone(),
-                content: Cow::Borrowed(content),
-            }),
-            Block::Table { rows, .. } => {
-                out.push(Event::StartTable);
-                for row in rows {
-                    out.push(Event::StartTableRow);
-                    for cell in &row.cells {
-                        out.push(Event::StartTableCell {
-                            is_header: cell.is_header,
-                        });
-                        xwiki_inline_events(&cell.inlines, out);
-                        out.push(Event::EndTableCell);
-                    }
-                    out.push(Event::EndTableRow);
-                }
-                out.push(Event::EndTable);
-            }
-            Block::List { ordered, items, .. } => {
-                out.push(Event::StartList { ordered: *ordered });
-                for item in items {
-                    out.push(Event::StartListItem);
-                    for c in item {
-                        xwiki_block_events(c, out);
-                    }
-                    out.push(Event::EndListItem);
-                }
-                out.push(Event::EndList);
-            }
-            Block::HorizontalRule { .. } => out.push(Event::HorizontalRule),
-            Block::Blockquote { children, .. } => {
-                out.push(Event::StartBlockquote);
-                for c in children {
-                    xwiki_block_events(c, out);
-                }
-                out.push(Event::EndBlockquote);
-            }
-            Block::MacroBlock {
-                name,
-                params,
-                content,
-                ..
-            } => out.push(Event::MacroBlock {
-                name: name.clone(),
-                params: params.clone(),
-                content: content.clone(),
-            }),
-            Block::MacroInline { name, params, .. } => out.push(Event::MacroInline {
-                name: name.clone(),
-                params: params.clone(),
-            }),
-        }
-    }
+fn owned_events(input: &str) -> Vec<OwnedEvent> {
+    xwiki::events(input).map(Event::into_owned).collect()
+}
 
-    fn xwiki_inline_events<'a>(inlines: &'a [Inline], out: &mut Vec<Event<'a>>) {
-        for i in inlines {
-            match i {
-                Inline::Text(s, _) => out.push(Event::Text(Cow::Borrowed(s))),
-                Inline::Bold(c, _) => {
-                    out.push(Event::StartBold);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndBold);
-                }
-                Inline::Italic(c, _) => {
-                    out.push(Event::StartItalic);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndItalic);
-                }
-                Inline::Underline(c, _) => {
-                    out.push(Event::StartUnderline);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndUnderline);
-                }
-                Inline::Strikeout(c, _) => {
-                    out.push(Event::StartStrikeout);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndStrikeout);
-                }
-                Inline::Superscript(c, _) => {
-                    out.push(Event::StartSuperscript);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndSuperscript);
-                }
-                Inline::Subscript(c, _) => {
-                    out.push(Event::StartSubscript);
-                    xwiki_inline_events(c, out);
-                    out.push(Event::EndSubscript);
-                }
-                Inline::Code(s, _) => out.push(Event::InlineCode(Cow::Borrowed(s))),
-                Inline::Link { url, label, .. } => {
-                    out.push(Event::StartLink { url: url.clone() });
-                    out.push(Event::Text(Cow::Borrowed(label)));
-                    out.push(Event::EndLink);
-                }
-                Inline::Image {
-                    url, alt, params, ..
-                } => out.push(Event::InlineImage {
-                    url: url.clone(),
-                    alt: alt.clone(),
-                    params: params.clone(),
-                }),
-                Inline::LineBreak { .. } => out.push(Event::LineBreak),
-                Inline::SoftBreak { .. } => out.push(Event::SoftBreak),
-            }
-        }
-    }
+fn owned(s: &str) -> Cow<'static, str> {
+    Cow::Owned(s.to_owned())
+}
 
-    #[test]
-    fn xwiki_events_equals_ast_projection_over_all_fixtures() {
-        let root = fixtures_root().join("xwiki");
-        let mut checked = 0;
-        let mut failures: Vec<String> = Vec::new();
-        for entry in std::fs::read_dir(&root).expect("fixtures/xwiki dir") {
-            let path = entry.unwrap().path();
-            if !path.is_dir() {
-                continue;
-            }
-            let Some(input_path) = find_input(&path) else {
-                continue;
-            };
-            let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-            let (doc, _diags) = xwiki::parse::parse(&input);
-            let expected = xwiki_ast_to_events(&doc);
-            let actual: Vec<_> = xwiki::events::events(&doc).collect();
-            checked += 1;
-            if expected != actual {
-                let at = expected
-                    .iter()
-                    .zip(actual.iter())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(expected.len().min(actual.len()));
-                failures.push(format!(
-                    "{}: first divergence at event #{at} (expected len {}, actual len {})",
-                    path.file_name().unwrap().to_string_lossy(),
-                    expected.len(),
-                    actual.len(),
-                ));
-            }
-        }
-        assert!(
-            checked > 20,
-            "expected to check a substantial number of xwiki fixtures, got {checked}"
-        );
-        assert!(
-            failures.is_empty(),
-            "events() diverged from the AST projection for {}/{checked} xwiki fixtures:\n\n{}",
-            failures.len(),
-            failures.join("\n\n")
-        );
+fn own(params: &Params) -> Cow<'static, [(String, String)]> {
+    Cow::Owned(params.clone())
+}
+
+fn blocks(children: &[Block], out: &mut Vec<OwnedEvent>) {
+    for child in children {
+        block(child, out);
     }
 }
 
-/// `xwiki::batch::StreamingParser` was rewritten 2026-07-31 (this session) to
-/// accumulate one top-level block at a time — a paragraph, heading, list,
-/// table, code block, or macro/quote block, the same boundaries
-/// `crate::parse::parse`'s dispatch loop uses — flushing each block to the
-/// handler (reparsed in isolation via `parse::parse` + walked with
-/// `events::events`) as soon as its boundary is confirmed, instead of the
-/// old `buf.extend_from_slice`-only `feed()` that only parsed inside
-/// `finish()`. The adversarial-chunking equivalence check below is a
-/// genuine correctness check now (not the "passes trivially" case the old
-/// buffer-then-finish implementation made it): each fixture's `parse()` ->
-/// `events()` sequence must match `StreamingParser` fed under whole/
-/// single-byte/N-byte/mid-UTF-8 chunkings, which now exercises real
-/// block-by-block state transitions instead of one final reparse.
-#[test]
-fn xwiki_streaming_parser_matches_events_and_is_incremental() {
-    let root = fixtures_root().join("xwiki");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/xwiki dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read(&input_path).expect("read fixture input");
-        let Ok(input_str) = std::str::from_utf8(&input) else {
-            continue;
-        };
-        let (doc, _diags) = xwiki::parse::parse(input_str);
-        let bulk: Vec<xwiki::OwnedEvent> = xwiki::events::events(&doc)
-            .map(|e| e.into_owned())
-            .collect();
-        checked += 1;
+fn inlines(children: &[Inline], out: &mut Vec<OwnedEvent>) {
+    for child in children {
+        inline(child, out);
+    }
+}
 
-        for (chunking_name, chunks) in adversarial_chunkings(&input) {
+fn block(block: &Block, out: &mut Vec<OwnedEvent>) {
+    match block {
+        Block::Heading {
+            level,
+            inlines: children,
+            params,
+            ..
+        } => {
+            out.push(Event::StartHeading {
+                level: *level,
+                params: own(params),
+            });
+            inlines(children, out);
+            out.push(Event::EndHeading);
+        }
+        Block::Paragraph {
+            inlines: children,
+            params,
+            ..
+        } => {
+            out.push(Event::StartParagraph {
+                params: own(params),
+            });
+            inlines(children, out);
+            out.push(Event::EndParagraph);
+        }
+        Block::CodeBlock {
+            content,
+            language,
+            params,
+            closed,
+            ..
+        } => out.push(Event::CodeBlock {
+            language: language.as_deref().map(owned),
+            params: own(params),
+            content: owned(content),
+            closed: *closed,
+        }),
+        Block::VerbatimBlock {
+            content,
+            params,
+            closed,
+            ..
+        } => out.push(Event::VerbatimBlock {
+            params: own(params),
+            content: owned(content),
+            closed: *closed,
+        }),
+        Block::Table { rows, params, .. } => {
+            out.push(Event::StartTable {
+                params: own(params),
+            });
+            for row in rows {
+                out.push(Event::StartTableRow {
+                    params: own(&row.params),
+                });
+                for cell in &row.cells {
+                    out.push(Event::StartTableCell {
+                        is_header: cell.is_header,
+                        bang: cell.bang,
+                        params: own(&cell.params),
+                    });
+                    inlines(&cell.inlines, out);
+                    out.push(Event::EndTableCell);
+                }
+                out.push(Event::EndTableRow);
+            }
+            out.push(Event::EndTable);
+        }
+        Block::List {
+            ordered,
+            items,
+            params,
+            ..
+        } => {
+            out.push(Event::StartList {
+                ordered: *ordered,
+                params: own(params),
+            });
+            for item in items {
+                out.push(Event::StartListItem {
+                    params: own(&item.params),
+                });
+                blocks(&item.blocks, out);
+                out.push(Event::EndListItem);
+            }
+            out.push(Event::EndList);
+        }
+        Block::DefinitionList { items, params, .. } => {
+            out.push(Event::StartDefinitionList {
+                params: own(params),
+            });
+            for item in items {
+                out.push(Event::StartDefinitionItem {
+                    is_term: item.is_term,
+                    params: own(&item.params),
+                });
+                blocks(&item.blocks, out);
+                out.push(Event::EndDefinitionItem);
+            }
+            out.push(Event::EndDefinitionList);
+        }
+        Block::HorizontalRule { params, .. } => out.push(Event::HorizontalRule {
+            params: own(params),
+        }),
+        Block::Blockquote {
+            children, params, ..
+        } => {
+            out.push(Event::StartBlockquote {
+                params: own(params),
+            });
+            blocks(children, out);
+            out.push(Event::EndBlockquote);
+        }
+        Block::Group {
+            blocks: children,
+            params,
+            ..
+        } => group(children, params, out),
+        Block::MacroBlock {
+            name,
+            params,
+            content,
+            closed,
+            ..
+        } => out.push(Event::MacroBlock {
+            name: owned(name),
+            params: owned(params),
+            content: content.as_deref().map(owned),
+            closed: *closed,
+        }),
+        Block::EmptyLines { count, .. } => out.push(Event::EmptyLines { count: *count }),
+    }
+}
+
+fn group(children: &[Block], params: &Params, out: &mut Vec<OwnedEvent>) {
+    out.push(Event::StartGroup {
+        params: own(params),
+    });
+    blocks(children, out);
+    out.push(Event::EndGroup);
+}
+
+fn inline(inline: &Inline, out: &mut Vec<OwnedEvent>) {
+    let (start, children, end) = match inline {
+        Inline::Text(s, _) => return out.push(Event::Text(owned(s))),
+        Inline::LineBreak { .. } => return out.push(Event::LineBreak),
+        Inline::SoftBreak { .. } => return out.push(Event::SoftBreak),
+        Inline::Verbatim {
+            content, closed, ..
+        } => {
+            return out.push(Event::Verbatim {
+                content: owned(content),
+                closed: *closed,
+            });
+        }
+        Inline::Macro {
+            name,
+            params,
+            content,
+            closed,
+            ..
+        } => {
+            return out.push(Event::MacroInline {
+                name: owned(name),
+                params: owned(params),
+                content: content.as_deref().map(owned),
+                closed: *closed,
+            });
+        }
+        Inline::Image {
+            url,
+            alt,
+            params,
+            freestanding,
+            ..
+        } => {
+            return out.push(Event::InlineImage {
+                url: owned(url),
+                alt: alt.as_deref().map(owned),
+                params: own(params),
+                freestanding: *freestanding,
+            });
+        }
+        Inline::CaptionedImage {
+            url,
+            alt,
+            params,
+            caption,
+            ..
+        } => {
+            out.push(Event::StartCaptionedImage {
+                url: owned(url),
+                alt: alt.as_deref().map(owned),
+                params: own(params),
+            });
+            blocks(caption, out);
+            return out.push(Event::EndCaptionedImage);
+        }
+        Inline::Group {
+            blocks: children,
+            params,
+            ..
+        } => return group(children, params, out),
+        Inline::Bold(ch, _) => (Event::StartBold, ch, Event::EndBold),
+        Inline::Italic(ch, _) => (Event::StartItalic, ch, Event::EndItalic),
+        Inline::Underline(ch, _) => (Event::StartUnderline, ch, Event::EndUnderline),
+        Inline::Strikeout(ch, _) => (Event::StartStrikeout, ch, Event::EndStrikeout),
+        Inline::Superscript(ch, _) => (Event::StartSuperscript, ch, Event::EndSuperscript),
+        Inline::Subscript(ch, _) => (Event::StartSubscript, ch, Event::EndSubscript),
+        Inline::Monospace(ch, _) => (Event::StartMonospace, ch, Event::EndMonospace),
+        Inline::Format {
+            params, children, ..
+        } => (
+            Event::StartFormat {
+                params: own(params),
+            },
+            children,
+            Event::EndFormat,
+        ),
+        Inline::Link {
+            url,
+            label,
+            params,
+            freestanding,
+            ..
+        } => (
+            Event::StartLink {
+                url: owned(url),
+                params: own(params),
+                freestanding: *freestanding,
+            },
+            label,
+            Event::EndLink,
+        ),
+    };
+    out.push(start);
+    inlines(children, out);
+    out.push(end);
+}
+
+#[test]
+fn xwiki_events_equals_ast_projection_over_all_fixtures() {
+    for (name, input) in inputs() {
+        let mut expected = Vec::new();
+        blocks(&xwiki::parse(&input).0.blocks, &mut expected);
+        assert_eq!(owned_events(&input), expected, "fixture {name}");
+    }
+}
+
+fn check_streaming_parser() -> Result<(), String> {
+    for (name, input) in inputs() {
+        let expected = owned_events(&input);
+        for (chunking, chunks) in adversarial_chunkings(input.as_bytes()) {
             let mut streamed = Vec::new();
-            let mut parser =
-                xwiki::batch::StreamingParser::new(|e: xwiki::OwnedEvent| streamed.push(e));
+            let mut parser = StreamingParser::new(|e: OwnedEvent| streamed.push(e));
             for chunk in &chunks {
                 parser.feed(chunk);
             }
             parser.finish();
-            if bulk != streamed && result.is_ok() {
-                result = Err(format!(
-                    "StreamingParser diverged from events() for fixture {name} under chunking \
-                     {chunking_name}"
+            if streamed != expected {
+                return Err(format!(
+                    "StreamingParser differs from events() for fixture {name}, chunking \
+                     {chunking}:\n  events():        {expected:?}\n  StreamingParser: {streamed:?}"
                 ));
             }
         }
     }
-    assert!(
-        checked > 20,
-        "expected to check a substantial number of xwiki fixtures, got {checked}"
-    );
 
-    // Direct incrementality probe, using a synthetic multi-block document
-    // rather than iterating fixture-by-fixture: several real fixtures (e.g.
-    // `blockquote`, a single `{{quote}}...{{/quote}}` spanning the whole
-    // ~39-byte file) are just one indivisible top-level block, so feeding
-    // exactly their first half can legitimately deliver zero events — that
-    // block's closing tag hasn't been seen yet, which is inherent to
-    // line-oriented block-boundary parsing (the same constraint RST's
-    // directive bodies and XWiki's own macro/quote blocks have), not a
-    // buffer-then-finish defect. A document with two clearly separated
-    // top-level blocks avoids that false positive while still proving
-    // `feed()` delivers events before `finish()` for a normal document.
-    if result.is_ok() {
-        let input = b"= Title =\n\nFirst paragraph.\n\n== Sub ==\n\nSecond paragraph.\n";
-        let mid = input.len() / 2;
-        let mut delivered: Vec<xwiki::OwnedEvent> = Vec::new();
-        let mut parser = xwiki::batch::StreamingParser::new(|e| delivered.push(e));
-        parser.feed(&input[..mid]);
-        result = assert_streaming_parser_is_incremental("xwiki", !delivered.is_empty());
-        // `parser` intentionally dropped without calling finish(): this probe
-        // only needs to observe pre-finish handler state.
+    let mut delivered = Vec::new();
+    let mut parser = StreamingParser::new(|e: OwnedEvent| delivered.push(e));
+    parser.feed(b"= Hello =\n\nUnterminated tail");
+    // Dropped without finish(): only what feed() delivered counts.
+    drop(parser);
+    if !delivered.contains(&Event::EndHeading) {
+        return Err(format!(
+            "a finished heading wasn't delivered before finish(): {delivered:?}"
+        ));
     }
-
-    assert_or_known_failure("xwiki", "streaming_parser", result);
+    Ok(())
 }
 
-/// `xwiki::writer::Writer::write_event()` only pushes to a `Vec`
-/// (crates/formats/xwiki/src/writer.rs:39-41); `finish()` reconstructs the
-/// AST via `collect_doc_from_events` and calls `emit::build` once
-/// (writer.rs:44-49). Content-wise this round-trips correctly (checked
-/// below), but an incrementality probe shows zero bytes reach the sink
-/// before `finish()`.
 #[test]
-fn xwiki_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
-    let root = fixtures_root().join("xwiki");
-    let mut checked = 0;
-    let mut result: Result<(), String> = Ok(());
-    for entry in std::fs::read_dir(&root).expect("fixtures/xwiki dir") {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let Some(input_path) = find_input(&path) else {
-            continue;
-        };
-        let input = std::fs::read_to_string(&input_path).expect("read fixture input");
-        let (doc, _diags) = xwiki::parse::parse(&input);
-        let built = String::from_utf8(doc.emit()).expect("xwiki emit output is UTF-8");
+fn xwiki_streaming_parser_matches_events_and_is_incremental() {
+    assert_or_known_failure("xwiki", "streaming_parser", check_streaming_parser());
+}
 
-        let mut w = xwiki::Writer::new(Vec::<u8>::new());
-        for e in xwiki::events::events(&doc) {
-            w.write_event(e.into_owned());
+fn check_streaming_writer() -> Result<(), String> {
+    for (name, input) in inputs() {
+        let built = String::from_utf8(xwiki::parse(&input).0.emit()).expect("output is UTF-8");
+        let mut writer = Writer::new(Vec::new());
+        for event in xwiki::events(&input) {
+            writer.write_event(event);
         }
-        let streamed = String::from_utf8(w.finish()).expect("streaming writer output is UTF-8");
-        checked += 1;
-
-        if built != streamed && result.is_ok() {
-            result = Err(format!(
-                "streaming Writer diverged from build() for fixture {name}:\n  build():  \
-                 {built:?}\n  streamed: {streamed:?}"
+        let streamed = String::from_utf8(writer.finish()).expect("output is UTF-8");
+        if streamed != built {
+            return Err(format!(
+                "Writer differs from emit() for fixture {name}:\n  emit(): {built:?}\n  \
+                 Writer: {streamed:?}"
             ));
         }
     }
-    assert!(
-        checked > 20,
-        "expected to check a substantial number of xwiki fixtures, got {checked}"
-    );
 
-    if result.is_ok() {
-        let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
-        let mut w = xwiki::Writer::new(ObservableSink(observed.clone()));
-        w.write_event(xwiki::OwnedEvent::StartHeading { level: 1 });
-        w.write_event(xwiki::OwnedEvent::Text("Hello".to_string().into()));
-        w.write_event(xwiki::OwnedEvent::EndHeading);
-        w.write_event(xwiki::OwnedEvent::StartParagraph);
-        w.write_event(xwiki::OwnedEvent::Text("World".to_string().into()));
-        w.write_event(xwiki::OwnedEvent::EndParagraph);
-        let pre_finish = observed.borrow().len();
-        let _ = w.finish();
-        if pre_finish == 0 {
-            result = Err(
-                "Writer wrote zero bytes to the sink after 6 complete write_event() calls (a \
-                 full heading + paragraph) and before finish() — xwiki::writer::Writer buffers \
-                 all events into a Vec<OwnedEvent> and only reconstructs the AST + calls \
-                 emit::build() inside finish() (crates/formats/xwiki/src/writer.rs:39-49), so it \
-                 is not a genuine incremental streaming writer despite content round-tripping \
-                 correctly"
-                    .to_string(),
-            );
+    // The writer passes output on in blocks of 8 KiB.
+    let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
+    let mut writer = Writer::new(ObservableSink(observed.clone()));
+    let mut fed = 0;
+    for _ in 0..1000 {
+        let text = "Some text of a paragraph";
+        writer.write_event(Event::StartParagraph {
+            params: Cow::Borrowed(&[]),
+        });
+        writer.write_event(Event::Text(text.into()));
+        writer.write_event(Event::EndParagraph);
+        fed += text.len();
+        let held = fed.saturating_sub(observed.borrow().len());
+        if held > 16 * 1024 {
+            return Err(format!("Writer holds {held} bytes back"));
         }
     }
-    assert_or_known_failure("xwiki", "streaming_writer", result);
+    Ok(())
+}
+
+#[test]
+fn xwiki_streaming_writer_byte_identical_to_builder_over_all_fixtures() {
+    assert_or_known_failure("xwiki", "streaming_writer", check_streaming_writer());
 }

@@ -1,0 +1,7 @@
+{
+  "description": "Code over several lines in a tag Emacs Muse runs",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "content": "<python>\n* x\n  y\n\n; z\n</python>", "format": "muse" } }
+  ]
+}

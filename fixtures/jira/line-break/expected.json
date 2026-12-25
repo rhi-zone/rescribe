@@ -1,0 +1,10 @@
+{
+  "description": "A double backslash and the end of a source line both break the line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "line_break", "props": { "jira:source": null } },
+    { "path": "/0/3", "kind": "line_break", "props": { "jira:source": "newline" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "three" } }
+  ]
+}

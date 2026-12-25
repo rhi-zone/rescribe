@@ -4,7 +4,8 @@
 //! This enables interoperability with Pandoc's extensive format support.
 
 use rescribe_core::{
-    ConversionResult, Document, EmitError, EmitOptions, FidelityWarning, PropValue,
+    ConversionResult, Document, EmitError, EmitOptions, FidelityWarning, PropValue, Severity,
+    WarningKind,
 };
 use rescribe_std::{Node, node, prop};
 use serde_json::{Map, Value, json};
@@ -110,7 +111,39 @@ impl Emitter {
     }
 
     fn emit_blocks(&mut self, nodes: &[Node]) -> Vec<Value> {
-        nodes.iter().filter_map(|n| self.emit_block(n)).collect()
+        let mut blocks = Vec::new();
+        // Inline nodes directly in a block container become one Plain per run.
+        let mut run = Vec::new();
+        for node in nodes {
+            if let Some(block) = self.emit_block(node) {
+                Self::flush_plain(&mut run, &mut blocks);
+                blocks.push(block);
+            } else if let Some(inline) = self.emit_inline(node) {
+                run.push(inline);
+            } else {
+                self.warn_unsupported(node);
+                Self::flush_plain(&mut run, &mut blocks);
+                let children = self.emit_blocks(&node.children);
+                blocks.extend(children);
+            }
+        }
+        Self::flush_plain(&mut run, &mut blocks);
+        blocks
+    }
+
+    fn warn_unsupported(&mut self, node: &Node) {
+        let kind = node.kind.as_str();
+        self.warnings.push(FidelityWarning::new(
+            Severity::Minor,
+            WarningKind::UnsupportedNode(kind.to_string()),
+            format!("Pandoc has no equivalent of '{kind}'; keeping only its content"),
+        ));
+    }
+
+    fn flush_plain(run: &mut Vec<Value>, blocks: &mut Vec<Value>) {
+        if !run.is_empty() {
+            blocks.push(json!({"t": "Plain", "c": std::mem::take(run)}));
+        }
     }
 
     fn emit_block(&mut self, node: &Node) -> Option<Value> {
@@ -280,12 +313,11 @@ impl Emitter {
 
         // Determine column count
         let col_count = header_rows
-            .first()
-            .or(body_rows.first())
-            .and_then(|r| r.get("c"))
-            .and_then(|c| c.get(1))
-            .and_then(|cells| cells.as_array())
-            .map(|a| a.len())
+            .iter()
+            .chain(&body_rows)
+            .filter_map(|row| row[1].as_array())
+            .map(|cells| cells.iter().filter_map(|c| c[3].as_i64()).sum::<i64>())
+            .max()
             .unwrap_or(0);
 
         if col_count == 0 {
@@ -301,7 +333,7 @@ impl Emitter {
         let table_head = json!([["", [], []], header_rows]);
 
         // Build TableBody
-        let table_body = json!([[["", [], []], 0, [], body_rows]]);
+        let table_body = json!([["", [], []], 0, [], body_rows]);
 
         // Build TableFoot (empty)
         let table_foot = json!([["", [], []], []]);
@@ -326,40 +358,34 @@ impl Emitter {
             .filter_map(|cell| self.emit_table_cell(cell))
             .collect();
 
-        Some(json!({
-            "t": "Row",
-            "c": [["", [], []], cells]
-        }))
+        Some(json!([["", [], []], cells]))
     }
 
     fn emit_table_cell(&mut self, cell: &Node) -> Option<Value> {
+        let span = |key| cell.props.get_int(key).unwrap_or(1).max(1);
+        let (rowspan, colspan) = (span(prop::ROWSPAN), span(prop::COLSPAN));
         let blocks = self.emit_blocks(&cell.children);
-        // If cell contains just inlines (common case), wrap in Plain
-        let blocks = if blocks.is_empty() {
-            let inlines = self.emit_inlines(&cell.children);
-            if inlines.is_empty() {
-                vec![]
-            } else {
-                vec![json!({"t": "Plain", "c": inlines})]
-            }
-        } else {
+        Some(json!([
+            ["", [], []],
+            {"t": "AlignDefault"},
+            rowspan,
+            colspan,
             blocks
-        };
-
-        Some(json!({
-            "t": "Cell",
-            "c": [
-                ["", [], []],           // Attr
-                {"t": "AlignDefault"},  // Alignment
-                1,                      // RowSpan
-                1,                      // ColSpan
-                blocks
-            ]
-        }))
+        ]))
     }
 
     fn emit_inlines(&mut self, nodes: &[Node]) -> Vec<Value> {
-        nodes.iter().filter_map(|n| self.emit_inline(n)).collect()
+        let mut inlines = Vec::new();
+        for node in nodes {
+            if let Some(inline) = self.emit_inline(node) {
+                inlines.push(inline);
+            } else {
+                self.warn_unsupported(node);
+                let children = self.emit_inlines(&node.children);
+                inlines.extend(children);
+            }
+        }
+        inlines
     }
 
     fn emit_inline(&mut self, node: &Node) -> Option<Value> {
@@ -533,7 +559,11 @@ impl Emitter {
 
                 Some(json!({"t": "Cite", "c": [citations, inlines]}))
             }
-            _ => None,
+            _ => {
+                let content = node.props.get_str(prop::CONTENT)?.to_string();
+                self.warn_unsupported(node);
+                Some(json!({"t": "Str", "c": content}))
+            }
         }
     }
 }
@@ -547,6 +577,20 @@ mod tests {
         let result = emit(document).unwrap();
         let json_str = String::from_utf8(result.value).unwrap();
         serde_json::from_str(&json_str).unwrap()
+    }
+
+    #[test]
+    fn unsupported_nodes_keep_their_content() {
+        let text = |s: &str| Node::new(node::TEXT).prop(prop::CONTENT, s);
+        let root = Node::new(node::DOCUMENT)
+            .child(Node::new("x:block").child(Node::new(node::PARAGRAPH).child(text("inner"))))
+            .child(text("bare"));
+        let result = emit(&Document::new().with_content(root)).unwrap();
+        let json: Value = serde_json::from_slice(&result.value).unwrap();
+        assert_eq!(json["blocks"][0]["t"], "Para");
+        assert_eq!(json["blocks"][1]["t"], "Plain");
+        assert_eq!(json["blocks"][1]["c"][0]["c"], "bare");
+        assert_eq!(result.warnings.len(), 1);
     }
 
     #[test]

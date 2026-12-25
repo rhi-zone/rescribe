@@ -1,0 +1,9 @@
+{
+  "description": ".SH without arguments takes the next text line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "NAME" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

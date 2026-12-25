@@ -1,0 +1,8 @@
+{
+  "description": "A placeholder is preserved verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "creole", "content": "<<<x>>>" } }
+  ]
+}

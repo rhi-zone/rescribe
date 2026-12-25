@@ -1,0 +1,9 @@
+{
+  "description": "A tag with too many spaces before the hyphen continues the value before it",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "ris:field": "TI" }, "children_count": 1 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "T\nAU   - Smith" } },
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 1 }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "The style sheet is kept, and paragraphs keep their style number",
+  "category": "happy",
+  "metadata": { "rtf:prolog": "{\\stylesheet{\\s0 Normal;}{\\s1\\li720 Quote;}}" },
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "rtf:para-props": "\\s1\\li720" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

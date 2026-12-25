@@ -1,0 +1,7 @@
+{
+  "description": "Content of a literal block is HTML, not TWiki shorthand",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "html", "content": "| Not | A | Table |" } }
+  ]
+}

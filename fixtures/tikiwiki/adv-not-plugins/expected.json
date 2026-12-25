@@ -1,0 +1,8 @@
+{
+  "description": "Plugin names are made of letters and digits, and long ones need parentheses",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "{A_B()}x{A_B} {$x} {A}" } }
+  ]
+}

@@ -1,0 +1,6 @@
+<python>
+* x
+  y
+
+; z
+</python>

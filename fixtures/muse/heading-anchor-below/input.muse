@@ -1,0 +1,4 @@
+*** Next section with an anchor
+#nextsection
+
+See [[#nextsection]]

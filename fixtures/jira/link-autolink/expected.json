@@ -1,0 +1,9 @@
+{
+  "description": "A URL in running text is a link; the period that ends the sentence is not part of it",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "." } }
+  ]
+}

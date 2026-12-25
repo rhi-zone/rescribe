@@ -1,0 +1,5 @@
+foo {#ident % a comment % .class} bar {% all comment %}
+
+{% block comment %}
+
+[a]{% only %}

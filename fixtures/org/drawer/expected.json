@@ -1,7 +1,9 @@
 {
-  "description": "Drawer (:LOGBOOK:...:END:) is dropped with a fidelity warning; paragraph after is preserved",
+  "description": "A drawer becomes a div with its name in org:drawer; its contents are parsed",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 1 },
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "div", "props": { "org:drawer": "LOGBOOK" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "some log entry" } },
+    { "path": "/1", "kind": "paragraph" }
   ]
 }

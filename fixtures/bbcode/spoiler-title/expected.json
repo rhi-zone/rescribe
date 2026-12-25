@@ -1,0 +1,8 @@
+{
+  "description": "Spoiler with a title",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "bbcode:spoiler": true, "bbcode:spoiler-title": "The end" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "hidden" } }
+  ]
+}

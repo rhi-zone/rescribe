@@ -1,0 +1,8 @@
+{
+  "description": "An indented paragraph after a blank line stays in the item",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0/0/1", "kind": "code_block", "props": { "content": "literal" } }
+  ]
+}

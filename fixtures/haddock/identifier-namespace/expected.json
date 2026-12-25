@@ -1,0 +1,8 @@
+{
+  "description": "v and t before the quote select a namespace",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "code", "props": { "content": "X", "haddock:namespace": "v" } },
+    { "path": "/0/3", "kind": "code", "props": { "content": "X", "haddock:namespace": "t" } }
+  ]
+}

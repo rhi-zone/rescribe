@@ -1,0 +1,8 @@
+{
+  "description": "C> prefix produces a div node with class=center",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "center" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "This is centered." } }
+  ]
+}

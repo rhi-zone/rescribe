@@ -1,0 +1,9 @@
+{
+  "description": "A closer is ignored if the innermost open plugin has another name",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "{A()}{B()}x{A} " } },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "content": "{C()}y{C}" } }
+  ]
+}

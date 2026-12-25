@@ -1,7 +1,10 @@
 {
-  "description": "Drawer without closing :END: must not panic; drawer is skipped consuming to EOF",
+  "description": "Without a closing :END: there is no drawer; the lines are paragraph text and nothing is lost",
   "category": "adversarial",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 0 }
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": ":PROPERTIES:" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ":KEY: val" } }
   ]
 }

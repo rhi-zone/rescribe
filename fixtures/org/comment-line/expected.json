@@ -1,7 +1,8 @@
 {
-  "description": "Comment lines starting with '# ' are silently dropped; paragraph after is preserved",
+  "description": "A comment has no cross-format node; its Org source is kept as a raw_block",
   "assertions": [
-    { "path": "", "kind": "document", "children_count": 1 },
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "org", "content": "# This is a comment line" } },
+    { "path": "/1", "kind": "paragraph" }
   ]
 }

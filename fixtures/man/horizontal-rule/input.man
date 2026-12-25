@@ -1,5 +1,3 @@
-.PP
 Before.
-.sp
-.PP
+\l'\n(.lu'
 After.

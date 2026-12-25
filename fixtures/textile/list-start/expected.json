@@ -1,0 +1,8 @@
+{
+  "description": "Ordered list with a start number",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 5 }, "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Five" } }
+  ]
+}

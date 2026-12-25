@@ -1,0 +1,9 @@
+{
+  "description": "Nothing but a blank line ends a paragraph",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/2", "kind": "text", "props": { "content": "- not a list" } }
+  ]
+}

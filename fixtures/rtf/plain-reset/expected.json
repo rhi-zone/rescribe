@@ -1,0 +1,10 @@
+{
+  "description": "\\plain resets character formatting and leaves paragraph formatting alone",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "style:align": "center" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "emphasis" },
+    { "path": "/0/1", "kind": "text", "props": { "content": " y" } }
+  ]
+}

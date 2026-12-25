@@ -1,0 +1,9 @@
+{
+  "description": "Uppercase <HTML> tags are a raw block that interrupts the paragraph. Needs a plugin: DokuWiki's own parser no longer has these tags",
+  "category": "rare",
+  "assertions": [
+    { "path": "/", "children_count": 3 },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "html", "content": "\n<hr>\n" } },
+    { "path": "/2/0", "kind": "text", "props": { "content": "after" } }
+  ]
+}

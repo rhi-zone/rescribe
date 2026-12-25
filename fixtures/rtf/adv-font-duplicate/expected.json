@@ -1,0 +1,7 @@
+{
+  "description": "The last entry for a font number counts",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "style:font": "C" } }
+  ]
+}

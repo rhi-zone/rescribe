@@ -1,0 +1,9 @@
+{
+  "description": "A paragraph of 70 KB is one text",
+  "category": "pathological",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text" }
+  ]
+}

@@ -1,62 +1,58 @@
 //! CommonMark parser and emitter wrapping pulldown-cmark.
 //!
-//! A standalone crate with **no rescribe dependency** — usable as a general
-//! Rust CommonMark library. The `rescribe-read-commonmark` and
-//! `rescribe-write-commonmark` crates are thin adapter layers on top.
+//! [`CmDoc`] implements the traits of `rescribe-format-api`:
 //!
-//! # API layers
-//!
-//! `CmDoc` implements the five shared `rescribe-format-api` traits:
-//!
-//! ```text
+//! ```
+//! use commonmark_fmt::{CmDoc, events::OwnedEvent};
 //! use rescribe_format_api::{Emit, Events, Parse, StreamingParse, StreamingWrite};
 //!
-//! // AST reader
-//! let (doc, diags): (CmDoc, Vec<Diagnostic>) = CmDoc::parse(input);
+//! let input = b"# Title\n";
 //!
-//! // Streaming reader — iterator over owned events
-//! let it: EventIter = CmDoc::events(input);
+//! // AST reader and writer.
+//! let (doc, diagnostics) = CmDoc::parse(input);
+//! assert_eq!(doc.emit(), input);
 //!
-//! // Batch reader — chunk-driven
-//! let mut p = CmDoc::streaming_parser(|ev| ...);
-//! p.feed(chunk); // repeat
-//! p.finish();
+//! // Pull events, and write them.
+//! let mut writer = CmDoc::writer(Vec::new());
+//! for event in CmDoc::events(input) {
+//!     writer.write_event(event);
+//! }
+//! assert_eq!(writer.finish().unwrap(), input);
 //!
-//! // Builder writer — emit from AST
-//! let bytes: Vec<u8> = doc.emit();
-//!
-//! // Streaming writer — emit from events
-//! let mut w = CmDoc::writer(sink);
-//! w.write_event(event); // repeat
-//! w.finish(); // flushes to sink
+//! // Push chunks, and get events through a callback.
+//! let mut parser = CmDoc::streaming_parser(|event: OwnedEvent| println!("{event:?}"));
+//! parser.feed(b"# Ti");
+//! parser.feed(b"tle\n");
+//! parser.finish();
 //! ```
 //!
-//! `parse_str`/`events::events_str` (take `&str`, skip the UTF-8 check) and
-//! `events::events` (byte slice, `Option<EventIter>` — `None` signals
-//! invalid UTF-8) remain as separate, non-trait entry points: they have a
-//! materially different contract from the trait methods, not a redundant
-//! duplicate of them, and `multimarkdown-fmt` depends on them directly.
+//! [`parse_str`] and [`events_str`] do the same for input known to be UTF-8.
 //!
-//! # Limitations
+//! These recognize all extensions to CommonMark whose Cargo feature is on.
+//! [`parse_with`], [`events_with`] and [`StreamingParser::with_extensions`] take
+//! an [`Extensions`] to choose among them.
 //!
-//! [`StreamingParser`] buffers all input before parsing because
-//! pulldown-cmark requires the full input as a `&str`. For true chunked
-//! streaming, use pulldown-cmark directly. This limitation does not affect
-//! [`Parse::parse`](rescribe_format_api::Parse::parse), which operates at
-//! maximum performance.
+//! # Limits of pulldown-cmark
 //!
-//! Superseding pulldown-cmark (77M+ weekly downloads) is a non-goal.
+//! - [`StreamingParser`] buffers all of its input, because pulldown-cmark takes
+//!   it as one `&str`. For the same reason, [`EventIter`] runs a first pass over
+//!   the input before its first event.
+//! - Table cells beyond the number of columns, which the spec says to ignore, are
+//!   not in the AST or events. [`parse_str`] gives a diagnostic for them.
 
+#[cfg(feature = "writer-streaming")]
+mod delimiters;
 mod options;
+#[cfg(any(feature = "reader-ast", feature = "reader-streaming"))]
+mod source;
 
 #[cfg(feature = "reader-ast")]
 pub mod ast;
-#[cfg(feature = "reader-ast")]
+#[cfg(all(feature = "reader-ast", feature = "writer-builder"))]
 pub mod emit;
 #[cfg(feature = "reader-ast")]
 pub mod parse;
 
-#[cfg(feature = "reader-streaming")]
 pub mod events;
 
 #[cfg(feature = "reader-batch")]
@@ -72,35 +68,21 @@ pub use ast::DefinitionListItem;
 #[cfg(all(feature = "reader-ast", feature = "frontmatter"))]
 pub use ast::FrontMatter;
 #[cfg(feature = "reader-ast")]
-pub use ast::{
-    Block, CmDoc, Diagnostic, Inline, LinkDef, ListItem, ListKind, OrderedMarker, Severity, Span,
-};
+pub use ast::{Block, CmDoc, Inline, ListItem, plain_text};
 #[cfg(all(feature = "reader-ast", feature = "tables"))]
 pub use ast::{TableCell, TableRow};
-#[cfg(feature = "tables")]
-pub use options::ColumnAlignment;
-#[cfg(feature = "frontmatter")]
-pub use options::FrontMatterKind;
+pub use options::*;
 #[cfg(feature = "reader-ast")]
-pub use parse::parse_str;
+pub use parse::{parse_str, parse_with};
+pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
+pub use events::{Event, OwnedEvent};
 #[cfg(feature = "reader-streaming")]
-pub use events::{Event, EventIter, OwnedEvent, events, events_str};
+pub use events::{EventIter, events, events_str, events_with};
 
 #[cfg(feature = "reader-batch")]
 pub use batch::{Handler, StreamingParser};
 
-// ── Trait implementations ───────────────────────────────────────────────────
-//
-// `CmDoc` implements the five shared API-mode traits directly — the old
-// crate-root `parse`/`emit` free functions (thin wrappers duplicating what
-// is now the trait method) are gone. `parse_str`/`events_str`/`events`
-// (byte-slice, `Option`-returning) stay as documented crate API: they have
-// a materially different contract from the trait methods (str input
-// skipping the UTF-8 check; `Option<EventIter>` signaling invalid UTF-8,
-// which the infallible `Events::events` trait method cannot express) and
-// are real external-consumer entry points (`multimarkdown-fmt` calls
-// `parse_str`/`events_str` directly), not redundant duplicates.
 #[cfg(feature = "reader-ast")]
 impl rescribe_format_api::Parse for CmDoc {
     fn parse(input: &[u8]) -> (Self, Vec<Diagnostic>) {
@@ -108,34 +90,26 @@ impl rescribe_format_api::Parse for CmDoc {
     }
 }
 
-#[cfg(feature = "reader-ast")]
+#[cfg(all(feature = "reader-ast", feature = "writer-builder"))]
 impl rescribe_format_api::Emit for CmDoc {
     fn emit(&self) -> Vec<u8> {
         emit::emit(self)
     }
 }
 
-#[cfg(feature = "reader-streaming")]
+#[cfg(all(feature = "reader-ast", feature = "reader-streaming"))]
 impl rescribe_format_api::Events for CmDoc {
     type Event<'a> = Event<'a>;
     type EventIter<'a> = EventIter<'a>;
 
-    /// Invalid UTF-8 input yields an iterator over an empty document
-    /// (`StartDocument`/`EndDocument` only) rather than panicking or
-    /// returning `Option` — the trait's `events()` is infallible by
-    /// contract and has no diagnostic channel (unlike `Parse::parse`).
-    /// Callers that need to *distinguish* "empty document" from "invalid
-    /// UTF-8" should use [`events()`](crate::events::events) directly,
-    /// which returns `Option<EventIter>` for exactly that reason.
+    /// Invalid UTF-8 becomes U+FFFD; [`events()`](crate::events::events)
+    /// returns `None` for it instead.
     fn events(input: &[u8]) -> EventIter<'_> {
-        match std::str::from_utf8(input) {
-            Ok(s) => events::EventIter::new(s),
-            Err(_) => events::EventIter::new(""),
-        }
+        EventIter::from_bytes(input, Extensions::COMPILED)
     }
 }
 
-#[cfg(feature = "reader-batch")]
+#[cfg(all(feature = "reader-ast", feature = "reader-batch"))]
 impl rescribe_format_api::StreamingParse for CmDoc {
     type Event = OwnedEvent;
     type Parser<H: Handler<OwnedEvent>> = StreamingParser<H>;
@@ -145,7 +119,7 @@ impl rescribe_format_api::StreamingParse for CmDoc {
     }
 }
 
-#[cfg(feature = "writer-streaming")]
+#[cfg(all(feature = "reader-ast", feature = "writer-streaming"))]
 impl rescribe_format_api::StreamingWrite for CmDoc {
     type Writer<W: std::io::Write> = Writer<W>;
 

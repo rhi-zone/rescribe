@@ -1,0 +1,16 @@
+{
+  "description": "vimwiki's allowed HTML tags are markup; pairs with an equivalent node become that node",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 10 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "one" } },
+    { "path": "/0/1", "kind": "line_break" },
+    { "path": "/0/3", "kind": "subscript" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "2" } },
+    { "path": "/0/5", "kind": "underline" },
+    { "path": "/0/5/0", "kind": "text", "props": { "content": "under" } },
+    { "path": "/0/7", "kind": "raw_inline", "props": { "format": "html", "content": "<kbd>" } },
+    { "path": "/0/8", "kind": "text", "props": { "content": "key" } },
+    { "path": "/0/9", "kind": "raw_inline", "props": { "format": "html", "content": "</kbd>" } }
+  ]
+}

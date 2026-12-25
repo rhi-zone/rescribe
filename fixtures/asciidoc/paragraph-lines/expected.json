@@ -1,0 +1,10 @@
+{
+  "description": "Lines of a paragraph are separated by soft breaks",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "One" } },
+    { "path": "/0/1", "kind": "soft_break" },
+    { "path": "/0/2", "kind": "text", "props": { "content": "two" } }
+  ]
+}

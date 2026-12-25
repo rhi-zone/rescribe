@@ -1,0 +1,9 @@
+{
+  "description": "[target] is a link labeled by its target",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "https://example.com" } }
+  ]
+}

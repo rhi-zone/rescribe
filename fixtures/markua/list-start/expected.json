@@ -1,0 +1,7 @@
+{
+  "description": "An ordered list starts at the number of its first item; the others do not matter",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "start": 3 }, "children_count": 2 }
+  ]
+}

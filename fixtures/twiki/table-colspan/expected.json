@@ -1,0 +1,9 @@
+{
+  "description": "Bars directly next to each other make a cell span columns",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 1 },
+    { "path": "/0/0/0", "kind": "table_cell", "props": { "colspan": 2 } },
+    { "path": "/0/1", "kind": "table_row", "children_count": 2 }
+  ]
+}

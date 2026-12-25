@@ -1,0 +1,8 @@
+{
+  "description": "The arguments of a variable may have blank lines",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "content": "%SEARCH{\"a\"\n\nformat=\"| b |\"\n}%" } }
+  ]
+}

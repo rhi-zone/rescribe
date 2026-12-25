@@ -1,128 +1,190 @@
-//! Streaming event iterator over a parsed `AsciiDoc`.
+//! Events and the pull iterator over them.
 
 use crate::ast::*;
+use crate::block::{Machine, Src};
+use crate::sink::{Events, Rebased, Sink};
+use crate::source::SpanMap;
 use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::sync::Arc;
 
-pub use crate::parse::EventIter;
-
-/// A streaming event from an AsciiDoc document.
+/// An event of the AsciiDoc event stream.
 ///
-/// Raw text content fields use `Cow<'a, str>` so that future optimisations can
-/// yield borrowed slices of the input without changing the public API.
-/// For the common case of fully-owned events (e.g. batch mode) use the
-/// [`OwnedEvent`] type alias.
-#[derive(Debug, PartialEq)]
+/// Containers are a `Start…`/`End…` pair around the events of their content.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event<'a> {
-    // ── Document ──────────────────────────────────────────────────────────────
     StartDocument,
     EndDocument,
 
-    // ── Block events ──────────────────────────────────────────────────────────
     StartParagraph {
-        id: Option<String>,
-        role: Option<String>,
-        checked: Option<bool>,
+        attrs: Attrs,
     },
     EndParagraph,
     StartHeading {
         level: usize,
-        id: Option<String>,
-        role: Option<String>,
+        marker: HeadingMarker,
+        attrs: Attrs,
     },
     EndHeading,
+    Author {
+        text: String,
+    },
+    Revision {
+        text: String,
+    },
     StartCodeBlock {
         language: Option<String>,
+        literal: bool,
+        form: BlockForm,
+        attrs: Attrs,
     },
-    EndCodeBlock,
+    /// Sent exactly once per code block.
     CodeBlockContent(Cow<'a, str>),
+    EndCodeBlock,
     StartBlockquote {
         attribution: Option<String>,
+        citation: Option<String>,
+        verse: bool,
+        form: BlockForm,
+        attrs: Attrs,
     },
     EndBlockquote,
     StartList {
         ordered: bool,
-        style: Option<String>,
+        marker: String,
+        attrs: Attrs,
     },
     EndList,
-    StartListItem,
+    StartListItem {
+        checked: Option<bool>,
+    },
     EndListItem,
-    StartDefinitionList,
+    StartDefinitionList {
+        marker: String,
+        attrs: Attrs,
+    },
     EndDefinitionList,
+    /// Consecutive terms share the description that follows them. A term after
+    /// a description begins a new item.
     StartDefinitionTerm,
     EndDefinitionTerm,
     StartDefinitionDesc,
     EndDefinitionDesc,
-    HorizontalRule,
-    PageBreak,
+    HorizontalRule {
+        marker: String,
+        attrs: Attrs,
+    },
+    PageBreak {
+        attrs: Attrs,
+    },
     Figure {
-        url: String,
-        alt: Option<String>,
-        title: Option<String>,
+        image: ImageData,
+        attrs: Attrs,
+    },
+    BlockMacro {
+        name: String,
+        target: String,
+        text: String,
+        attrs: Attrs,
     },
     StartDiv {
-        class: Option<String>,
-        title: Option<String>,
+        kind: DivKind,
+        form: BlockForm,
+        attrs: Attrs,
     },
     EndDiv,
     RawBlock {
         format: String,
         content: String,
+        form: BlockForm,
+        attrs: Attrs,
     },
-    StartTable,
+    MathBlock {
+        content: String,
+        flavor: Option<String>,
+        form: BlockForm,
+        attrs: Attrs,
+    },
+    StartTable {
+        delimiter: String,
+        attrs: Attrs,
+    },
     EndTable,
     StartTableRow {
         is_header: bool,
     },
     EndTableRow,
-    StartTableCell,
+    /// The content is block events if the cell's or its column's style is `a`,
+    /// inline events otherwise.
+    StartTableCell {
+        spec: CellSpec,
+    },
     EndTableCell,
+    BlockComment {
+        text: String,
+        form: BlockForm,
+        attrs: Attrs,
+    },
+    BlockDirective {
+        name: String,
+        target: String,
+        text: String,
+    },
+    /// A document attribute entry; `value` is `None` if it unsets the attribute.
+    Metadata {
+        key: String,
+        value: Option<String>,
+    },
+    OrphanAttributes {
+        source: String,
+    },
 
-    // ── Inline events ─────────────────────────────────────────────────────────
     Text(Cow<'a, str>),
     SoftBreak,
     LineBreak,
-    StartStrong,
+    StartStrong(Mark),
     EndStrong,
-    StartEmphasis,
+    StartEmphasis(Mark),
     EndEmphasis,
-    Code(Cow<'a, str>),
-    StartSuperscript,
+    StartCode(Mark),
+    EndCode,
+    StartSuperscript(Mark),
     EndSuperscript,
-    StartSubscript,
+    StartSubscript(Mark),
     EndSubscript,
-    StartHighlight,
+    StartHighlight(Mark),
     EndHighlight,
-    StartStrikeout,
+    StartStrikeout(Mark),
     EndStrikeout,
-    StartUnderline,
+    StartUnderline(Mark),
     EndUnderline,
-    StartSmallCaps,
+    StartSmallCaps(Mark),
     EndSmallCaps,
+    StartStyled(Mark),
+    EndStyled,
     StartQuoted {
-        quote_type: String,
+        quote_type: QuoteType,
+        mark: Mark,
     },
     EndQuoted,
     StartLink {
         url: String,
+        resolved: Option<String>,
         target: Option<String>,
+        form: LinkForm,
+        attrs: AttrList,
     },
     EndLink,
     InlineImage {
-        url: String,
-        alt: Option<String>,
-        title: Option<String>,
+        image: ImageData,
     },
     FootnoteRef {
         label: String,
     },
     StartFootnoteDef {
-        label: String,
+        label: Option<String>,
     },
     EndFootnoteDef,
-    MathBlock {
-        content: String,
-        flavor: Option<String>,
-    },
     MathInline {
         content: String,
         flavor: Option<String>,
@@ -131,868 +193,214 @@ pub enum Event<'a> {
         format: String,
         content: String,
     },
+    Passthrough {
+        content: String,
+        form: PassForm,
+        children: Vec<Inline>,
+    },
     Anchor {
         id: String,
+        reftext: Option<String>,
+        form: AnchorForm,
     },
-
-    /// A document attribute declaration (`:key: value`), mirroring one entry
-    /// of [`crate::ast::AsciiDoc::attributes`]. AsciiDoc attributes may be
-    /// declared anywhere in the document (not just a document preamble), so
-    /// `EventIter` emits one `Metadata` event at the exact point each `:key:
-    /// value` line is consumed, immediately before the block it precedes
-    /// (mirroring org-fmt's `Event::Metadata`). Note `AsciiDoc.attributes`
-    /// itself is an unordered `HashMap` (last declaration of a given key
-    /// wins) — a caller reconstructing it from a `Metadata` stream should
-    /// apply entries in stream order, the same way `parse()`'s attribute
-    /// HashMap does via repeated `insert`.
-    Metadata {
-        key: String,
-        value: String,
+    AttributeRef {
+        name: String,
+        value: Arc<str>,
+        content: Arc<[Inline]>,
+    },
+    Symbol {
+        source: String,
+        text: String,
+    },
+    IndexTerm {
+        terms: Vec<String>,
+        visible: bool,
+    },
+    InlineMacro {
+        name: String,
+        target: String,
+        text: String,
+    },
+    InlineComment {
+        text: String,
+    },
+    InlineDirective {
+        name: String,
+        target: String,
+        text: String,
     },
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that borrows nothing from the input.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event (all `Cow::Borrowed` text fields become `Cow::Owned`).
-    pub fn into_owned(self) -> OwnedEvent {
-        match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::Code(cow) => Event::Code(Cow::Owned(cow.into_owned())),
-            Event::CodeBlockContent(cow) => Event::CodeBlockContent(Cow::Owned(cow.into_owned())),
-            // Safety: all other variants contain only String fields ('static), so
-            // transmuting the lifetime from 'a to 'static is sound.
-            other => unsafe { std::mem::transmute::<Event<'a>, Event<'static>>(other) },
+macro_rules! rebuild {
+    ($event:expr; units $($unit:ident)*; marks $($mark:ident)*; texts $($text:ident)*;
+     structs $($name:ident { $($field:ident),* })*) => {
+        match $event {
+            $(Event::$unit => Event::$unit,)*
+            $(Event::$mark(mark) => Event::$mark(mark),)*
+            $(Event::$text(text) => Event::$text(Cow::Owned(text.into_owned())),)*
+            $(Event::$name { $($field),* } => Event::$name { $($field),* },)*
         }
-    }
-}
-
-/// Collect a complete AsciiDoc from an [`EventIter`] used as an event iterator.
-/// Retained for callers that drive [`EventIter`] as an iterator rather than
-/// calling `parse()` directly.
-#[allow(dead_code)]
-pub(crate) fn collect_doc_from_iter(
-    iter: &mut EventIter<'_>,
-) -> (
-    Vec<Block>,
-    std::collections::HashMap<String, String>,
-    Vec<Diagnostic>,
-) {
-    let mut block_stack: Vec<BlockFrame> = vec![BlockFrame::Document { blocks: Vec::new() }];
-    let mut inline_ctx: Vec<InlineFrame> = Vec::new();
-
-    for event in iter.by_ref() {
-        handle_event(event, &mut block_stack, &mut inline_ctx);
-    }
-
-    let attributes = iter.take_attributes();
-    let diagnostics = std::mem::take(&mut iter.diagnostics);
-
-    let blocks = match block_stack.pop() {
-        Some(BlockFrame::Document { blocks }) => blocks,
-        _ => Vec::new(),
     };
-
-    (blocks, attributes, diagnostics)
 }
 
-// ── Block frame stack ─────────────────────────────────────────────────────────
-
-#[allow(dead_code)]
-enum BlockFrame {
-    Document {
-        blocks: Vec<Block>,
-    },
-    Paragraph {
-        id: Option<String>,
-        role: Option<String>,
-        checked: Option<bool>,
-        inlines: Vec<Inline>,
-    },
-    Heading {
-        level: usize,
-        id: Option<String>,
-        role: Option<String>,
-        inlines: Vec<Inline>,
-    },
-    CodeBlock {
-        language: Option<String>,
-        content: String,
-    },
-    Blockquote {
-        attribution: Option<String>,
-        children: Vec<Block>,
-    },
-    List {
-        ordered: bool,
-        style: Option<String>,
-        items: Vec<Vec<Block>>,
-    },
-    ListItem {
-        blocks: Vec<Block>,
-    },
-    DefinitionList {
-        items: Vec<DefinitionItem>,
-    },
-    DefinitionTerm {
-        inlines: Vec<Inline>,
-    },
-    DefinitionDesc {
-        inlines: Vec<Inline>,
-    },
-    Div {
-        class: Option<String>,
-        title: Option<String>,
-        children: Vec<Block>,
-    },
-    Table {
-        rows: Vec<TableRow>,
-    },
-    TableRow {
-        is_header: bool,
-        cells: Vec<Vec<Inline>>,
-    },
-    TableCell {
-        inlines: Vec<Inline>,
-    },
-}
-
-// ── Inline frame stack ────────────────────────────────────────────────────────
-
-#[allow(dead_code)]
-enum InlineFrame {
-    Strong {
-        inlines: Vec<Inline>,
-    },
-    Emphasis {
-        inlines: Vec<Inline>,
-    },
-    Superscript {
-        inlines: Vec<Inline>,
-    },
-    Subscript {
-        inlines: Vec<Inline>,
-    },
-    Highlight {
-        inlines: Vec<Inline>,
-    },
-    Strikeout {
-        inlines: Vec<Inline>,
-    },
-    Underline {
-        inlines: Vec<Inline>,
-    },
-    SmallCaps {
-        inlines: Vec<Inline>,
-    },
-    Quoted {
-        quote_type: QuoteType,
-        inlines: Vec<Inline>,
-    },
-    Link {
-        url: String,
-        target: Option<String>,
-        inlines: Vec<Inline>,
-    },
-    FootnoteDef {
-        label: String,
-        inlines: Vec<Inline>,
-    },
-}
-
-#[allow(dead_code)]
-fn inlines_from_frame(frame: &mut InlineFrame) -> &mut Vec<Inline> {
-    match frame {
-        InlineFrame::Strong { inlines } => inlines,
-        InlineFrame::Emphasis { inlines } => inlines,
-        InlineFrame::Superscript { inlines } => inlines,
-        InlineFrame::Subscript { inlines } => inlines,
-        InlineFrame::Highlight { inlines } => inlines,
-        InlineFrame::Strikeout { inlines } => inlines,
-        InlineFrame::Underline { inlines } => inlines,
-        InlineFrame::SmallCaps { inlines } => inlines,
-        InlineFrame::Quoted { inlines, .. } => inlines,
-        InlineFrame::Link { inlines, .. } => inlines,
-        InlineFrame::FootnoteDef { inlines, .. } => inlines,
+impl Event<'_> {
+    /// Copy borrowed text so that the event no longer depends on the input.
+    pub fn into_owned(self) -> OwnedEvent {
+        rebuild!(self;
+            units StartDocument EndDocument EndParagraph EndHeading EndCodeBlock EndBlockquote
+                EndList EndListItem EndDefinitionList StartDefinitionTerm EndDefinitionTerm
+                StartDefinitionDesc EndDefinitionDesc EndDiv EndTable EndTableRow EndTableCell
+                SoftBreak LineBreak EndStrong EndEmphasis EndCode EndSuperscript EndSubscript
+                EndHighlight EndStrikeout EndUnderline EndSmallCaps EndStyled EndQuoted EndLink
+                EndFootnoteDef;
+            marks StartStrong StartEmphasis StartCode StartSuperscript StartSubscript
+                StartHighlight StartStrikeout StartUnderline StartSmallCaps StartStyled;
+            texts Text CodeBlockContent;
+            structs
+                StartParagraph { attrs }
+                StartHeading { level, marker, attrs }
+                Author { text }
+                Revision { text }
+                StartCodeBlock { language, literal, form, attrs }
+                StartBlockquote { attribution, citation, verse, form, attrs }
+                StartList { ordered, marker, attrs }
+                StartListItem { checked }
+                StartDefinitionList { marker, attrs }
+                HorizontalRule { marker, attrs }
+                PageBreak { attrs }
+                Figure { image, attrs }
+                BlockMacro { name, target, text, attrs }
+                StartDiv { kind, form, attrs }
+                RawBlock { format, content, form, attrs }
+                MathBlock { content, flavor, form, attrs }
+                StartTable { delimiter, attrs }
+                StartTableRow { is_header }
+                StartTableCell { spec }
+                BlockComment { text, form, attrs }
+                BlockDirective { name, target, text }
+                Metadata { key, value }
+                OrphanAttributes { source }
+                StartQuoted { quote_type, mark }
+                StartLink { url, resolved, target, form, attrs }
+                InlineImage { image }
+                FootnoteRef { label }
+                StartFootnoteDef { label }
+                MathInline { content, flavor }
+                RawInline { format, content }
+                Passthrough { content, form, children }
+                Anchor { id, reftext, form }
+                AttributeRef { name, value, content }
+                Symbol { source, text }
+                IndexTerm { terms, visible }
+                InlineMacro { name, target, text }
+                InlineComment { text }
+                InlineDirective { name, target, text }
+        )
     }
 }
 
-#[allow(dead_code)]
-fn push_inline(block_stack: &mut [BlockFrame], inline_ctx: &mut [InlineFrame], inline: Inline) {
-    if let Some(frame) = inline_ctx.last_mut() {
-        inlines_from_frame(frame).push(inline);
-        return;
-    }
-    match block_stack.last_mut() {
-        Some(BlockFrame::Paragraph { inlines, .. }) => inlines.push(inline),
-        Some(BlockFrame::Heading { inlines, .. }) => inlines.push(inline),
-        Some(BlockFrame::DefinitionTerm { inlines }) => inlines.push(inline),
-        Some(BlockFrame::DefinitionDesc { inlines }) => inlines.push(inline),
-        Some(BlockFrame::TableCell { inlines }) => inlines.push(inline),
-        _ => {}
-    }
+/// Pull iterator over the events of a document in memory.
+///
+/// `next()` advances the parser line by line until it completes an event, so
+/// the iterator holds the open containers and the block being read.
+pub struct EventIter<'a> {
+    input: Cow<'a, str>,
+    map: SpanMap,
+    pos: usize,
+    machine: Machine,
+    events: Events<VecDeque<(Event<'a>, Span)>>,
+    /// Number of diagnostics whose spans refer to the original input.
+    mapped: usize,
+    finished: bool,
 }
 
-#[allow(dead_code)]
-fn push_block(block_stack: &mut [BlockFrame], block: Block) {
-    match block_stack.last_mut() {
-        Some(BlockFrame::Document { blocks }) => blocks.push(block),
-        Some(BlockFrame::Blockquote { children, .. }) => children.push(block),
-        Some(BlockFrame::ListItem { blocks }) => blocks.push(block),
-        Some(BlockFrame::Div { children, .. }) => children.push(block),
-        _ => {}
+impl<'a> EventIter<'a> {
+    pub fn new(input: &'a str) -> Self {
+        Self::from_decoded(Cow::Borrowed(input), SpanMap::default())
     }
-}
 
-#[allow(dead_code)]
-fn handle_event(
-    event: Event<'_>,
-    block_stack: &mut Vec<BlockFrame>,
-    inline_ctx: &mut Vec<InlineFrame>,
-) {
-    match event {
-        Event::StartDocument | Event::EndDocument => {
-            // Document frame already managed by collect_doc_from_iter
+    pub(crate) fn from_decoded(input: Cow<'a, str>, map: SpanMap) -> Self {
+        EventIter {
+            input,
+            map,
+            pos: 0,
+            machine: Machine::new(),
+            events: Events::new(VecDeque::from([(Event::StartDocument, Span::NONE)])),
+            mapped: 0,
+            finished: false,
         }
-        Event::Metadata { .. } => {
-            // No-op here: collect_doc_from_iter recovers the aggregate
-            // attributes map via iter.take_attributes() after iteration
-            // completes, rather than rebuilding it from Metadata events —
-            // reaching directly into EventIter's private attributes field it
-            // already owns is simpler than threading a HashMap through
-            // block_stack/inline_ctx for this one call site. A caller
-            // driving `events()` as a public iterator (not
-            // collect_doc_from_iter) is the one that needs the Metadata
-            // event payload, and does get it.
-        }
+    }
 
-        // ── Block start events ─────────────────────────────────────────────
-        Event::StartParagraph { id, role, checked } => {
-            block_stack.push(BlockFrame::Paragraph {
-                id,
-                role,
-                checked,
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartHeading { level, id, role } => {
-            block_stack.push(BlockFrame::Heading {
-                level,
-                id,
-                role,
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartCodeBlock { language } => {
-            block_stack.push(BlockFrame::CodeBlock {
-                language,
-                content: String::new(),
-            });
-        }
-        Event::CodeBlockContent(cow) => {
-            if let Some(BlockFrame::CodeBlock { content: c, .. }) = block_stack.last_mut() {
-                *c = cow.into_owned();
-            }
-        }
-        Event::StartBlockquote { attribution } => {
-            block_stack.push(BlockFrame::Blockquote {
-                attribution,
-                children: Vec::new(),
-            });
-        }
-        Event::StartList { ordered, style } => {
-            block_stack.push(BlockFrame::List {
-                ordered,
-                style,
-                items: Vec::new(),
-            });
-        }
-        Event::StartListItem => {
-            block_stack.push(BlockFrame::ListItem { blocks: Vec::new() });
-        }
-        Event::StartDefinitionList => {
-            block_stack.push(BlockFrame::DefinitionList { items: Vec::new() });
-        }
-        Event::StartDefinitionTerm => {
-            block_stack.push(BlockFrame::DefinitionTerm {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartDefinitionDesc => {
-            block_stack.push(BlockFrame::DefinitionDesc {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartDiv { class, title } => {
-            block_stack.push(BlockFrame::Div {
-                class,
-                title,
-                children: Vec::new(),
-            });
-        }
-        Event::StartTable => {
-            block_stack.push(BlockFrame::Table { rows: Vec::new() });
-        }
-        Event::StartTableRow { is_header } => {
-            block_stack.push(BlockFrame::TableRow {
-                is_header,
-                cells: Vec::new(),
-            });
-        }
-        Event::StartTableCell => {
-            block_stack.push(BlockFrame::TableCell {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartFootnoteDef { label } => {
-            // FootnoteDef is an inline-level frame (appears inside paragraph)
-            inline_ctx.push(InlineFrame::FootnoteDef {
-                label,
-                inlines: Vec::new(),
-            });
-        }
+    pub(crate) fn add_diagnostic(&mut self, diagnostic: Diagnostic) {
+        self.machine.diagnostics.push(diagnostic);
+        self.mapped = self.machine.diagnostics.len();
+    }
 
-        // ── Block end events ───────────────────────────────────────────────
-        Event::EndParagraph => {
-            if let Some(BlockFrame::Paragraph {
-                id,
-                role,
-                checked,
-                inlines,
-            }) = block_stack.pop()
-            {
-                push_block(
-                    block_stack,
-                    Block::Paragraph {
-                        inlines,
-                        id,
-                        role,
-                        checked,
-                        span: Span::NONE,
-                    },
-                );
+    /// Problems found in the part of the input read so far.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.machine.diagnostics
+    }
+
+    /// The next event with the byte range of its construct in the input. The
+    /// range of a block's `Start…` event is empty, since its end isn't known
+    /// yet; its `End…` event has the full range.
+    pub fn next_with_span(&mut self) -> Option<(Event<'a>, Span)> {
+        loop {
+            if let Some(next) = self.events.target.pop_front() {
+                return Some(next);
             }
-        }
-        Event::EndHeading => {
-            if let Some(BlockFrame::Heading {
-                level,
-                id,
-                role,
-                inlines,
-            }) = block_stack.pop()
-            {
-                push_block(
-                    block_stack,
-                    Block::Heading {
-                        level,
-                        inlines,
-                        id,
-                        role,
-                        span: Span::NONE,
-                    },
-                );
+            if self.finished {
+                return None;
             }
-        }
-        Event::EndCodeBlock => {
-            if let Some(BlockFrame::CodeBlock { language, content }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::CodeBlock {
-                        content,
-                        language,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndBlockquote => {
-            if let Some(BlockFrame::Blockquote {
-                attribution,
-                children,
-            }) = block_stack.pop()
-            {
-                push_block(
-                    block_stack,
-                    Block::Blockquote {
-                        children,
-                        attribution,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndList => {
-            if let Some(BlockFrame::List {
-                ordered,
-                style,
-                items,
-            }) = block_stack.pop()
-            {
-                push_block(
-                    block_stack,
-                    Block::List {
-                        ordered,
-                        items,
-                        style,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndListItem => {
-            if let Some(BlockFrame::ListItem { blocks }) = block_stack.pop() {
-                if let Some(BlockFrame::List { items, .. }) = block_stack.last_mut() {
-                    items.push(blocks);
+            let machine = &mut self.machine;
+            self.finished = match &self.input {
+                Cow::Borrowed(text) => advance(machine, *text, &mut self.pos, &mut self.events),
+                // Only invalid input is copied, so only this has spans to map.
+                Cow::Owned(text) => {
+                    let mut out = Rebased {
+                        inner: &mut self.events,
+                        map: &self.map,
+                    };
+                    advance(machine, text, &mut self.pos, &mut out)
                 }
-            }
-        }
-        Event::EndDefinitionList => {
-            if let Some(BlockFrame::DefinitionList { items }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::DefinitionList {
-                        items,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndDefinitionTerm => {
-            if let Some(BlockFrame::DefinitionTerm { inlines }) = block_stack.pop() {
-                // Push a pending term into the definition list — we need to hold it
-                // until EndDefinitionDesc pairs it. Use a temporary DefinitionItem
-                // with empty desc, then complete it on EndDefinitionDesc.
-                if let Some(BlockFrame::DefinitionList { items }) = block_stack.last_mut() {
-                    items.push(DefinitionItem {
-                        term: inlines,
-                        desc: Vec::new(),
-                    });
-                }
-            }
-        }
-        Event::EndDefinitionDesc => {
-            if let Some(BlockFrame::DefinitionDesc { inlines }) = block_stack.pop() {
-                if let Some(BlockFrame::DefinitionList { items }) = block_stack.last_mut() {
-                    if let Some(last) = items.last_mut() {
-                        last.desc = inlines;
-                    }
-                }
-            }
-        }
-        Event::EndDiv => {
-            if let Some(BlockFrame::Div {
-                class,
-                title,
-                children,
-            }) = block_stack.pop()
-            {
-                push_block(
-                    block_stack,
-                    Block::Div {
-                        class,
-                        title,
-                        children,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndTable => {
-            if let Some(BlockFrame::Table { rows }) = block_stack.pop() {
-                push_block(
-                    block_stack,
-                    Block::Table {
-                        rows,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndTableRow => {
-            if let Some(BlockFrame::TableRow { is_header, cells }) = block_stack.pop() {
-                if let Some(BlockFrame::Table { rows }) = block_stack.last_mut() {
-                    rows.push(TableRow { cells, is_header });
-                }
-            }
-        }
-        Event::EndTableCell => {
-            if let Some(BlockFrame::TableCell { inlines }) = block_stack.pop() {
-                if let Some(BlockFrame::TableRow { cells, .. }) = block_stack.last_mut() {
-                    cells.push(inlines);
-                }
-            }
-        }
-        Event::EndFootnoteDef => {
-            if let Some(InlineFrame::FootnoteDef { label, inlines }) = inline_ctx.pop() {
-                let footnote = Inline::FootnoteDef {
-                    label,
-                    children: inlines,
-                    span: Span::NONE,
-                };
-                push_inline(block_stack, inline_ctx, footnote);
-            }
-        }
-
-        // ── Leaf block events ──────────────────────────────────────────────
-        Event::HorizontalRule => {
-            push_block(block_stack, Block::HorizontalRule { span: Span::NONE });
-        }
-        Event::PageBreak => {
-            push_block(block_stack, Block::PageBreak { span: Span::NONE });
-        }
-        Event::Figure { url, alt, title } => {
-            push_block(
-                block_stack,
-                Block::Figure {
-                    image: ImageData {
-                        url,
-                        alt,
-                        width: None,
-                        height: title,
-                    },
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::RawBlock { format, content } => {
-            push_block(
-                block_stack,
-                Block::RawBlock {
-                    format,
-                    content,
-                    span: Span::NONE,
-                },
-            );
-        }
-
-        // ── Inline events ──────────────────────────────────────────────────
-        Event::Text(cow) => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Text {
-                    text: cow.into_owned(),
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::SoftBreak => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::SoftBreak { span: Span::NONE },
-            );
-        }
-        Event::LineBreak => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::LineBreak { span: Span::NONE },
-            );
-        }
-        Event::Code(cow) => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Code(cow.into_owned(), Span::NONE),
-            );
-        }
-        Event::InlineImage { url, alt, title } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Image(
-                    ImageData {
-                        url,
-                        alt,
-                        width: None,
-                        height: title,
-                    },
-                    Span::NONE,
-                ),
-            );
-        }
-        Event::FootnoteRef { label } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::FootnoteRef {
-                    label,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::MathBlock { content, flavor } => {
-            push_block(
-                block_stack,
-                Block::MathBlock {
-                    content,
-                    flavor,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::MathInline { content, flavor } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::MathInline {
-                    content,
-                    flavor,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::RawInline { format, content } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::RawInline {
-                    format,
-                    content,
-                    span: Span::NONE,
-                },
-            );
-        }
-        Event::Anchor { id } => {
-            push_inline(
-                block_stack,
-                inline_ctx,
-                Inline::Anchor {
-                    id,
-                    span: Span::NONE,
-                },
-            );
-        }
-
-        // ── Inline container start events ──────────────────────────────────
-        Event::StartStrong => {
-            inline_ctx.push(InlineFrame::Strong {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartEmphasis => {
-            inline_ctx.push(InlineFrame::Emphasis {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartSuperscript => {
-            inline_ctx.push(InlineFrame::Superscript {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartSubscript => {
-            inline_ctx.push(InlineFrame::Subscript {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartHighlight => {
-            inline_ctx.push(InlineFrame::Highlight {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartStrikeout => {
-            inline_ctx.push(InlineFrame::Strikeout {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartUnderline => {
-            inline_ctx.push(InlineFrame::Underline {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartSmallCaps => {
-            inline_ctx.push(InlineFrame::SmallCaps {
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartQuoted { quote_type } => {
-            let qt = if quote_type == "single" {
-                QuoteType::Single
-            } else {
-                QuoteType::Double
             };
-            inline_ctx.push(InlineFrame::Quoted {
-                quote_type: qt,
-                inlines: Vec::new(),
-            });
-        }
-        Event::StartLink { url, target } => {
-            inline_ctx.push(InlineFrame::Link {
-                url,
-                target,
-                inlines: Vec::new(),
-            });
-        }
-
-        // ── Inline container end events ────────────────────────────────────
-        Event::EndStrong => {
-            if let Some(InlineFrame::Strong { inlines }) = inline_ctx.pop() {
-                push_inline(block_stack, inline_ctx, Inline::Strong(inlines, Span::NONE));
+            for diagnostic in &mut self.machine.diagnostics[self.mapped..] {
+                diagnostic.span = self.map.span(diagnostic.span);
             }
-        }
-        Event::EndEmphasis => {
-            if let Some(InlineFrame::Emphasis { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Emphasis(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndSuperscript => {
-            if let Some(InlineFrame::Superscript { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Superscript(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndSubscript => {
-            if let Some(InlineFrame::Subscript { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Subscript(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndHighlight => {
-            if let Some(InlineFrame::Highlight { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Highlight(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndStrikeout => {
-            if let Some(InlineFrame::Strikeout { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Strikeout(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndUnderline => {
-            if let Some(InlineFrame::Underline { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Underline(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndSmallCaps => {
-            if let Some(InlineFrame::SmallCaps { inlines }) = inline_ctx.pop() {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::SmallCaps(inlines, Span::NONE),
-                );
-            }
-        }
-        Event::EndQuoted => {
-            if let Some(InlineFrame::Quoted {
-                quote_type,
-                inlines,
-            }) = inline_ctx.pop()
-            {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Quoted {
-                        quote_type,
-                        children: inlines,
-                        span: Span::NONE,
-                    },
-                );
-            }
-        }
-        Event::EndLink => {
-            if let Some(InlineFrame::Link {
-                url,
-                target,
-                inlines,
-            }) = inline_ctx.pop()
-            {
-                push_inline(
-                    block_stack,
-                    inline_ctx,
-                    Inline::Link {
-                        url,
-                        children: inlines,
-                        target,
-                        span: Span::NONE,
-                    },
-                );
+            self.mapped = self.machine.diagnostics.len();
+            if self.finished {
+                let span = self.map.span(Span::new(0, self.input.len()));
+                self.events.target.push_back((Event::EndDocument, span));
             }
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_events_heading() {
-        let evs: Vec<_> = EventIter::new("== Hello World").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartHeading { level: 2, .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndHeading)));
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::Text(t) if t == "Hello World"))
-        );
+/// Feed the line at `pos`, or the end of the input; returns whether it was the end.
+pub(crate) fn advance<'s>(
+    machine: &mut Machine,
+    text: &'s str,
+    pos: &mut usize,
+    out: &mut dyn Sink<'s>,
+) -> bool {
+    let src = Src { text, base: 0 };
+    if *pos >= text.len() {
+        machine.finish(src, out);
+        return true;
     }
+    let end = text[*pos..].find('\n').map_or(text.len(), |n| *pos + n);
+    machine.line(src, *pos, end, out);
+    *pos = end + 1;
+    false
+}
 
-    #[test]
-    fn test_events_paragraph() {
-        let evs: Vec<_> = EventIter::new("Hello world").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartParagraph { .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndParagraph)));
-    }
+impl<'a> Iterator for EventIter<'a> {
+    type Item = Event<'a>;
 
-    #[test]
-    fn test_events_code_block() {
-        let evs: Vec<_> = EventIter::new("[source,python]\n----\nprint('hello')\n----").collect();
-        assert!(evs.iter().any(
-            |e| matches!(e, OwnedEvent::StartCodeBlock { language: Some(l) } if l == "python")
-        ));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndCodeBlock)));
-    }
-
-    #[test]
-    fn test_events_strong() {
-        let evs: Vec<_> = EventIter::new("This is *bold* text.").collect();
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartStrong)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndStrong)));
-    }
-
-    #[test]
-    fn test_events_list() {
-        let evs: Vec<_> = EventIter::new("* item one\n* item two").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, OwnedEvent::StartList { ordered: false, .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::StartListItem)));
-        assert!(evs.iter().any(|e| matches!(e, OwnedEvent::EndList)));
-    }
-
-    #[test]
-    fn test_events_document_wrap() {
-        let evs: Vec<_> = EventIter::new("Hello").collect();
-        assert!(matches!(evs.first(), Some(OwnedEvent::StartDocument)));
-        assert!(matches!(evs.last(), Some(OwnedEvent::EndDocument)));
+    fn next(&mut self) -> Option<Event<'a>> {
+        self.next_with_span().map(|(event, _)| event)
     }
 }

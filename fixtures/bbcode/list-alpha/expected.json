@@ -1,0 +1,7 @@
+{
+  "description": "List with a letter style",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": true, "list_style": "lower-alpha" } }
+  ]
+}

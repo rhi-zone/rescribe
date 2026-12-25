@@ -1,0 +1,9 @@
+{
+  "description": "An image with a target is in a link",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "https://example.com" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "a.png" } }
+  ]
+}

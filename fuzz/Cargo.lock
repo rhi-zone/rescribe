@@ -29,35 +29,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "aho-corasick"
-version = "1.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "android_system_properties"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "819e7219dbd41043ac279b19830f2efc897156490d7fd6ea916720117ee66311"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "ansi-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
-
-[[package]]
-name = "anyhow"
-version = "1.0.102"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "arbitrary"
@@ -72,7 +50,9 @@ dependencies = [
 name = "asciidoc"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -91,7 +71,9 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 name = "bbcode-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -144,37 +126,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
 
 [[package]]
-name = "byteorder"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
-
-[[package]]
-name = "bzip2"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49ecfb22d906f800d4fe833b6282cf4dc1c298f5057ca0b5445e5c209735ca47"
-dependencies = [
- "bzip2-sys",
-]
-
-[[package]]
 name = "bzip2"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
 dependencies = [
  "libbz2-rs-sys",
-]
-
-[[package]]
-name = "bzip2-sys"
-version = "0.1.13+1.0.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "225bff33b2141874fe80d71e07d6eec4f85c5c216453dd96388240f96e1acc14"
-dependencies = [
- "cc",
- "pkg-config",
 ]
 
 [[package]]
@@ -211,19 +168,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
-name = "chrono"
-version = "0.4.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "wasm-bindgen",
- "windows-link",
-]
-
-[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -247,12 +191,6 @@ name = "constant_time_eq"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c74b8349d32d297c9134b8c88677813a227df8f779daa29bfc29c183fe3dca6"
-
-[[package]]
-name = "core-foundation-sys"
-version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cpufeatures"
@@ -291,7 +229,9 @@ dependencies = [
 name = "creole"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -332,6 +272,9 @@ dependencies = [
 [[package]]
 name = "csv-fmt"
 version = "0.1.0"
+dependencies = [
+ "rescribe-format-api",
+]
 
 [[package]]
 name = "deflate64"
@@ -371,21 +314,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "displaydoc"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97369cbbc041bc366949bc74d34658d6cda5621039731c6310521892a3a20ae0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
 name = "djot-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -393,7 +327,9 @@ name = "docbook-fmt"
 version = "0.1.0"
 dependencies = [
  "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
  "xml-entities",
 ]
 
@@ -401,7 +337,9 @@ dependencies = [
 name = "dokuwiki"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -442,7 +380,9 @@ name = "endnotexml-fmt"
 version = "0.1.0"
 dependencies = [
  "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -452,33 +392,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b5320ae4c3782150d900b79807611a59a99fc9a1d61d686faafc24b93fc8d7ca"
 
 [[package]]
-name = "epub"
-version = "2.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95518004c0a638e03a17589d2d336b7c936d92184d81bf1e66d3b1555de89f2d"
+name = "epub-fmt"
+version = "0.1.0"
 dependencies = [
- "percent-encoding",
- "regex",
- "thiserror",
- "xml-rs",
- "zip 3.0.0",
-]
-
-[[package]]
-name = "epub-builder"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94e94381ac1e9ec44be90478a25ee8e115516d65a9d8ecb46043cc0be18cd965"
-dependencies = [
- "chrono",
- "html-escape",
- "log",
- "once_cell",
- "tempfile",
- "thiserror",
- "upon",
- "uuid",
- "zip 6.0.0",
+ "html-fmt",
+ "quick-xml",
+ "rescribe-core",
+ "rescribe-format-api",
+ "rescribe-std",
+ "serde_json",
+ "zip",
+ "zip-fmt",
 ]
 
 [[package]]
@@ -486,16 +410,6 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "errno"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
-dependencies = [
- "libc",
- "windows-sys",
-]
 
 [[package]]
 name = "euclid"
@@ -518,7 +432,9 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -539,16 +455,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
-
-[[package]]
 name = "fountain-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -589,38 +501,18 @@ dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 5.3.0",
+ "r-efi",
  "wasip2",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "getrandom"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0de51e6874e94e7bf76d726fc5d13ba782deca734ff60d5bb2fb2607c7406555"
-dependencies = [
- "cfg-if",
- "libc",
- "r-efi 6.0.0",
- "wasip2",
- "wasip3",
 ]
 
 [[package]]
 name = "haddock-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "foldhash",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -645,21 +537,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "html-escape"
-version = "0.2.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d1ad449764d627e22bfd7cd5e8868264fc9236e07c752972b4080cd351cb476"
-dependencies = [
- "utf8-width",
-]
-
-[[package]]
 name = "html-fmt"
 version = "0.1.0"
 dependencies = [
  "html5ever",
  "markup5ever_rcdom",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -673,45 +558,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "id-arena"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
-
-[[package]]
 name = "indexmap"
 version = "2.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7714e70437a7dc3ac8eb7e6f8df75fd8eb422675fc7678aff7364301092b1017"
 dependencies = [
  "equivalent",
- "hashbrown 0.16.1",
- "serde",
- "serde_core",
+ "hashbrown",
 ]
 
 [[package]]
@@ -735,7 +588,9 @@ name = "jats-fmt"
 version = "0.1.0"
 dependencies = [
  "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
  "xml-entities",
 ]
 
@@ -743,7 +598,9 @@ dependencies = [
 name = "jira-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -752,7 +609,7 @@ version = "0.1.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9afb3de4395d6b3e67a780b6de64b51c978ecf11cb9a462c66be7d4ca9039d33"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom",
  "libc",
 ]
 
@@ -767,10 +624,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "leb128fmt"
+name = "latex-fmt"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+dependencies = [
+ "rescribe-core",
+ "rescribe-format-api",
+ "rescribe-std",
+]
 
 [[package]]
 name = "libbz2-rs-sys"
@@ -793,12 +653,6 @@ dependencies = [
  "arbitrary",
  "cc",
 ]
-
-[[package]]
-name = "linux-raw-sys"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df1d3c3b53da64cf5760482273a98e575c651a67eec7f77df96b5b642de8f039"
 
 [[package]]
 name = "lock_api"
@@ -827,7 +681,7 @@ dependencies = [
  "ecb",
  "encoding_rs",
  "flate2",
- "getrandom 0.3.4",
+ "getrandom",
  "indexmap",
  "itoa",
  "log",
@@ -844,16 +698,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lzma-rs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "297e814c836ae64db86b36cf2a557ba54368d03f6afcd7d947c266692f71115e"
-dependencies = [
- "byteorder",
- "crc",
-]
-
-[[package]]
 name = "lzma-rust2"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -861,17 +705,6 @@ checksum = "1670343e58806300d87950e3401e820b519b9384281bbabfb15e3636689ffd69"
 dependencies = [
  "crc",
  "sha2",
-]
-
-[[package]]
-name = "lzma-sys"
-version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fda04ab3764e6cde78b9974eec4f779acaba7c4e84b36eca3cf77c581b85d27"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
 ]
 
 [[package]]
@@ -884,14 +717,18 @@ checksum = "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4"
 name = "man-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
 name = "markua"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -955,19 +792,28 @@ name = "multimarkdown-fmt"
 version = "0.1.0"
 dependencies = [
  "commonmark-fmt",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
 name = "muse-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
 name = "native"
 version = "0.1.0"
+dependencies = [
+ "rescribe-core",
+ "rescribe-format-api",
+ "rescribe-std",
+]
 
 [[package]]
 name = "new_debug_unreachable"
@@ -1016,11 +862,13 @@ version = "0.1.0"
 dependencies = [
  "ooxml-codegen",
  "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
  "serde",
  "serde_yaml",
  "thiserror",
- "zip 7.2.0",
+ "zip",
  "zip-fmt",
 ]
 
@@ -1065,8 +913,10 @@ name = "ooxml-opc"
 version = "0.1.0"
 dependencies = [
  "quick-xml",
+ "rescribe-format-api",
  "thiserror",
- "zip 7.2.0",
+ "zip",
+ "zip-fmt",
 ]
 
 [[package]]
@@ -1079,6 +929,7 @@ dependencies = [
  "ooxml-opc",
  "ooxml-xml",
  "quick-xml",
+ "rescribe-format-api",
  "serde",
  "thiserror",
 ]
@@ -1092,6 +943,7 @@ dependencies = [
  "ooxml-opc",
  "ooxml-xml",
  "quick-xml",
+ "rescribe-format-api",
  "serde",
  "thiserror",
 ]
@@ -1107,6 +959,7 @@ dependencies = [
  "ooxml-opc",
  "ooxml-xml",
  "quick-xml",
+ "rescribe-format-api",
  "serde",
  "thiserror",
 ]
@@ -1134,7 +987,9 @@ dependencies = [
 name = "org-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -1194,12 +1049,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "percent-encoding"
-version = "2.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
-
-[[package]]
 name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1248,7 +1097,9 @@ checksum = "7edddbd0b52d732b21ad9a5fab5c704c14cd949e5e9a1ec5929a24fded1b904c"
 name = "pod-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -1295,16 +1146,6 @@ name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
-
-[[package]]
-name = "prettyplease"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
-dependencies = [
- "proc-macro2",
- "syn",
-]
 
 [[package]]
 name = "proc-macro2"
@@ -1371,12 +1212,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
-name = "r-efi"
-version = "6.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
-
-[[package]]
 name = "rand"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1402,7 +1237,7 @@ version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom",
 ]
 
 [[package]]
@@ -1441,39 +1276,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "regex"
-version = "1.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "843bc0191f75f3e22651ae5f1e72939ab2f72a4bc30fa80a066bd66edefc24d4"
-dependencies = [
- "aho-corasick",
- "memchr",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
-name = "regex-automata"
-version = "0.4.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5276caf25ac86c8d810222b3dbb938e512c55c6831a10f3e6ed1c93b84041f1c"
-dependencies = [
- "aho-corasick",
- "memchr",
- "regex-syntax",
-]
-
-[[package]]
-name = "regex-syntax"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a2d987857b319362043e95f5353c0535c1f58eec5336fdfcf626430af7def58"
-
-[[package]]
 name = "rescribe-core"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+]
+
+[[package]]
+name = "rescribe-fmt-biblatex"
+version = "0.1.0"
+dependencies = [
+ "biblatex",
+ "rescribe-core",
+ "rescribe-std",
+]
+
+[[package]]
+name = "rescribe-fmt-bibtex"
+version = "0.1.0"
+dependencies = [
+ "biblatex",
+ "rescribe-core",
+ "rescribe-std",
+]
+
+[[package]]
+name = "rescribe-fmt-csl-json"
+version = "0.1.0"
+dependencies = [
+ "rescribe-core",
+ "rescribe-std",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rescribe-fmt-ipynb"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "rescribe-core",
+ "rescribe-read-markdown",
+ "rescribe-std",
+ "rescribe-write-markdown",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rescribe-fmt-ooxml"
+version = "0.1.0"
+dependencies = [
+ "ooxml-dml",
+ "ooxml-pml",
+ "ooxml-sml",
+ "ooxml-wml",
+ "rescribe-core",
+ "rescribe-std",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "rescribe-fmt-pandoc-json"
+version = "0.1.0"
+dependencies = [
+ "rescribe-core",
+ "rescribe-fmt-csl-json",
+ "rescribe-std",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rescribe-fmt-pdf"
+version = "0.1.0"
+dependencies = [
+ "euclid",
+ "lopdf",
+ "pdf-extract",
+ "rescribe-core",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -1487,164 +1370,79 @@ dependencies = [
 name = "rescribe-fuzz"
 version = "0.0.0"
 dependencies = [
+ "ansi-fmt",
  "arbitrary",
+ "asciidoc",
+ "bbcode-fmt",
  "commonmark-fmt",
+ "creole",
  "csv-fmt",
  "djot-fmt",
  "docbook-fmt",
+ "dokuwiki",
  "endnotexml-fmt",
+ "epub-fmt",
+ "fb2-fmt",
+ "fountain-fmt",
+ "haddock-fmt",
+ "html-fmt",
  "jats-fmt",
+ "jira-fmt",
+ "latex-fmt",
  "libfuzzer-sys",
+ "man-fmt",
+ "markua",
  "mediawiki-fmt",
  "multimarkdown-fmt",
+ "muse-fmt",
+ "native",
  "odf-fmt",
+ "ooxml-wml",
  "opml-fmt",
+ "org-fmt",
+ "pod-fmt",
  "rescribe-core",
+ "rescribe-fmt-biblatex",
+ "rescribe-fmt-bibtex",
+ "rescribe-fmt-csl-json",
+ "rescribe-fmt-ipynb",
+ "rescribe-fmt-ooxml",
+ "rescribe-fmt-pandoc-json",
+ "rescribe-fmt-pdf",
  "rescribe-format-api",
- "rescribe-read-ansi",
- "rescribe-read-asciidoc",
- "rescribe-read-bbcode",
- "rescribe-read-biblatex",
- "rescribe-read-bibtex",
  "rescribe-read-commonmark",
- "rescribe-read-creole",
- "rescribe-read-csl-json",
- "rescribe-read-djot",
- "rescribe-read-docbook",
- "rescribe-read-docx",
- "rescribe-read-dokuwiki",
- "rescribe-read-endnotexml",
- "rescribe-read-epub",
- "rescribe-read-fb2",
- "rescribe-read-fountain",
  "rescribe-read-gfm",
- "rescribe-read-haddock",
- "rescribe-read-html",
- "rescribe-read-ipynb",
- "rescribe-read-jats",
- "rescribe-read-jira",
- "rescribe-read-latex",
- "rescribe-read-man",
  "rescribe-read-markdown",
  "rescribe-read-markdown-strict",
- "rescribe-read-markua",
- "rescribe-read-multimarkdown",
- "rescribe-read-muse",
- "rescribe-read-native",
- "rescribe-read-odt",
- "rescribe-read-org",
- "rescribe-read-pandoc-json",
- "rescribe-read-pdf",
- "rescribe-read-pod",
- "rescribe-read-pptx",
- "rescribe-read-rst",
- "rescribe-read-rtf",
- "rescribe-read-t2t",
- "rescribe-read-tei",
- "rescribe-read-textile",
- "rescribe-read-tikiwiki",
- "rescribe-read-twiki",
- "rescribe-read-vimwiki",
- "rescribe-read-xlsx",
- "rescribe-read-xwiki",
- "rescribe-read-zimwiki",
  "rescribe-std",
- "rescribe-write-ansi",
- "rescribe-write-asciidoc",
- "rescribe-write-bbcode",
  "rescribe-write-beamer",
  "rescribe-write-chunkedhtml",
  "rescribe-write-context",
- "rescribe-write-creole",
- "rescribe-write-djot",
- "rescribe-write-docx",
- "rescribe-write-dokuwiki",
  "rescribe-write-dzslides",
- "rescribe-write-epub",
- "rescribe-write-fb2",
- "rescribe-write-fountain",
- "rescribe-write-haddock",
- "rescribe-write-html",
  "rescribe-write-icml",
- "rescribe-write-jira",
- "rescribe-write-man",
  "rescribe-write-markdown",
- "rescribe-write-markua",
  "rescribe-write-ms",
- "rescribe-write-muse",
- "rescribe-write-org",
  "rescribe-write-plaintext",
- "rescribe-write-pod",
- "rescribe-write-pptx",
  "rescribe-write-revealjs",
- "rescribe-write-rst",
- "rescribe-write-rtf",
  "rescribe-write-s5",
  "rescribe-write-slideous",
  "rescribe-write-slidy",
- "rescribe-write-t2t",
- "rescribe-write-textile",
- "rescribe-write-tikiwiki",
- "rescribe-write-twiki",
- "rescribe-write-vimwiki",
- "rescribe-write-xlsx",
- "rescribe-write-xwiki",
- "rescribe-write-zimwiki",
  "ris",
+ "rst-fmt",
  "rtf-fmt",
+ "t2t",
  "tei-fmt",
  "texinfo",
  "textile-fmt",
+ "tikiwiki",
  "tsv-fmt",
+ "twiki",
  "typst-fmt",
+ "vimwiki-fmt",
  "xml-entities",
+ "xwiki",
+ "zimwiki",
  "zip-fmt",
-]
-
-[[package]]
-name = "rescribe-read-ansi"
-version = "0.1.0"
-dependencies = [
- "ansi-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-asciidoc"
-version = "0.1.0"
-dependencies = [
- "asciidoc",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-bbcode"
-version = "0.1.0"
-dependencies = [
- "bbcode-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-biblatex"
-version = "0.1.0"
-dependencies = [
- "biblatex",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-bibtex"
-version = "0.1.0"
-dependencies = [
- "biblatex",
- "rescribe-core",
- "rescribe-std",
 ]
 
 [[package]]
@@ -1660,173 +1458,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-read-creole"
-version = "0.1.0"
-dependencies = [
- "creole",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-csl-json"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rescribe-read-djot"
-version = "0.1.0"
-dependencies = [
- "djot-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-docbook"
-version = "0.1.0"
-dependencies = [
- "docbook-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-docx"
-version = "0.1.0"
-dependencies = [
- "ooxml-wml",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-dokuwiki"
-version = "0.1.0"
-dependencies = [
- "dokuwiki",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-endnotexml"
-version = "0.1.0"
-dependencies = [
- "endnotexml-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-epub"
-version = "0.1.0"
-dependencies = [
- "epub",
- "rescribe-core",
- "rescribe-read-html",
- "rescribe-std",
- "serde_json",
- "zip 7.2.0",
-]
-
-[[package]]
-name = "rescribe-read-fb2"
-version = "0.1.0"
-dependencies = [
- "fb2-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-fountain"
-version = "0.1.0"
-dependencies = [
- "fountain-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
 name = "rescribe-read-gfm"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark 0.12.2",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-haddock"
-version = "0.1.0"
-dependencies = [
- "haddock-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-html"
-version = "0.1.0"
-dependencies = [
- "html-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-ipynb"
-version = "0.1.0"
-dependencies = [
- "base64",
- "rescribe-core",
- "rescribe-read-markdown",
- "rescribe-std",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rescribe-read-jats"
-version = "0.1.0"
-dependencies = [
- "jats-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-jira"
-version = "0.1.0"
-dependencies = [
- "jira-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-latex"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-man"
-version = "0.1.0"
-dependencies = [
- "man-fmt",
  "rescribe-core",
  "rescribe-std",
 ]
@@ -1854,246 +1489,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-read-markua"
-version = "0.1.0"
-dependencies = [
- "markua",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-multimarkdown"
-version = "0.1.0"
-dependencies = [
- "multimarkdown-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-muse"
-version = "0.1.0"
-dependencies = [
- "muse-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-native"
-version = "0.1.0"
-dependencies = [
- "native",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-odt"
-version = "0.1.0"
-dependencies = [
- "odf-fmt",
- "rescribe-core",
- "rescribe-std",
- "zip 2.4.2",
-]
-
-[[package]]
-name = "rescribe-read-org"
-version = "0.1.0"
-dependencies = [
- "org-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-pandoc-json"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rescribe-read-pdf"
-version = "0.1.0"
-dependencies = [
- "euclid",
- "lopdf",
- "pdf-extract",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-pod"
-version = "0.1.0"
-dependencies = [
- "pod-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-read-pptx"
-version = "0.1.0"
-dependencies = [
- "ooxml-dml",
- "ooxml-pml",
- "rescribe-core",
- "rescribe-std",
- "serde_json",
- "zip 2.4.2",
-]
-
-[[package]]
-name = "rescribe-read-rst"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "rst-fmt",
-]
-
-[[package]]
-name = "rescribe-read-rtf"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "rtf-fmt",
-]
-
-[[package]]
-name = "rescribe-read-t2t"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "t2t",
-]
-
-[[package]]
-name = "rescribe-read-tei"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "tei-fmt",
-]
-
-[[package]]
-name = "rescribe-read-textile"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "textile-fmt",
-]
-
-[[package]]
-name = "rescribe-read-tikiwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "tikiwiki",
-]
-
-[[package]]
-name = "rescribe-read-twiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "twiki",
-]
-
-[[package]]
-name = "rescribe-read-vimwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "vimwiki-fmt",
-]
-
-[[package]]
-name = "rescribe-read-xlsx"
-version = "0.1.0"
-dependencies = [
- "ooxml-sml",
- "rescribe-core",
- "rescribe-std",
- "serde_json",
-]
-
-[[package]]
-name = "rescribe-read-xwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "xwiki",
-]
-
-[[package]]
-name = "rescribe-read-zimwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "zimwiki",
-]
-
-[[package]]
 name = "rescribe-std"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
-]
-
-[[package]]
-name = "rescribe-write-ansi"
-version = "0.1.0"
-dependencies = [
- "ansi-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-asciidoc"
-version = "0.1.0"
-dependencies = [
- "asciidoc",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-bbcode"
-version = "0.1.0"
-dependencies = [
- "bbcode-fmt",
- "rescribe-core",
- "rescribe-std",
 ]
 
 [[package]]
@@ -2121,93 +1520,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-write-creole"
-version = "0.1.0"
-dependencies = [
- "creole",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-djot"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-docx"
-version = "0.1.0"
-dependencies = [
- "ooxml-wml",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-dokuwiki"
-version = "0.1.0"
-dependencies = [
- "dokuwiki",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
 name = "rescribe-write-dzslides"
 version = "0.1.0"
 dependencies = [
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-epub"
-version = "0.1.0"
-dependencies = [
- "epub-builder",
- "rescribe-core",
- "rescribe-std",
- "rescribe-write-html",
-]
-
-[[package]]
-name = "rescribe-write-fb2"
-version = "0.1.0"
-dependencies = [
- "fb2-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-fountain"
-version = "0.1.0"
-dependencies = [
- "fountain-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-haddock"
-version = "0.1.0"
-dependencies = [
- "haddock-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-html"
-version = "0.1.0"
-dependencies = [
- "html-fmt",
  "rescribe-core",
  "rescribe-std",
 ]
@@ -2221,39 +1536,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-write-jira"
-version = "0.1.0"
-dependencies = [
- "jira-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-man"
-version = "0.1.0"
-dependencies = [
- "man-fmt",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
 name = "rescribe-write-markdown"
 version = "0.1.0"
 dependencies = [
  "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-markua"
-version = "0.1.0"
-dependencies = [
- "markua",
- "rescribe-core",
- "rescribe-format-api",
  "rescribe-std",
 ]
 
@@ -2266,48 +1552,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-write-muse"
-version = "0.1.0"
-dependencies = [
- "muse-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-org"
-version = "0.1.0"
-dependencies = [
- "org-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
 name = "rescribe-write-plaintext"
 version = "0.1.0"
 dependencies = [
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-pod"
-version = "0.1.0"
-dependencies = [
- "pod-fmt",
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-pptx"
-version = "0.1.0"
-dependencies = [
- "ooxml-pml",
  "rescribe-core",
  "rescribe-std",
 ]
@@ -2318,26 +1565,6 @@ version = "0.1.0"
 dependencies = [
  "rescribe-core",
  "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-rst"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "rst-fmt",
-]
-
-[[package]]
-name = "rescribe-write-rtf"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "rtf-fmt",
 ]
 
 [[package]]
@@ -2365,86 +1592,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "rescribe-write-t2t"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-std",
- "t2t",
-]
-
-[[package]]
-name = "rescribe-write-textile"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "textile-fmt",
-]
-
-[[package]]
-name = "rescribe-write-tikiwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "tikiwiki",
-]
-
-[[package]]
-name = "rescribe-write-twiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "twiki",
-]
-
-[[package]]
-name = "rescribe-write-vimwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "vimwiki-fmt",
-]
-
-[[package]]
-name = "rescribe-write-xlsx"
-version = "0.1.0"
-dependencies = [
- "ooxml-sml",
- "rescribe-core",
- "rescribe-std",
-]
-
-[[package]]
-name = "rescribe-write-xwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "xwiki",
-]
-
-[[package]]
-name = "rescribe-write-zimwiki"
-version = "0.1.0"
-dependencies = [
- "rescribe-core",
- "rescribe-format-api",
- "rescribe-std",
- "zimwiki",
-]
-
-[[package]]
 name = "ris"
 version = "0.1.0"
+dependencies = [
+ "rescribe-format-api",
+]
 
 [[package]]
 name = "roman-numerals-rs"
@@ -2456,14 +1608,18 @@ checksum = "c85cd47a33a4510b1424fe796498e174c6a9cf94e606460ef022a19f3e4ff85e"
 name = "rst-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
 name = "rtf-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -2471,19 +1627,6 @@ name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
-
-[[package]]
-name = "rustix"
-version = "1.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "146c9e247ccc180c1f61615433868c99f3de3ae256a30a43b49f67c2d9171f34"
-dependencies = [
- "bitflags",
- "errno",
- "libc",
- "linux-raw-sys",
- "windows-sys",
-]
 
 [[package]]
 name = "rustversion"
@@ -2502,12 +1645,6 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "semver"
-version = "1.0.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
@@ -2697,29 +1834,19 @@ dependencies = [
 name = "t2t"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
 name = "tei-fmt"
 version = "0.1.0"
 dependencies = [
- "quick-xml",
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
  "xml-entities",
-]
-
-[[package]]
-name = "tempfile"
-version = "3.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0136791f7c95b1f6dd99f9cc786b91bb81c3800b639b3478e561ddb7be95e5f1"
-dependencies = [
- "fastrand",
- "getrandom 0.4.2",
- "once_cell",
- "rustix",
- "windows-sys",
 ]
 
 [[package]]
@@ -2744,7 +1871,9 @@ dependencies = [
 name = "textile-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -2777,7 +1906,9 @@ dependencies = [
 name = "tikiwiki"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -2859,6 +1990,9 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 [[package]]
 name = "tsv-fmt"
 version = "0.1.0"
+dependencies = [
+ "rescribe-format-api",
+]
 
 [[package]]
 name = "ttf-parser"
@@ -2870,7 +2004,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 name = "twiki"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -3005,12 +2141,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 
 [[package]]
-name = "unicode-xid"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
 name = "unsafe-libyaml"
 version = "0.2.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3023,38 +2153,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9df2af067a7953e9c3831320f35c1cc0600c30d44d9f7a12b01db1cd88d6b47"
 
 [[package]]
-name = "upon"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3ead40aa15464f4d808014183fa0b030761ff6f57e162f7fc76d6a900df7a28"
-dependencies = [
- "serde",
- "unicode-ident",
- "unicode-width",
-]
-
-[[package]]
 name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
-
-[[package]]
-name = "utf8-width"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1292c0d970b54115d14f2492fe0170adf21d68a1de108eebc51c1df4f346a091"
-
-[[package]]
-name = "uuid"
-version = "1.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ac8b6f42ead25368cf5b098aeb3dc8a1a2c05a3eee8a9a1a68c640edbfc79d9"
-dependencies = [
- "getrandom 0.4.2",
- "js-sys",
- "wasm-bindgen",
-]
 
 [[package]]
 name = "version_check"
@@ -3066,7 +2168,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vimwiki-fmt"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -3074,15 +2178,6 @@ name = "wasip2"
 version = "1.0.2+wasi-0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9517f9239f02c069db75e65f174b3da828fe5f5b945c4dd26bd25d89c03ebcf5"
-dependencies = [
- "wit-bindgen",
-]
-
-[[package]]
-name = "wasip3"
-version = "0.4.0+wasi-0.3.0-rc-2026-01-06"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5428f8bf88ea5ddc08faddef2ac4a67e390b88186c703ce6dbd955e1c145aca5"
 dependencies = [
  "wit-bindgen",
 ]
@@ -3133,40 +2228,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasm-encoder"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
-dependencies = [
- "leb128fmt",
- "wasmparser",
-]
-
-[[package]]
-name = "wasm-metadata"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb0e353e6a2fbdc176932bbaab493762eb1255a7900fe0fea1a2f96c296cc909"
-dependencies = [
- "anyhow",
- "indexmap",
- "wasm-encoder",
- "wasmparser",
-]
-
-[[package]]
-name = "wasmparser"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe"
-dependencies = [
- "bitflags",
- "hashbrown 0.15.5",
- "indexmap",
- "semver",
-]
-
-[[package]]
 name = "web_atoms"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3185,72 +2246,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
-name = "windows-core"
-version = "0.62.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
-dependencies = [
- "windows-implement",
- "windows-interface",
- "windows-link",
- "windows-result",
- "windows-strings",
-]
-
-[[package]]
-name = "windows-implement"
-version = "0.60.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
-name = "windows-interface"
-version = "0.59.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
-
-[[package]]
-name = "windows-result"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
-dependencies = [
- "windows-link",
-]
-
-[[package]]
-name = "windows-strings"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
-dependencies = [
- "windows-link",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
-dependencies = [
- "windows-link",
-]
 
 [[package]]
 name = "winnow"
@@ -3266,109 +2265,12 @@ name = "wit-bindgen"
 version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7249219f66ced02969388cf2bb044a09756a083d0fab1e566056b04d9fbcaa5"
-dependencies = [
- "wit-bindgen-rust-macro",
-]
-
-[[package]]
-name = "wit-bindgen-core"
-version = "0.51.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea61de684c3ea68cb082b7a88508a8b27fcc8b797d738bfc99a82facf1d752dc"
-dependencies = [
- "anyhow",
- "heck",
- "wit-parser",
-]
-
-[[package]]
-name = "wit-bindgen-rust"
-version = "0.51.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
-dependencies = [
- "anyhow",
- "heck",
- "indexmap",
- "prettyplease",
- "syn",
- "wasm-metadata",
- "wit-bindgen-core",
- "wit-component",
-]
-
-[[package]]
-name = "wit-bindgen-rust-macro"
-version = "0.51.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c0f9bfd77e6a48eccf51359e3ae77140a7f50b1e2ebfe62422d8afdaffab17a"
-dependencies = [
- "anyhow",
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn",
- "wit-bindgen-core",
- "wit-bindgen-rust",
-]
-
-[[package]]
-name = "wit-component"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d66ea20e9553b30172b5e831994e35fbde2d165325bec84fc43dbf6f4eb9cb2"
-dependencies = [
- "anyhow",
- "bitflags",
- "indexmap",
- "log",
- "serde",
- "serde_derive",
- "serde_json",
- "wasm-encoder",
- "wasm-metadata",
- "wasmparser",
- "wit-parser",
-]
-
-[[package]]
-name = "wit-parser"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecc8ac4bc1dc3381b7f59c34f00b67e18f910c2c0f50015669dde7def656a736"
-dependencies = [
- "anyhow",
- "id-arena",
- "indexmap",
- "log",
- "semver",
- "serde",
- "serde_derive",
- "serde_json",
- "unicode-xid",
- "wasmparser",
-]
-
-[[package]]
-name = "xml"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8aa498d22c9bbaf482329839bc5620c46be275a19a812e9a22a2b07529a642a"
 
 [[package]]
 name = "xml-entities"
 version = "0.1.0"
 dependencies = [
  "entities",
-]
-
-[[package]]
-name = "xml-rs"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3a56132a0d6ecbe77352edc10232f788fc4ceefefff4cab784a98e0e16b6b51"
-dependencies = [
- "xml",
 ]
 
 [[package]]
@@ -3385,16 +2287,9 @@ dependencies = [
 name = "xwiki"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
-]
-
-[[package]]
-name = "xz2"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "388c44dc09d76f1536602ead6d325eb532f5c122f17782bd57fb47baeeb767e2"
-dependencies = [
- "lzma-sys",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -3441,66 +2336,9 @@ dependencies = [
 name = "zimwiki"
 version = "0.1.0"
 dependencies = [
+ "rescribe-core",
  "rescribe-format-api",
-]
-
-[[package]]
-name = "zip"
-version = "2.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fabe6324e908f85a1c52063ce7aa26b68dcb7eb6dbc83a2d148403c9bc3eba50"
-dependencies = [
- "aes",
- "arbitrary",
- "bzip2 0.5.2",
- "constant_time_eq",
- "crc32fast",
- "crossbeam-utils",
- "deflate64",
- "displaydoc",
- "flate2",
- "getrandom 0.3.4",
- "hmac",
- "indexmap",
- "lzma-rs",
- "memchr",
- "pbkdf2",
- "sha1",
- "thiserror",
- "time",
- "xz2",
- "zeroize",
- "zopfli",
- "zstd",
-]
-
-[[package]]
-name = "zip"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12598812502ed0105f607f941c386f43d441e00148fce9dec3ca5ffb0bde9308"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "flate2",
- "indexmap",
- "memchr",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
-version = "6.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb2a05c7c36fde6c09b08576c9f7fb4cda705990f73b58fe011abf7dfb24168b"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "flate2",
- "indexmap",
- "memchr",
- "time",
- "zopfli",
+ "rescribe-std",
 ]
 
 [[package]]
@@ -3510,13 +2348,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c42e33efc22a0650c311c2ef19115ce232583abbe80850bc8b66509ebef02de0"
 dependencies = [
  "aes",
- "bzip2 0.6.1",
+ "bzip2",
  "constant_time_eq",
  "crc32fast",
  "deflate64",
  "flate2",
  "generic-array",
- "getrandom 0.3.4",
+ "getrandom",
  "hmac",
  "indexmap",
  "lzma-rust2",
@@ -3537,7 +2375,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "rescribe-format-api",
- "zip 7.2.0",
+ "zip",
 ]
 
 [[package]]

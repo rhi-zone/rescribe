@@ -1,0 +1,8 @@
+{
+  "description": "Alignment points and line breaks are part of the source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "math_block", "props": { "math:source": "a &= b \\ c &= d", "math:format": "typst" } }
+  ]
+}

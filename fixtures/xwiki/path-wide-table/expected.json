@@ -1,9 +1,9 @@
 {
-  "description": "Very wide table with 20 columns (stress test)",
+  "description": "Very wide table with 20 columns; the pipe at the end of a row starts one more, empty cell",
   "category": "pathological",
   "assertions": [
     { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row", "children_count": 20 },
-    { "path": "/0/1", "kind": "table_row", "children_count": 20 }
+    { "path": "/0/0", "kind": "table_row", "children_count": 21 },
+    { "path": "/0/1", "kind": "table_row", "children_count": 21 }
   ]
 }

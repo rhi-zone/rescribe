@@ -1,0 +1,8 @@
+{
+  "description": "Footnote reference without a link: [1!]",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "label": "1", "textile:unlinked": true } },
+    { "path": "/1", "kind": "footnote_def", "props": { "label": "1" } }
+  ]
+}

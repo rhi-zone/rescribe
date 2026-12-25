@@ -1,0 +1,10 @@
+{
+  "description": "A backslash makes a space non-breaking and punctuation literal",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u00a0" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "b*c" } }
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0" xmlns:app="https://example.com/app">
+  <head><title>T</title></head>
+  <body>
+    <!-- first -->
+    <outline text="Parent">
+      <app:note>kept</app:note>
+      <outline text="Child"/>
+    </outline>
+  </body>
+</opml>

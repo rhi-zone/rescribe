@@ -1,0 +1,10 @@
+Text.[^foo]
+
+[^foo]: This is a note
+with two paragraphs.
+
+  Second paragraph.
+
+  > a quote
+
+Outside.

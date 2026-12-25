@@ -1,0 +1,9 @@
+{
+  "description": "whitespace between two inline elements separates words and is kept; indentation between block elements is not",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 7 },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": " " } },
+    { "path": "/0/0/4", "kind": "text", "props": { "content": "\n    " } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "DA alone gives the date",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "date": { "year": 2020, "month": 3 }, "ris:date-tag": "DA" }, "children_count": 0 }
+  ]
+}

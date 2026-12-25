@@ -1,9 +1,11 @@
 {
-  "description": "Source block with <N> callout markers in the code body; markers are preserved as literal text in the code block content. The callout list below is not recognized; adjacent callout lines are joined into a single paragraph.",
-  "category": "rare",
+  "description": "Callout marks stay in the content of the code block; the callout list after it is an ordered list",
+  "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "code_block", "props": { "language": "ruby" } },
-    { "path": "/1", "kind": "paragraph" },
-    { "path": "/1/0", "kind": "text", "props": { "content": "<1> Print hello <2> Print world" } }
+    { "path": "/0", "kind": "code_block", "props": { "language": "ruby", "content": "puts 'hello' # <1>\nputs 'world' # <2>" } },
+    { "path": "/1", "kind": "list", "children_count": 2 },
+    { "path": "/1", "kind": "list", "props": { "ordered": true } },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "Print hello" } },
+    { "path": "/1/1/0/0", "kind": "text", "props": { "content": "Print world" } }
   ]
 }

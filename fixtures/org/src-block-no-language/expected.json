@@ -1,0 +1,7 @@
+{
+  "description": "The syntax document asks for a language, but a source block without one is still a source block",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": null, "org:block": "src", "content": "x" } }
+  ]
+}

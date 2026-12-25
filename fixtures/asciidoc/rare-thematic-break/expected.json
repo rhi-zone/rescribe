@@ -1,0 +1,8 @@
+{
+  "description": "Markdown thematic breaks",
+  "category": "rare",
+  "assertions": [
+    { "path": "/1", "kind": "horizontal_rule" },
+    { "path": "/3", "kind": "horizontal_rule" }
+  ]
+}

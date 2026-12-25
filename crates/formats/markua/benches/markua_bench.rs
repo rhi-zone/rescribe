@@ -80,7 +80,9 @@ T> This is a tip with some content.
 
 ## Math and Footnotes
 
-The equation $E = mc^2$ is famous^[Einstein's mass-energy equivalence].
+The equation `E = mc^2`$ is famous[^einstein].
+
+[^einstein]: Einstein's mass-energy equivalence.
 
 ## Page Break
 
@@ -112,7 +114,7 @@ Term Two
 
 ## Index Terms
 
-See i[Markua] and i[Leanpub] for more information.
+See Markua{i: "Markua"} and Leanpub{i: "Leanpub"} for more information.
 "#;
 
 fn bench_markua_parse_small(c: &mut Criterion) {

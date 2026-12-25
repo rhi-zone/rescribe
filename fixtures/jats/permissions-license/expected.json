@@ -1,8 +1,8 @@
 {
-  "description": "<permissions>/<license> (copyright and license statements, no dedicated semantic mapping) is raw-preserved verbatim (permissions_raw, keeping the license-type and xlink:href attributes) alongside a flattened text summary, exercising the general <article-meta> front-matter fallback",
+  "description": "the text of <permissions> is flat metadata, with a space between its parts",
   "metadata": {
     "title": "Sample",
-    "permissions": "Copyright 2026 The AuthorsThis is an open access article."
+    "permissions": "Copyright 2026 The Authors This is an open access article."
   },
   "assertions": [
     { "path": "/0",   "kind": "div" },

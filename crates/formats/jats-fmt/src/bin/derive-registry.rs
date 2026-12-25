@@ -350,9 +350,9 @@ fn collect_defines(nodes: &[Node], out: &mut BTreeMap<String, Vec<Node>>) {
         {
             let local = name.rsplit(':').next().unwrap_or(name);
             if local == "define"
-                && let Some((_, dname)) = attrs.iter().find(|(k, _)| k == "name")
+                && let Some(dname) = value_of(attrs, "name")
             {
-                out.entry(dname.clone())
+                out.entry(dname.to_string())
                     .or_default()
                     .extend(children.clone());
             }
@@ -379,9 +379,9 @@ fn collect_element_bodies(nodes: &[Node], out: &mut BTreeMap<String, Vec<Node>>)
         {
             let local = name.rsplit(':').next().unwrap_or(name);
             if local == "element"
-                && let Some((_, ename)) = attrs.iter().find(|(k, _)| k == "name")
+                && let Some(ename) = value_of(attrs, "name")
             {
-                out.entry(ename.clone())
+                out.entry(ename.to_string())
                     .or_default()
                     .extend(children.clone());
             }
@@ -471,17 +471,17 @@ fn resolve_body(
         let local = name.rsplit(':').next().unwrap_or(name);
         match local {
             "element" => {
-                if let Some((_, ename)) = attrs.iter().find(|(k, _)| k == "name") {
-                    let entry = children.entry(ename.clone()).or_insert(false);
+                if let Some(ename) = value_of(attrs, "name") {
+                    let entry = children.entry(ename.to_string()).or_insert(false);
                     *entry = *entry || repeat_ctx;
                 }
                 // Do not descend: a nested element's own body is that
                 // element's content model, not this one's.
             }
             "attribute" => {
-                if let Some((_, aname)) = attrs.iter().find(|(k, _)| k == "name") {
+                if let Some(aname) = value_of(attrs, "name") {
                     let required = !constrained_ctx;
-                    let entry = attributes.entry(aname.clone()).or_insert(required);
+                    let entry = attributes.entry(aname.to_string()).or_insert(required);
                     // Required only if every reachable occurrence says so.
                     *entry = *entry && required;
                 }
@@ -501,8 +501,8 @@ fn resolve_body(
                 );
             }
             "ref" => {
-                if let Some((_, target)) = attrs.iter().find(|(k, _)| k == "name")
-                    && visiting.insert(target.clone())
+                if let Some(target) = value_of(attrs, "name")
+                    && visiting.insert(target.to_string())
                 {
                     if let Some(def) = defines.get(target) {
                         resolve_body(
@@ -578,10 +578,10 @@ fn collect_includes(nodes: &[jats_fmt::Node], out: &mut Vec<String>) {
         } = n
         {
             if (name == "include" || name.ends_with(":include"))
-                && let Some((_, href)) = attrs.iter().find(|(k, _)| k == "href")
-                && !out.contains(href)
+                && let Some(href) = value_of(attrs, "href")
+                && !out.iter().any(|known| known == href)
             {
-                out.push(href.clone());
+                out.push(href.to_string());
             }
             collect_includes(children, out);
         }
@@ -653,9 +653,9 @@ fn collect_constructs(
                 _ => None,
             };
             if let Some(kind) = kind
-                && let Some((_, decl)) = attrs.iter().find(|(k, _)| k == "name")
+                && let Some(decl) = value_of(attrs, "name")
             {
-                let entry = out.entry((kind, decl.clone())).or_default();
+                let entry = out.entry((kind, decl.to_string())).or_default();
                 if !entry.iter().any(|s| s == slice) {
                     entry.push(slice.to_string());
                 }
@@ -663,4 +663,14 @@ fn collect_constructs(
             collect_constructs(children, slice, out);
         }
     }
+}
+
+fn value_of<'a>(attrs: &'a [jats_fmt::Attribute<'static>], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|a| a.name == name)
+        .and_then(|a| match &a.value {
+            jats_fmt::AttrValue::Text(value) => Some(&**value),
+            jats_fmt::AttrValue::Mixed(_) => None,
+        })
 }

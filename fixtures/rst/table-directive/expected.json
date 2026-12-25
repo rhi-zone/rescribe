@@ -1,7 +1,15 @@
 {
-  "description": "table directive becomes div with rst:directive prop (grid table body not parsed)",
+  "description": "The table directive gives the table in its body a caption; without a = separator there is no header",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "div", "props": { "rst:directive": "table" } }
+    { "path": "/0", "kind": "table" },
+    { "path": "/0/0", "kind": "caption" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "My Table Caption" } },
+    { "path": "/0/1", "kind": "table_row" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "A" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "B" } },
+    { "path": "/0/2", "kind": "table_row" },
+    { "path": "/0/2/0/0", "kind": "text", "props": { "content": "1" } },
+    { "path": "/0/2/1/0", "kind": "text", "props": { "content": "2" } }
   ]
 }

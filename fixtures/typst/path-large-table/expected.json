@@ -1,0 +1,9 @@
+{
+  "description": "A table of 1000 rows",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "table", "children_count": 1000, "props": { "columns": 3 } },
+    { "path": "/0/999", "kind": "table_row", "children_count": 3 },
+    { "path": "/0/999/2/0", "kind": "text", "props": { "content": "c999" } }
+  ]
+}

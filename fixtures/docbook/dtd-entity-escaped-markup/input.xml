@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article [
+  <!ENTITY tag "&lt;emphasis>x&lt;/emphasis>">
+  <!ENTITY twice "&amp;lt;">
+]>
+<article xmlns="http://docbook.org/ns/docbook">
+  <para>&tag; &twice;</para>
+</article>

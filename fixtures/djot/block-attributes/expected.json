@@ -1,8 +1,8 @@
 {
-  "description": "Block-level attributes precede a block; reader currently passes attributes through jotdown's attrs parameter",
+  "description": "Attributes on the line before a paragraph apply to it",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0", "kind": "paragraph", "props": { "id": "intro", "html:class": "highlight" } },
     { "path": "/0/0", "kind": "text", "props": { "content": "This paragraph has block attributes." } }
   ]
 }

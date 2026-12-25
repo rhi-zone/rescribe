@@ -1,0 +1,3 @@
+<gallery>
+File:A.png|One
+</gallery>

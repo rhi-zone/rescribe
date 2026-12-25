@@ -1,0 +1,2 @@
+table(prices). What things cost
+|Tea|1|

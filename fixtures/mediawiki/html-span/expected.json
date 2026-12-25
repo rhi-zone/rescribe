@@ -1,0 +1,8 @@
+{
+  "description": "Inline HTML element with attributes",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0/0","kind":"span","props":{"html:tag":"span","id":"i","classes":"c"}},
+    {"path":"/0/0/0","kind":"text","props":{"content":"x"}}
+  ]
+}

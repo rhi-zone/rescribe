@@ -1,0 +1,4 @@
+{
+  "description": "A table keeps its header",
+  "output_contains": ["| a | b |\n| --- | --- |\n| c | d |\n"]
+}

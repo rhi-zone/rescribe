@@ -1,8 +1,7 @@
 {
-  "description": "Multiline code block; content check omitted due to implementation-defined newline handling",
+  "description": "Code block: the line ends next to the tags are not content",
   "category": "happy",
   "assertions": [
-    { "path": "/", "kind": "document" },
-    { "path": "/0", "kind": "code_block" }
+    { "path": "/0", "kind": "code_block", "props": { "content": "hello world" } }
   ]
 }

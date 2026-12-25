@@ -1,0 +1,7 @@
+{DIV(class="x")}
+* a
+{CENTER()}
+b
+{CENTER}
+{DIV}
+{BOX()}c{BOX}

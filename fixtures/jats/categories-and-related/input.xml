@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front><article-meta><article-categories><subj-group><subject>Biology</subject><compound-subject><compound-subject-part>Cells</compound-subject-part><compound-subject-part>Growth</compound-subject-part></compound-subject></subj-group></article-categories><supplement>S1</supplement><product>A Book</product><self-uri xlink:href="https://example.org/a">HTML</self-uri><related-article related-article-type="companion" xlink:href="b">Part B</related-article><related-object>Data</related-object></article-meta></front>
+  <body><p>Body.</p></body>
+</article>

@@ -1,0 +1,4 @@
+<article>
+  <section xml:id='one'><title>One</title></section>
+  <section xml:id=two><title>Two</title></section>
+</article>

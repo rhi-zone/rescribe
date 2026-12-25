@@ -1,6 +1,7 @@
 {
   "description": "Large definition list does not cause parser failure",
+  "category": "pathological",
   "assertions": [
-    { "path": "/0", "kind": "definition_list" }
+    { "path": "/0", "kind": "definition_list", "children_count": 600 }
   ]
 }

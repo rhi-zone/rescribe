@@ -1,0 +1,1 @@
+[[https://example.com/big.jpg|{{https://example.com/small.jpg}}]]

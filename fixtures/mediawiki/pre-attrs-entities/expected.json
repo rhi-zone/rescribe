@@ -1,0 +1,7 @@
+{
+  "description": "<pre> decodes character references but no markup",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"code_block","props":{"content":"a <b> ''c''","html:attrs":"class=\"x\""}}
+  ]
+}

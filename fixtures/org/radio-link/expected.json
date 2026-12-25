@@ -1,0 +1,12 @@
+{
+  "description": "Text that repeats a radio target anywhere in the document is a link to it, whatever its case and spacing",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 6 },
+    { "path": "/0/0", "kind": "link", "props": { "url": "#big words", "org:link-form": "radio" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Big  words" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " and " } },
+    { "path": "/0/2", "kind": "emphasis" },
+    { "path": "/0/4", "kind": "span", "props": { "id": "big words", "org:radio-target": true } },
+    { "path": "/0/5", "kind": "text", "props": { "content": ", not bigwords." } }
+  ]
+}

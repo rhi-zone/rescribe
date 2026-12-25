@@ -1,0 +1,8 @@
+{
+  "description": "#AnchorName at the start of a line defines an anchor",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "span", "props": { "id": "MyAnchor" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " To here" } }
+  ]
+}

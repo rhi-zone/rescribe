@@ -3,15 +3,8 @@
 A fixture suite is complete when all items below are checked.
 See `fixtures/spec.md` for category definitions.
 
-**Coverage-completeness caveat (2026-07-28):** the checklist below is a hand-curated list of
-constructs, not yet verified against a spec-derived, machine-readable construct index. An
-audit of `fixtures/docbook/COVERAGE.md` and `fixtures/jats/COVERAGE.md` against authoritative
-element indexes found hundreds of element names enumerated nowhere, moving denominators
-mid-session purely from incidentally-noticed gaps -- a ratio over a hand-written list like this
-one is not a coverage measurement. See `docs/format-audit.md`'s "Construct Coverage (CC)"
-section for the full evidence; this format's `CC` status there is `U` (unverified) until a
-construct registry (in design, see `docs/adr/`) checks this list against the format's own
-spec.
+The head fields and outline attributes below are all those that the OPML 2.0 specification
+defines.
 
 OPML (Outline Processor Markup Language) version 2.0 is defined at
 http://dev.opml.org/spec2.html. An OPML document has a `<head>` with metadata and a
@@ -48,24 +41,28 @@ http://dev.opml.org/spec2.html. An OPML document has a `<head>` with metadata an
 - [x] type — `type-rss`
 - [x] type="rss" — `type-rss`
 - [x] type="atom" — `type-atom`
-- [x] type="link" — `type-link`
-- [ ] type="include" (reference to external OPML) — (missing; no cross-document resolution
-      is modeled or expected — this crate treats it as an ordinary outline with a `type`
-      attribute, same as any other `type` value)
+- [x] type="link", and its value in upper case — `type-link`, `type-link-uppercase`
+- [x] type="include" (reference to external OPML, not fetched) — `type-include`
 - [x] isComment — `is-comment`
 - [x] isBreakpoint — `is-breakpoint`
 - [x] created — `created-and-category`
 - [x] category — `created-and-category`
-- [ ] description — (missing; not in the OPML 2.0 core attribute set, would fall through
-      the generic `opml:attr:*` raw-preservation path like any unknown attribute — covered
-      in spirit by `unknown-outline-attribute`, not by a dedicated fixture)
-- [ ] language — (missing; same generic-raw-preservation note as `description` above)
+- [x] description — `subscription-attributes`
+- [x] language — `subscription-attributes`
 - [x] title (different from text) — `outline-all-attributes`
-- [ ] version (e.g. "RSS2" for an RSS outline) — (missing; same generic-raw-preservation
-      note as `description` above)
+- [x] version (e.g. "RSS2" for an RSS outline) — `subscription-attributes`
 - [x] url (general URL, distinct from xmlUrl) — `type-link`
 - [x] outline with no text attribute (spec-required but omittable) — `adv-outline-no-text`
 - [x] unknown/application-specific/namespace-prefixed attribute — `unknown-outline-attribute`
+
+## XML constructs
+
+- [x] character and entity references, CDATA, attribute whitespace — `character-references`
+- [x] comments, elements from other namespaces — `comment-and-foreign-element`
+- [x] entities declared in the document, reference to an undeclared one — `entity-declarations`
+- [x] encodings other than UTF-8 — unit tests in `crates/formats/opml-fmt/src/parse.rs`,
+      `batch.rs` and `emit.rs`, since a fixture's input has to be UTF-8
+- [x] document type declaration, processing instructions — `rare-doctype-and-pi`
 
 ## Nesting
 
@@ -79,8 +76,7 @@ http://dev.opml.org/spec2.html. An OPML document has a `<head>` with metadata an
 - [x] subscription list (xmlUrl present) — `with-url`
 - [x] item with both xmlUrl and htmlUrl — `rare-two-url-attrs`
 - [x] type="link" outline — `type-link`
-- [ ] type="include" outline (reference to external OPML) — (missing; see the "Outline
-      element attributes" note above)
+- [x] type="include" outline (reference to external OPML) — `type-include`
 - [x] outline with isComment="true" — `is-comment`
 
 ## Composition (integration)
@@ -100,9 +96,11 @@ http://dev.opml.org/spec2.html. An OPML document has a `<head>` with metadata an
 - [x] OPML 1.0 version attribute — `opml-1-0-version`
 - [x] unknown attributes on outline — `unknown-outline-attribute`
 - [x] unknown elements in head — `head-unknown-elements`
+- [x] element nested in a head field — `adv-nested-head-field`
+- [x] tag that isn't well-formed — `adv-malformed-tag`
 
 ## Pathological
 
 - [x] 1000 top-level items — `path-many-top-items`
 - [x] 100-level deep nesting — `path-deep-nesting`
-- [ ] item with very long text attribute — (missing)
+- [x] item with very long text attribute (>64 KB) — `path-long-text`

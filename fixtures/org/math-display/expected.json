@@ -1,0 +1,7 @@
+{
+  "description": "Display math fragments with both delimiters",
+  "assertions": [
+    { "path": "/0/0", "kind": "math_display", "props": { "math:source": "x^2" } },
+    { "path": "/0/2", "kind": "math_display", "props": { "math:source": "y" } }
+  ]
+}

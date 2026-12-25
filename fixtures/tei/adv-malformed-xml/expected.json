@@ -1,7 +1,9 @@
 {
-  "description": "unclosed <p> tag: parser recovers via mismatched-tag diagnostics without panicking",
+  "description": "an unclosed <p> is closed by the end tag of the element around it",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" }
+    { "path": "",     "kind": "document", "children_count": 1 },
+    { "path": "/0",   "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Unclosed paragraph" } }
   ]
 }

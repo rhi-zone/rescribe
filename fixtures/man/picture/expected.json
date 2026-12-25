@@ -1,0 +1,8 @@
+{
+  "description": "A pic(1) picture is kept verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".PS\nbox \"a\"\n.PE" } },
+    { "path": "/1", "kind": "paragraph" }
+  ]
+}

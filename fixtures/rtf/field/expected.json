@@ -1,0 +1,9 @@
+{
+  "description": "Fields without a cross-format meaning keep their instruction around their result",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Page " } },
+    { "path": "/0/1", "kind": "span", "props": { "rtf:field": "{\\*\\fldinst PAGE}" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "3" } }
+  ]
+}

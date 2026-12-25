@@ -1,0 +1,9 @@
+{
+  "description": "An unclosed {{ is text and does not swallow the rest",
+  "category": "adversarial",
+  "assertions": [
+    {"path":"","kind":"document","children_count":2},
+    {"path":"/0/0","kind":"text","props":{"content":"a {{b"}},
+    {"path":"/1/0","kind":"text","props":{"content":"c"}}
+  ]
+}

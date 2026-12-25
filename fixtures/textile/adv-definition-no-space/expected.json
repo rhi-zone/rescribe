@@ -1,0 +1,9 @@
+{
+  "description": "Without white space after them, ; and : are text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": ";Coffee" } }
+  ]
+}

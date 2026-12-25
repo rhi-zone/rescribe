@@ -1,0 +1,9 @@
+{
+  "description": "highlight is a span that names the function",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "span", "props": { "typst:call": "highlight" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "key" } }
+  ]
+}

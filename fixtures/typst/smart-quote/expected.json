@@ -1,0 +1,10 @@
+{
+  "description": "Unescaped quotes are marked as typographic quotes",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\"", "typst:smartquote": true } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "it", "typst:smartquote": null } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "'", "typst:smartquote": true } }
+  ]
+}

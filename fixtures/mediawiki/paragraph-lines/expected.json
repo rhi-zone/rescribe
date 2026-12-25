@@ -1,0 +1,10 @@
+{
+  "description": "A newline continues a paragraph and a blank line ends it",
+  "category": "happy",
+  "assertions": [
+    {"path":"","kind":"document","children_count":2},
+    {"path":"/0","kind":"paragraph","children_count":3},
+    {"path":"/0/1","kind":"soft_break"},
+    {"path":"/1/0","kind":"text","props":{"content":"three"}}
+  ]
+}

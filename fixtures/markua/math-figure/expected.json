@@ -1,0 +1,9 @@
+{
+  "description": "Code blocks in $ (latexmath) or @ (asciimath) are math",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1", "kind": "math_block", "props": { "math:source": "\\frac{a}{b}", "math:flavor": null } },
+    { "path": "/2", "kind": "math_block", "props": { "math:source": "a/b", "math:flavor": "asciimath" } },
+    { "path": "/3", "kind": "math_block", "props": { "math:source": "c" } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "the replacement text of an entity is parsed as markup (XML 1.0 section 4.4.2); the DOCTYPE that declares it is kept as metadata",
+  "metadata": { "docbook:prolog": "<!DOCTYPE article [\n  <!ENTITY product \"<emphasis>Widget</emphasis> 2\">\n]>\n" },
+  "assertions": [
+    { "path": "/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Buy " } },
+    { "path": "/0/0/1", "kind": "emphasis" },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Widget" } },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": " 2!" } }
+  ]
+}

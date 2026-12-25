@@ -1,0 +1,10 @@
+{
+  "description": "Other bullets: +, an indented *, and a number with a parenthesis; two blank lines separate the lists",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "list", "props": { "ordered": false, "org:bullet": "+" } },
+    { "path": "/1", "kind": "list", "props": { "ordered": false, "org:bullet": "*" } },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "star" } },
+    { "path": "/2", "kind": "list", "props": { "ordered": true, "org:bullet": ")" } }
+  ]
+}

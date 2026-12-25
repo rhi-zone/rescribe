@@ -1,0 +1,9 @@
+{
+  "description": "an <inline-formula> written as marked-up text rather than TeX or MathML keeps its markup, in a span",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0/1",   "kind": "span", "props": { "jats:tag": "inline-formula" }, "children_count": 3 },
+    { "path": "/0/0/1/0", "kind": "emphasis" },
+    { "path": "/0/0/1/2", "kind": "superscript" }
+  ]
+}

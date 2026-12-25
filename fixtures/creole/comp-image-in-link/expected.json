@@ -1,0 +1,8 @@
+{
+  "description": "An image as link description",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "page" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "image", "props": { "url": "pic.png", "alt": "A picture" } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "A link whose text is $ shows its URL without the scheme, or all of the URL of a link alias",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/1", "kind": "link", "props": { "url": "http://x.org/a" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "x.org/a" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "http://x.org/b" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "http://x.org/b" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Single marks inside a word are text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "snake_case_name 2*3*4" } }
+  ]
+}

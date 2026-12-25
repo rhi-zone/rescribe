@@ -1,0 +1,9 @@
+{
+  "description": "A dynamic block without #+END: is a paragraph",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "#+BEGIN: clocktable" } }
+  ]
+}

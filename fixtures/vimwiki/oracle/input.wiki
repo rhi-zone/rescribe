@@ -45,10 +45,9 @@ Inline code: `x = 42` and also {{{more code}}}.
 
 == Definition List ==
 
-; Term
-: The definition of the term.
-; Another Term
-: Another definition.
+Term:: The definition of the term.
+Another Term::
+:: Another definition.
 
 ----
 

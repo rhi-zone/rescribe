@@ -1,0 +1,9 @@
+{
+  "description": "One backslash leaves the outer marks of an unconstrained pair to match as constrained ones; two backslashes escape both",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "*a" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "* and **b**" } }
+  ]
+}

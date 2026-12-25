@@ -1,9 +1,9 @@
 {
-  "description": "<article-meta>/<contrib-group> has no dedicated semantic mapping — it is raw-preserved verbatim (contrib-group_raw) alongside a flattened contrib-group name summary, exercising the general <article-meta> front-matter fallback with no fidelity warning since the original XML round-trips",
+  "description": "the flat metadata of an author: the name in reading order as author, the whole text under the name of the element",
   "metadata": {
     "title": "Sample",
-    "contrib-group": "LovelaceAda",
-    "contrib-group_raw": "<contrib-group>\n        <contrib contrib-type=\"author\">\n          <name>\n            <surname>Lovelace</surname>\n            <given-names>Ada</given-names>\n          </name>\n        </contrib>\n      </contrib-group>"
+    "contrib-group": "Lovelace Ada",
+    "author": "Ada Lovelace"
   },
   "assertions": [
     { "path": "/0",   "kind": "div" },

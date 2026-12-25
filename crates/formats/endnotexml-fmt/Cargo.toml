@@ -22,8 +22,9 @@ write = ["writer-builder", "writer-streaming"]
 rescribe = ["dep:rescribe-core", "dep:rescribe-std"]
 
 [dependencies]
-quick-xml = { workspace = true }
 rescribe-format-api = { workspace = true }
+encoding_rs = "0.8"
+xml-entities = { workspace = true }
 rescribe-core = { workspace = true, optional = true }
 rescribe-std = { workspace = true, optional = true }
 

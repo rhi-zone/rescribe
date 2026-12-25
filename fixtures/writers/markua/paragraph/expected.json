@@ -1,0 +1,4 @@
+{
+  "description": "Text without markup is written as is",
+  "output_contains": ["Hello, world!"]
+}

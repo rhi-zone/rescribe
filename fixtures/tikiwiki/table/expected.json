@@ -1,8 +1,11 @@
 {
-  "description": "Table with double-pipe delimited rows",
+  "description": "Rows that are each enclosed in double pipes are tables of their own",
+  "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "table" },
-    { "path": "/0/0", "kind": "table_row" },
-    { "path": "/0/0/0", "kind": "table_cell" }
+    { "path": "/0", "kind": "table", "children_count": 1 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "Name" } },
+    { "path": "/1", "kind": "table", "children_count": 1 },
+    { "path": "/1/0/1/0", "kind": "text", "props": { "content": "30" } }
   ]
 }

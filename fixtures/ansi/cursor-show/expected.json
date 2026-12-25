@@ -1,0 +1,8 @@
+{
+  "description": "Show the cursor (DECTCEM set)",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "ansi:type": "cursor-show" } }
+  ]
+}

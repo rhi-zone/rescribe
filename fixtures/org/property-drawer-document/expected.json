@@ -1,0 +1,8 @@
+{
+  "description": "A property drawer at the start of the document holds properties of the document",
+  "metadata": { "org:prop:ID": "abc", "title": "T" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" }
+  ]
+}

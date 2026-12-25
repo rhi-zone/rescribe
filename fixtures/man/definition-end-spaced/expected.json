@@ -1,0 +1,8 @@
+{
+  "description": "Spaces may follow the control character of the line that ends .ig or .de",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "format": "man", "content": ".ig\nhidden\n. ." } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "shown" } }
+  ]
+}

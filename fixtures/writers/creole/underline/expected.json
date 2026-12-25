@@ -1,0 +1,4 @@
+{
+  "description": "Underline emits as __text__",
+  "output_contains": ["a__b__"]
+}

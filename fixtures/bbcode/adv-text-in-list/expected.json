@@ -1,0 +1,9 @@
+{
+  "description": "Text before the first list item gets an item",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

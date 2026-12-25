@@ -1,0 +1,9 @@
+{
+  "description": "A footnote group marked \\ftnalt is an endnote",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "footnote_ref", "props": { "rtf:endnote": true } },
+    { "path": "/0/1/0", "kind": "paragraph" },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "note" } }
+  ]
+}

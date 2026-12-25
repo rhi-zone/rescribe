@@ -1,7 +1,9 @@
 {
-  "description": "Unclosed {CODE} block still produces a code block node",
+  "description": "{CODE()} that is not closed is text",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "code_block" }
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "{CODE()}" } }
   ]
 }

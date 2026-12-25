@@ -1,0 +1,10 @@
+{
+  "description": "fixed case, and characters that aren't in Unicode",
+  "assertions": [
+    { "path": "/0/0/1", "kind": "span", "props": {"jats:tag": "fixed-case"} },
+    { "path": "/0/0/1/0", "kind": "text", "props": {"content": "pH"} },
+    { "path": "/0/0/3", "kind": "span", "props": {"jats:attr:description": "long s","jats:tag": "private-char"}, "children_count": 1 },
+    { "path": "/0/0/3/0", "kind": "span", "props": {"jats:attr:glyph-data": "g1","jats:tag": "glyph-ref"} },
+    { "path": "/0/0/4/0", "kind": "span", "props": {"id": "g1","jats:tag": "glyph-data"} }
+  ]
+}

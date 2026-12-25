@@ -1,8 +1,10 @@
 {
-  "description": "Attribute reference {greeting} is not expanded by the parser; it is emitted as literal text {greeting}. The attribute is stored in the document attributes but not substituted inline.",
-  "category": "rare",
+  "description": "A reference to a defined attribute is replaced by the attribute's value",
+  "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/0", "kind": "text", "props": { "content": "See {greeting} world." } }
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "text", "props": { "content": "Hello" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " world." } }
   ]
 }

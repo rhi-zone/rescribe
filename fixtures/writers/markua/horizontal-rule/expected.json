@@ -1,0 +1,4 @@
+{
+  "description": "A rule is written as spaced asterisks",
+  "output_contains": ["* * *"]
+}

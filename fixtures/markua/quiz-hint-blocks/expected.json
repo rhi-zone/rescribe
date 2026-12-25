@@ -1,0 +1,10 @@
+{
+  "description": "Lines starting with % are one hint, which holds blocks like a blockquote",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/1", "kind": "markua:quiz_item", "props": { "markua:kind": "hint" }, "children_count": 2 },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "Not the actual myth." } },
+    { "path": "/0/1/1/1", "kind": "emphasis" }
+  ]
+}

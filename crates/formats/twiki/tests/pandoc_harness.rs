@@ -1,7 +1,7 @@
-//! Pandoc oracle harness and no-panic smoke test for TWiki.
+//! Compares the text and block structure of a sample with pandoc's TWiki reader.
 
 use rescribe_format_api::{Emit, Parse};
-use twiki::TwikiDoc;
+use twiki::{Block, TwikiDoc};
 
 const SAMPLE: &str = r#"---+ Main Title
 
@@ -21,55 +21,58 @@ This is a paragraph with *bold* and _italic_ text.
 fn main() {}
 </verbatim>
 
----
-
 Visit [[https://example.com][Example Site]].
 "#;
 
-/// Ensure parsing arbitrary-ish content does not panic.
 #[test]
-fn parse_sample_no_panic() {
-    let (doc, _diags) = TwikiDoc::parse(SAMPLE.as_bytes());
-    assert!(!doc.blocks.is_empty(), "parsed doc should have blocks");
-    // Roundtrip
-    let emitted = String::from_utf8(doc.emit()).expect("twiki emit output is UTF-8");
-    let (doc2, _) = TwikiDoc::parse(emitted.as_bytes());
-    assert_eq!(
-        doc.blocks.len(),
-        doc2.blocks.len(),
-        "roundtrip block count mismatch"
-    );
+fn sample_round_trips() {
+    let (doc, diagnostics) = TwikiDoc::parse(SAMPLE.as_bytes());
+    assert!(diagnostics.is_empty());
+    let (again, _) = TwikiDoc::parse(&doc.emit());
+    assert_eq!(doc.strip_spans(), again.strip_spans());
 }
 
-/// Pandoc oracle test — compare our parse output against pandoc's.
-/// Requires `pandoc` on PATH; skipped in CI via `#[ignore]`.
+/// Requires `pandoc` on PATH.
 #[test]
 #[ignore]
-fn pandoc_oracle() {
-    use std::process::Command;
+fn blocks_match_pandoc() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
-    // Write sample to a temp file
-    let tmp = std::env::temp_dir().join("twiki_oracle_input.twiki");
-    std::fs::write(&tmp, SAMPLE).expect("write tmp");
+    let mut pandoc = Command::new("pandoc")
+        .args(["-f", "twiki", "-t", "native"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("pandoc on PATH");
+    pandoc
+        .stdin
+        .take()
+        .expect("piped")
+        .write_all(SAMPLE.as_bytes())
+        .expect("pandoc reads its input");
+    let output = pandoc.wait_with_output().expect("pandoc runs");
+    assert!(output.status.success());
+    let native = String::from_utf8(output.stdout).expect("pandoc writes UTF-8");
 
-    let output = Command::new("pandoc")
-        .args(["-f", "twiki", "-t", "json"])
-        .arg(&tmp)
-        .output()
-        .expect("pandoc should be available");
-
-    assert!(
-        output.status.success(),
-        "pandoc failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    // We don't do structural comparison yet — just confirm pandoc can parse it.
-    let json = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        json.contains("\"blocks\""),
-        "pandoc JSON should contain blocks"
-    );
-
-    let _ = std::fs::remove_file(&tmp);
+    // Each block of a native document is on a line that starts with `[ ` or `, `.
+    let theirs: Vec<&str> = native
+        .lines()
+        .filter_map(|line| line.strip_prefix("[ ").or_else(|| line.strip_prefix(", ")))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    let (doc, _) = TwikiDoc::parse(SAMPLE.as_bytes());
+    let ours: Vec<&str> = doc
+        .blocks
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph { .. } => "Para",
+            Block::Heading { .. } => "Header",
+            Block::List { .. } => "BulletList",
+            Block::Table { .. } => "Table",
+            Block::CodeBlock { .. } => "CodeBlock",
+            other => panic!("not in the sample: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ours, theirs);
 }

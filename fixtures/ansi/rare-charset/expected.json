@@ -1,0 +1,8 @@
+{
+  "description": "A character set designation is kept verbatim",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "ansi", "content": "\u001b(B" } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Two or more spaces on one side of the content align it to the other side",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0/0", "props": { "style:align": "right" } },
+    { "path": "/0/0/1", "props": { "style:align": "left" } },
+    { "path": "/0/0/2", "props": { "style:align": "center" } },
+    { "path": "/0/0/3", "props": { "style:align": null } }
+  ]
+}

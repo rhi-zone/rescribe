@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article [ <!ENTITY sp "<italic>E. coli</italic>"> ]>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <body>
+    <p>On &sp;.</p>
+  </body>
+</article>

@@ -1,0 +1,10 @@
+{
+  "description": "Other markers nest description lists",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "definition_list", "children_count": 4 },
+    { "path": "/0/1/0", "kind": "definition_list" },
+    { "path": "/0/1/0/0/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/2/0", "kind": "text", "props": { "content": "c" } }
+  ]
+}

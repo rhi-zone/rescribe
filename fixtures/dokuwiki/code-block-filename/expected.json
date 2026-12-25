@@ -1,0 +1,7 @@
+{
+  "description": "Code block with a language and a file name",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "php", "content": "<?php ?>", "dokuwiki:filename": "my file.php" } }
+  ]
+}

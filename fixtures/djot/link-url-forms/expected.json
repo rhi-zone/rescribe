@@ -1,0 +1,10 @@
+{
+  "description": "A URL can be split over lines and contain balanced parentheses",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://example.com?product_number=234234234234234234234234" } },
+    { "path": "/0/2", "kind": "link", "props": { "url": "b(c)d" } },
+    { "path": "/0/2/0", "kind": "strong" }
+  ]
+}

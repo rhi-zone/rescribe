@@ -1,0 +1,9 @@
+{
+  "description": "What is nested too deeply is kept as text",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "Before" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 1 },
+    { "path": "/1/0", "kind": "text" }
+  ]
+}

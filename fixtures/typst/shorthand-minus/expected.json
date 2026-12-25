@@ -1,0 +1,8 @@
+{
+  "description": "A hyphen before a digit is a minus sign",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "text", "props": { "content": "\u2212", "typst:shorthand": "-" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": "1" } }
+  ]
+}

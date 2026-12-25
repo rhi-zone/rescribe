@@ -1,0 +1,13 @@
+{
+  "description": "The first opener that gets closed wins; openers inside it are literal",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "strong" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "a _b" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " c_" } },
+    { "path": "/1/0", "kind": "link" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "a *b" } },
+    { "path": "/1/1", "kind": "text", "props": { "content": " c*" } }
+  ]
+}

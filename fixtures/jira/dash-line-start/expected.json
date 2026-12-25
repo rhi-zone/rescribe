@@ -1,0 +1,8 @@
+{
+  "description": "Two dashes at the start of a line are a dash, not a nested list",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\u2013" } }
+  ]
+}

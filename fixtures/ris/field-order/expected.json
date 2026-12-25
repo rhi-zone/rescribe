@@ -1,0 +1,12 @@
+{
+  "description": "Fields keep source order, and every repetition of a tag is kept",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:type": "JOUR" }, "children_count": 5 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "ris:field": "KW" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "title", "ris:field": "TI" } },
+    { "path": "/0/0/2", "kind": "bibliography_field", "props": { "field:role": "identifier", "ris:field": "SN" } },
+    { "path": "/0/0/3/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/0/4/0", "kind": "text", "props": { "content": "2" } }
+  ]
+}

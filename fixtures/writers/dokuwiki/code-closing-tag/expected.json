@@ -1,0 +1,4 @@
+{
+  "description": "Code containing </code> is written with the other tag",
+  "output_contains": ["  * <file>\na</code>b\n</file>"]
+}

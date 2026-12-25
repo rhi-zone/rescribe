@@ -1,9 +1,10 @@
 {
-  "description": "Bibliography list entry (- [[[id]]] text) is parsed as an unordered list; the triple-bracket anchor [[[id]]] is partially recognized (double-bracket [[id becomes an anchor node with a malformed id). No panic.",
-  "category": "rare",
+  "description": "A bibliography entry starts with an anchor in triple brackets",
+  "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "list", "props": { "ordered": false } },
-    { "path": "/0/0", "kind": "list_item" },
-    { "path": "/0/0/0", "kind": "paragraph" }
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "span", "props": { "id": "smith2020" } },
+    { "path": "/0/0/0/1", "kind": "text", "props": { "content": " Smith, J. 2020. A Title." } }
   ]
 }

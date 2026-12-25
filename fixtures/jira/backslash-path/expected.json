@@ -1,0 +1,8 @@
+{
+  "description": "Two backslashes are no line break if another one follows in the same word",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "\\\\server\\share" } }
+  ]
+}

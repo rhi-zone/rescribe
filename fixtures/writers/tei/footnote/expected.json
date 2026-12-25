@@ -1,0 +1,4 @@
+{
+  "description": "A footnote emits as <note>",
+  "output_contains": ["<note", "the note", "</note>"]
+}

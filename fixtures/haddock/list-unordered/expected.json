@@ -1,8 +1,10 @@
 {
-  "description": "Unordered list with * items produces unordered_list > list_item > text",
+  "description": "Lines starting with * are items of an unordered list",
+  "category": "happy",
   "assertions": [
-    { "path": "/0",       "kind": "unordered_list", "children_count": 3 },
-    { "path": "/0/0",     "kind": "list_item" },
-    { "path": "/0/0/0",   "kind": "text", "props": { "content": "alpha" } }
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 3 },
+    { "path": "/0/0", "kind": "list_item" },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "alpha" } }
   ]
 }

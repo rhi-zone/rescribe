@@ -1,0 +1,8 @@
+{
+  "description": "A display after .IP is separate from its text",
+  "category": "composition",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "code_block", "props": { "content": "a  b\n\nc" } }
+  ]
+}

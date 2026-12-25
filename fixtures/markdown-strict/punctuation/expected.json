@@ -1,0 +1,6 @@
+{
+  "description": "Quotes, hyphens and periods stay as written",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "\"a\" 'b' -- c --- d... e" } }
+  ]
+}

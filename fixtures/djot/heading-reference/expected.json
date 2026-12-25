@@ -1,0 +1,10 @@
+{
+  "description": "A heading implicitly defines a reference to itself",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/1", "kind": "link", "props": { "url": "#Epilogue" } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "#Epilogue" } },
+    { "path": "/1", "kind": "heading", "props": { "id": "Epilogue" } }
+  ]
+}

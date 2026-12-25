@@ -1,0 +1,9 @@
+{
+  "description": "A class or language may contain any characters up to its bracket; the block is still one",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "language": "c++", "content": "*p = 1; *q" } },
+    { "path": "/1", "kind": "paragraph", "children_count": 1 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

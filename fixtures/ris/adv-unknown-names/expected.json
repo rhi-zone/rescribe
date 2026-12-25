@@ -1,0 +1,9 @@
+{
+  "description": "An unknown reference type and an unknown tag are kept",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "props": { "ris:type": "XYZZY" }, "children_count": 1 },
+    { "path": "/0/0/0", "kind": "bibliography_field", "props": { "field:role": "misc", "ris:field": "Q9" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "v" } }
+  ]
+}

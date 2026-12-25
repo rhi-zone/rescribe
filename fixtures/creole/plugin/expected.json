@@ -1,0 +1,8 @@
+{
+  "description": "A plug-in (Creole Additions) keeps its body uninterpreted",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "creole", "content": "<<toc **depth**=\"2\">>" } }
+  ]
+}

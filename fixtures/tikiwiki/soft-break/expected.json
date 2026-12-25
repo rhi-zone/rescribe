@@ -1,0 +1,8 @@
+{
+  "description": "A line break in the source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "soft_break" }
+  ]
+}

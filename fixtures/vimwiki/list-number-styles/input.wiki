@@ -1,0 +1,5 @@
+a) lower
+  I) roman
+    1) paren
+      # hash
+        A) upper

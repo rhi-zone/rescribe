@@ -1,0 +1,7 @@
+{CODE(colors="php"
+ caption="x")}
+__init__
+{CODE}
+
+a {img src="a.png"
+ width="3"}

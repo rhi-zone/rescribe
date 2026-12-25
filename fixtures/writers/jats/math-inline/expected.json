@@ -1,0 +1,4 @@
+{
+  "description": "Inline math emits as <inline-formula> with <tex-math>",
+  "output_contains": ["<inline-formula><tex-math>x^2</tex-math></inline-formula>"]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Inline code right after other markup emits as the MONO plugin, as -+ needs a blank before it",
+  "output_contains": ["__{MONO()}printf{MONO}__"]
+}

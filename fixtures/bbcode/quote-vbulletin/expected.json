@@ -1,0 +1,8 @@
+{
+  "description": "vBulletin quote with a post number",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "bbcode:author": "Bob", "bbcode:attributes": "=Bob;123" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

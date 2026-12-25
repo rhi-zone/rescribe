@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record><ref-type name="Book">6</ref-type><contributors><secondary-authors><author>S</author></secondary-authors><tertiary-authors><author>E</author></tertiary-authors></contributors><titles><secondary-title>T</secondary-title></titles><pages>250</pages></record>
+    <record><ref-type name="Journal Article">17</ref-type><contributors><secondary-authors><author>E</author></secondary-authors></contributors><titles><secondary-title>J</secondary-title></titles><number>2</number></record>
+    <record><ref-type name="Conference Proceedings">10</ref-type><titles><secondary-title>N</secondary-title></titles><custom3>P</custom3><custom1>L</custom1></record>
+    <record><ref-type name="Case">7</ref-type><publisher>Court</publisher><number>12</number></record>
+    <record><ref-type name="Patent">25</ref-type><contributors><secondary-authors><author>O</author></secondary-authors></contributors><volume>1</volume><publisher>A</publisher></record>
+  </records>
+</xml>

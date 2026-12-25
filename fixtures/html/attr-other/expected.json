@@ -1,0 +1,9 @@
+{
+  "description": "Attributes without a property of their own are kept as html:attr:{name}",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0",   "kind": "paragraph", "props": { "html:attr:data-x": "1" } },
+    { "path": "/0/0", "kind": "link", "props": { "url": "u", "html:attr:rel": "nofollow" } },
+    { "path": "/0/2", "kind": "strong", "props": { "id": "k", "html:tag": "b" } }
+  ]
+}

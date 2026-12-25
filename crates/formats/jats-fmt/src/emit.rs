@@ -1,112 +1,30 @@
-//! JATS/XML emitter: converts a `JatsDoc` AST back to bytes using
-//! `quick_xml::Writer` (handles attribute/text escaping).
+//! The builder writer.
 
-use std::io::Cursor;
+use crate::ast::{JatsDoc, Node};
+use crate::events::TreeEvents;
+use crate::writer::Writer;
 
-use quick_xml::Writer as XmlWriter;
-use quick_xml::events::{
-    BytesCData, BytesDecl, BytesPI, BytesRef, BytesStart, BytesText, Event as XmlEvent,
-};
-
-use crate::ast::*;
-
-/// Emit a `JatsDoc` as XML bytes.
 pub(crate) fn emit(doc: &JatsDoc) -> Vec<u8> {
-    let mut writer = XmlWriter::new(Cursor::new(Vec::new()));
-
-    if let Some(decl) = &doc.xml_decl {
-        let _ = writer.write_event(XmlEvent::Decl(BytesDecl::new(
-            &decl.version,
-            decl.encoding.as_deref(),
-            decl.standalone.as_deref(),
-        )));
-    }
-
-    for node in &doc.nodes {
-        emit_node(&mut writer, node);
-    }
-
-    writer.into_inner().into_inner()
+    write(doc.to_events())
 }
 
-/// Emit a bare fragment (a slice of nodes with no surrounding document) as
-/// XML bytes. Useful for serializing a subtree in isolation — e.g. to
-/// capture a JATS-specific sub-structure (`<article-meta>` front-matter
-/// fields with no dedicated IR modeling) verbatim for raw preservation by a
-/// downstream consumer.
+/// Emit part of a document as XML.
 pub fn emit_fragment(nodes: &[Node]) -> Vec<u8> {
-    let mut writer = XmlWriter::new(Cursor::new(Vec::new()));
-    for node in nodes {
-        emit_node(&mut writer, node);
-    }
-    writer.into_inner().into_inner()
+    write(TreeEvents::of_nodes(nodes))
 }
 
-fn emit_node(writer: &mut XmlWriter<Cursor<Vec<u8>>>, node: &Node) {
-    match node {
-        Node::Element {
-            name,
-            attrs,
-            children,
-            ..
-        } => {
-            if children.is_empty() {
-                let mut start = BytesStart::new(name.as_str());
-                for (k, v) in attrs {
-                    start.push_attribute((k.as_str(), v.as_str()));
-                }
-                let _ = writer.write_event(XmlEvent::Empty(start));
-            } else {
-                let mut start = BytesStart::new(name.as_str());
-                for (k, v) in attrs {
-                    start.push_attribute((k.as_str(), v.as_str()));
-                }
-                let _ = writer.write_event(XmlEvent::Start(start));
-                for child in children {
-                    emit_node(writer, child);
-                }
-                let _ = writer.write_event(XmlEvent::End(quick_xml::events::BytesEnd::new(
-                    name.as_str(),
-                )));
-            }
-        }
-        Node::Text { content, .. } => {
-            let _ = writer.write_event(XmlEvent::Text(BytesText::new(content)));
-        }
-        Node::Cdata { content, .. } => {
-            let _ = writer.write_event(XmlEvent::CData(BytesCData::new(content)));
-        }
-        Node::Comment { content, .. } => {
-            let _ = writer.write_event(XmlEvent::Comment(quick_xml::events::BytesText::new(
-                content,
-            )));
-        }
-        Node::ProcessingInstruction { target, data, .. } => {
-            let content = if data.is_empty() {
-                target.clone()
-            } else {
-                format!("{target} {data}")
-            };
-            let _ = writer.write_event(XmlEvent::PI(BytesPI::new(content)));
-        }
-        Node::Doctype { content, .. } => {
-            let _ = writer.write_event(XmlEvent::DocType(quick_xml::events::BytesText::new(
-                content,
-            )));
-        }
-        Node::EntityRef { name, .. } => {
-            let _ = writer.write_event(XmlEvent::GeneralRef(BytesRef::new(name.as_str())));
-        }
-        Node::Raw { content, .. } => {
-            use std::io::Write;
-            let _ = writer.get_mut().write_all(content.as_bytes());
-        }
+fn write(events: TreeEvents<'_>) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    for event in events {
+        writer.write_event(event);
     }
+    writer.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{Attribute, Span, XmlDecl};
 
     #[test]
     fn emits_element_with_attrs_and_text() {
@@ -114,32 +32,23 @@ mod tests {
             xml_decl: Some(XmlDecl {
                 version: "1.0".into(),
                 encoding: Some("UTF-8".into()),
-                standalone: None,
+                ..XmlDecl::default()
             }),
             nodes: vec![Node::Element {
                 name: "p".into(),
-                attrs: vec![("role".into(), "note".into())],
+                attrs: vec![Attribute::new("role", "a \"note\"")],
                 children: vec![Node::Text {
                     content: "Hello & <world>".into(),
                     span: Span::NONE,
                 }],
+                self_closing: false,
                 span: Span::NONE,
             }],
         };
-
-        let bytes = emit(&doc);
-        let xml = String::from_utf8(bytes).unwrap();
-        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
-        assert!(xml.contains("<p role=\"note\">Hello &amp; &lt;world&gt;</p>"));
-    }
-
-    #[test]
-    fn roundtrips_through_parse() {
-        let input = br#"<?xml version="1.0"?><article><title>T</title><p>Body</p></article>"#;
-        let (doc, _) = crate::parse::parse(input);
-        let out = emit(&doc);
-        let (doc2, diags) = crate::parse::parse(&out);
-        assert!(diags.is_empty());
-        assert_eq!(doc.strip_spans(), doc2.strip_spans());
+        assert_eq!(
+            String::from_utf8(emit(&doc)).unwrap(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <p role=\"a &quot;note&quot;\">Hello &amp; &lt;world&gt;</p>"
+        );
     }
 }

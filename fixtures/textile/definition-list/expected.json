@@ -1,5 +1,5 @@
 {
-  "description": "Textile definition list: ;term :definition pairs mapped to definition_list/definition_term/definition_desc nodes",
+  "description": "Textile definition list: ; term, : definition pairs mapped to definition_list/definition_term/definition_desc nodes",
   "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "definition_list" },

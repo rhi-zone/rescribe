@@ -1,0 +1,10 @@
+{
+  "description": "Items with different bullets at the same indentation are one list",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 1 },
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 3 },
+    { "path": "/0/1", "kind": "list_item", "props": { "org:bullet": "*" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/0/2", "kind": "list_item", "props": { "org:bullet": "+" } }
+  ]
+}

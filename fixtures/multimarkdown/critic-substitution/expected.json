@@ -1,0 +1,8 @@
+{
+  "description": "CriticMarkup is not modeled; its delimiters are text and make no strikethrough or subscript",
+  "category": "rare",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":1},
+    {"path":"/0/0","kind":"text","props":{"content":"{~~old~>new~~}"}}
+  ]
+}

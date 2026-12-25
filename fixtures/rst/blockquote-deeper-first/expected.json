@@ -1,0 +1,13 @@
+{
+  "description": "The least indented line of a block sets its indentation, so a deeper first paragraph is a nested quote",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "blockquote", "children_count": 2 },
+    { "path": "/1/0", "kind": "blockquote", "children_count": 1 },
+    { "path": "/1/0/0/0", "kind": "text", "props": { "content": "This paragraph belongs to a second-level block quote." } },
+    { "path": "/1/1", "kind": "paragraph" },
+    { "path": "/1/1/0", "kind": "text", "props": { "content": "This paragraph belongs to a first-level block quote." } }
+  ]
+}

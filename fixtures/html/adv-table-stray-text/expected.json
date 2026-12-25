@@ -1,0 +1,8 @@
+{
+  "description": "text directly in a table is placed before the table (foster parenting)",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "text", "props": { "content": "stray" } },
+    { "path": "/1", "kind": "table" }
+  ]
+}

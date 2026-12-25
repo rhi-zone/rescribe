@@ -30,10 +30,20 @@ DokuWiki syntax reference: https://www.dokuwiki.org/wiki:syntax
 - [x] code block (`<code>`) — `code-block`
 - [x] blockquote (`>`) — `rare-blockquote`
 - [x] file block (`<file>`) — `file-block`
-- [x] HTML block (`<html>`) — `rare-html-block`
-- [x] PHP block (`<php>`) — `rare-php-block`
+- [x] inline HTML (`<html>`), from a plugin — `rare-html-block`
+- [x] inline PHP (`<php>`), from a plugin — `rare-php-block`
 - [x] table — `table`
-- [x] definition list (`;` / `:`) — `definition-list`
+- [x] indented code block — `preformatted`
+- [x] raw block (`<HTML>`, `<PHP>`), from a plugin — `raw-html-block`
+- [x] nested blockquote (`>>`) — `blockquote-nested`
+- [x] table column spans (`||`) — `table-colspan`
+- [x] table row spans (`:::`) — `table-rowspan`
+- [x] row span refused under the table head — `table-rowspan-head`
+- [x] separator at the row end — `table-row-end`
+- [x] table cell alignment — `table-align`
+- [x] table header cells in a column — `table-header-column`
+- [x] feed aggregation (`{{rss>}}`) — `rss`
+- [x] control macros (`~~NOTOC~~`, `~~NOCACHE~~`) — `macro`
 
 ## Inline constructs
 
@@ -47,8 +57,19 @@ DokuWiki syntax reference: https://www.dokuwiki.org/wiki:syntax
 - [x] link (internal `[[page]]` / external `[[url|text]]`) — `link`
 - [x] image (`{{image.png}}`) — `rare-image`
 - [x] footnote (`((footnote text))`) — `footnote`
+- [x] lists, tables, quotes, rules and indented code in a footnote — `footnote-blocks`
 - [x] forced line break (`\\`) — `line-break`
 - [x] nowiki / literal (`%%...%%`) — `nowiki`
+- [x] nowiki tag (`<nowiki>`) — `nowiki-tag`
+- [x] monospace holding other formats — `code-inline-nested`
+- [x] link without label, interwiki link, section link — `link-unlabeled`
+- [x] link label with literal markup — `link-label-literal`
+- [x] image as link label — `link-image`
+- [x] bare URL — `link-bare`
+- [x] email link — `link-email`
+- [x] Windows share — `link-windows-share`
+- [x] typographic entities — `entities`
+- [x] smileys — `smiley`
 
 ## Properties
 
@@ -56,6 +77,9 @@ DokuWiki syntax reference: https://www.dokuwiki.org/wiki:syntax
 - [x] link display text — `link-display-text`
 - [x] image alt text — `image-alt`
 - [x] code block language (`<code lang>`) — `code-block-lang`
+- [x] code block file name — `code-block-filename`, `code-block-no-language`
+- [x] code block options — `code-block-options`
+- [x] image size and alignment — `image-size-align`
 
 ## Composition (integration)
 
@@ -65,6 +89,7 @@ DokuWiki syntax reference: https://www.dokuwiki.org/wiki:syntax
 - [x] blockquote with inline markup — `int-blockquote-inline`
 - [x] multiple paragraphs with mixed inline — `int-mixed-paragraphs`
 - [x] asterisk-bullet list immediately followed by a differently-marked (dash) list — `int-mixed-list-markers`
+- [x] code block in a list item — `int-code-in-list`
 
 ## Adversarial
 
@@ -73,10 +98,15 @@ DokuWiki syntax reference: https://www.dokuwiki.org/wiki:syntax
 - [x] unclosed `<code>` block — `adv-unclosed-code`
 - [x] unclosed footnote `((` — `adv-unclosed-footnote`
 - [x] nested tables (not supported; parser must not crash) — `adv-nested-tables`
+- [x] crossed formats — `adv-crossed-formats`
+- [x] footnote closer inside a list item — `footnote-list-hides-closer`
+- [x] headline markup after a code block — `adv-headline-after-code`
+- [x] spaces inside delimiters — `adv-spaced-delimiters`
+- [x] literal markup in a heading — `path-heading-inline`
+- [x] definition list markers, which are text — `definition-list`
 
 ## Pathological
 
 - [x] deeply nested lists (5+ levels) — `path-deep-nested-lists`
 - [x] very wide table (20+ columns) — `path-wide-table`
-- [x] heading containing inline markup — `path-heading-inline`
 - [x] paragraph with many consecutive inline spans — `path-many-inline-spans`

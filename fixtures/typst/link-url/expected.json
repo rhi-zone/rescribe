@@ -1,0 +1,8 @@
+{
+  "description": "A link keeps its URL and its formatted body",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "children_count": 2, "props": { "url": "https://example.com/a?b=c#d" } },
+    { "path": "/0/0/1", "kind": "strong" }
+  ]
+}

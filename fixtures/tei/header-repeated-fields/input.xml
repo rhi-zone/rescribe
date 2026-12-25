@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt>
+        <title>Main</title>
+        <title type="sub">Sub</title>
+        <respStmt><resp>encoding</resp></respStmt>
+        <respStmt><resp>proofreading</resp></respStmt>
+      </titleStmt>
+      <publicationStmt>
+        <publisher>A</publisher>
+        <publisher>B</publisher>
+        <idno type="DOI">1</idno>
+        <idno type="ISBN">2</idno>
+      </publicationStmt>
+    </fileDesc>
+  </teiHeader>
+  <text><body><p>Body text.</p></body></text>
+</TEI>

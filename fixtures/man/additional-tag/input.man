@@ -1,0 +1,5 @@
+.TP
+\-a
+.TQ
+\-\-all
+Show all.

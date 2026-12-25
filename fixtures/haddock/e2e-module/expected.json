@@ -1,0 +1,18 @@
+{
+  "description": "Description of a module that uses most kinds of blocks",
+  "category": "e2e",
+  "assertions": [
+    { "path": "", "children_count": 8 },
+    { "path": "/0/1", "kind": "code", "props": { "haddock:module": "Data.Map" } },
+    { "path": "/1", "kind": "heading", "children_count": 2 },
+    { "path": "/1/1", "kind": "span", "props": { "id": "usage" } },
+    { "path": "/3", "kind": "list", "children_count": 2 },
+    { "path": "/3/0/1", "kind": "code_block", "props": { "haddock:expression": "size empty", "haddock:result": "0" } },
+    { "path": "/4", "kind": "code_block", "props": { "content": "union a b" } },
+    { "path": "/5", "kind": "code_block", "props": { "haddock:block": "property" } },
+    { "path": "/6", "kind": "definition_list" },
+    { "path": "/6/0/0", "kind": "emphasis" },
+    { "path": "/6/1/0/1", "kind": "link", "props": { "url": "https://example.com" } },
+    { "path": "/7", "kind": "property", "props": { "key": "since" } }
+  ]
+}

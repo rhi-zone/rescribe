@@ -1,7 +1,13 @@
 {
-  "description": "Superscript via ^text^ syntax",
+  "description": "^text^ is superscript; inside a word it needs braced delimiters",
+  "category": "happy",
   "assertions": [
     { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "superscript" }
+    { "path": "/0/0", "kind": "text", "props": { "content": "E = mc" } },
+    { "path": "/0/1", "kind": "superscript" },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "2" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": " and " } },
+    { "path": "/0/3", "kind": "superscript" },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "high" } }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "description": "Plugins that are never closed are text, and don't affect what follows, however many they are",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/1/0", "kind": "text", "props": { "content": "__x__" } },
+    { "path": "/2/0", "kind": "superscript" }
+  ]
+}

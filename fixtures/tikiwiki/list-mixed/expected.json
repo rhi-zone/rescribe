@@ -1,0 +1,8 @@
+{
+  "description": "A numbered list in a bulleted one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "props": { "ordered": false }, "children_count": 2 },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": true } }
+  ]
+}

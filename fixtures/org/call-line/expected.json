@@ -1,0 +1,8 @@
+{
+  "description": "A Babel call on a line of its own is an element, not metadata",
+  "metadata": { "call": null },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "raw_block", "props": { "format": "org", "content": "#+CALL: f(x=1)" } }
+  ]
+}

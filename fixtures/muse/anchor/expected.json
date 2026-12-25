@@ -1,3 +1,11 @@
-{ "description": "Named anchor inline", "category": "happy", "assertions": [
-  { "path": "/0", "kind": "paragraph" }
-]}
+{
+  "description": "Anchor at the start of a line; <anchor> is not a Muse tag",
+  "category": "happy",
+  "assertions": [
+    { "path": "/1", "kind": "paragraph" },
+    { "path": "/1/0", "kind": "span", "props": { "id": "intro" } },
+    { "path": "/1/1", "kind": "text", "props": { "content": "This is the section." } },
+    { "path": "/2", "kind": "paragraph" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "<anchor intro> is text." } }
+  ]
+}

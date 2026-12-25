@@ -1,0 +1,8 @@
+{
+  "description": "Line break with %%%",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "line_break" }
+  ]
+}

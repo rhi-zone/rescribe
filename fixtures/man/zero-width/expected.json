@@ -1,0 +1,8 @@
+{
+  "description": "\\& prints nothing, but keeps a leading period from starting a control line",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": ".profile" } }
+  ]
+}

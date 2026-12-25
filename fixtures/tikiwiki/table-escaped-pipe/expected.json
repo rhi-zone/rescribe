@@ -1,0 +1,9 @@
+{
+  "description": "In a table, a backslash makes a pipe text, and two stand for one",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "children_count": 3 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a|b" } },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "c\\" } }
+  ]
+}

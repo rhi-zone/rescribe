@@ -1,0 +1,11 @@
+{
+  "description": "A list item in a footnote runs to the line end, so )) in it is text and the next one ends the footnote",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "footnote_def", "children_count": 3 },
+    { "path": "/0/0/1/0/0/0", "kind": "text", "props": { "content": "one)) two" } },
+    { "path": "/0/0/2/0", "kind": "text", "props": { "content": "end" } },
+    { "path": "/0/1", "kind": "text", "props": { "content": " after" } }
+  ]
+}

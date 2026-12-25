@@ -4,7 +4,7 @@ use haddock_fmt::{build, parse};
 const SMALL: &str = r#"
 = Hello World
 
-This is a /short/ paragraph with @inline code@ and a "link"<https://example.com>.
+This is a /short/ paragraph with @inline code@ and a [link](https://example.com).
 
 * Item one
 * Item two
@@ -19,7 +19,7 @@ const MEDIUM: &str = r#"
 = Introduction
 
 This document tests the Haddock parser with a medium-sized input containing many constructs.
-It includes __bold__, /italic/, @code@, and "hyperlinks"<https://example.com>.
+It includes __bold__, /italic/, @code@, and [hyperlinks](https://example.com).
 
 == Lists
 
@@ -61,9 +61,8 @@ Ordered list:
 == Properties
 
 @since 4.2.0
-@deprecated Use newFunc instead
-@param x The input value
-@returns The computed result
+
+prop> a + b == b + a
 
 == Emphasis Examples
 
@@ -72,7 +71,7 @@ and 'identifier' reference and "Data.Map" module reference.
 
 == Links
 
-"Click here"<https://example.com> for more.
+[Click here](https://example.com) for more.
 
 <https://bare-url.example.com>
 

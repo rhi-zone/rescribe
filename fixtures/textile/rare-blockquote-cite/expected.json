@@ -1,0 +1,8 @@
+{
+  "description": "Block quotation with a source URL: bq.:url",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "textile:cite-url": "http://x.org/" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "Quoted." } }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "DIV, CENTER and BOX contain blocks",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "tikiwiki:container": "DIV" } },
+    { "path": "/0/0", "kind": "list" },
+    { "path": "/0/1", "kind": "div", "props": { "style:align": "center" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "b" } },
+    { "path": "/1", "kind": "div", "props": { "tikiwiki:container": "BOX" } }
+  ]
+}

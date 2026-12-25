@@ -1,0 +1,9 @@
+{
+  "description": "Leaving the alternate screen restores the rendition from before entering it",
+  "category": "rare",
+  "assertions": [
+    { "path": "/1/0", "kind": "text", "props": { "content": "a" } },
+    { "path": "/1/2", "kind": "strong" },
+    { "path": "/1/2/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

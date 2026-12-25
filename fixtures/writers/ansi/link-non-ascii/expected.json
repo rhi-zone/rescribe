@@ -1,0 +1,4 @@
+{
+  "description": "A URL is percent-encoded to printable ASCII",
+  "output_contains": ["\u001b]8;;http://a/%C3%A9\u0007x"]
+}

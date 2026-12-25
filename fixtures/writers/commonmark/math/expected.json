@@ -1,0 +1,4 @@
+{
+  "description": "Math keeps its source",
+  "output_contains": ["$x_1$"]
+}

@@ -6,14 +6,12 @@
 //! parses back, and asserts structural equality (after strip_spans).
 //!
 //! Direction: arbitrary_djot_ast → emit → parse → assert equality
-//!
-//! This is the definitive test per CLAUDE.md: starts from the format crate's
-//! own Ast type (not the IR). Covers the full surface area of what Djot can
-//! express, regardless of IR modeling completeness.
 
-use djot_fmt::{Alignment, Block, DjotDoc, Inline, TableCell, TableRow};
+use djot_fmt::{
+    Alignment, Block, DjotDoc, Emit as _, Fence, Inline, ListItem, TableCell, TableRow,
+    ThematicMarker,
+};
 use libfuzzer_sys::fuzz_target;
-use rescribe_format_api::{Emit as _, Parse as _};
 
 // ── Helpers to build a well-formed DjotDoc from raw bytes ─────────────────────
 
@@ -84,21 +82,25 @@ impl<'a> Gen<'a> {
             },
             2 => Inline::Emphasis {
                 inlines: self.inlines(depth + 1, 1),
+                braced: false,
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
             3 => Inline::Strong {
                 inlines: self.inlines(depth + 1, 1),
+                braced: false,
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
             4 => Inline::Subscript {
                 inlines: self.inlines(depth + 1, 1),
+                braced: false,
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
             _ => Inline::Superscript {
                 inlines: self.inlines(depth + 1, 1),
+                braced: false,
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
@@ -114,8 +116,7 @@ impl<'a> Gen<'a> {
         }
         let count = (self.byte() as usize % 3) + min;
         let raw: Vec<Inline> = (0..count).map(|_| self.inline(depth)).collect();
-        // Merge adjacent Text nodes — roundtrip collapses them: [Text "a", Text "b"] → [Text "ab"]
-        merge_text(raw)
+        separate(raw)
     }
 
     fn block(&mut self, depth: u8) -> Block {
@@ -139,13 +140,7 @@ impl<'a> Gen<'a> {
             2 => {
                 let n = (self.byte() as usize % 3) + 1;
                 // Tight lists must have exactly 1 block per item (no blank lines possible).
-                let items = (0..n)
-                    .map(|_| djot_fmt::ListItem {
-                        blocks: vec![self.block(depth + 1)],
-                        checked: None,
-                        span: djot_fmt::Span::NONE,
-                    })
-                    .collect();
+                let items = (0..n).map(|_| self.item(depth + 1)).collect();
                 Block::List {
                     kind: djot_fmt::ListKind::Bullet(djot_fmt::BulletStyle::Dash),
                     items,
@@ -157,6 +152,7 @@ impl<'a> Gen<'a> {
             3 => Block::CodeBlock {
                 language: Some(safe_text(self.bytes(2))),
                 content: format!("{}\n", safe_text(self.bytes(4))),
+                fence: Fence::default(),
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
@@ -166,19 +162,14 @@ impl<'a> Gen<'a> {
                 span: djot_fmt::Span::NONE,
             },
             5 => Block::ThematicBreak {
+                marker: ThematicMarker::default(),
                 attr: Default::default(),
                 span: djot_fmt::Span::NONE,
             },
             6 => {
                 // Ordered list (tight: 1 block per item)
                 let n = (self.byte() as usize % 3) + 1;
-                let items = (0..n)
-                    .map(|_| djot_fmt::ListItem {
-                        blocks: vec![self.block(depth + 1)],
-                        checked: None,
-                        span: djot_fmt::Span::NONE,
-                    })
-                    .collect();
+                let items = (0..n).map(|_| self.item(depth + 1)).collect();
                 Block::List {
                     kind: djot_fmt::ListKind::Ordered {
                         style: djot_fmt::OrderedStyle::Decimal,
@@ -197,6 +188,17 @@ impl<'a> Gen<'a> {
                 span: djot_fmt::Span::NONE,
             },
             _ => self.table(),
+        }
+    }
+
+    fn item(&mut self, depth: u8) -> ListItem {
+        ListItem {
+            blocks: vec![self.block(depth)],
+            checked: None,
+            number: None,
+            blank_before: false,
+            blank_lines: vec![],
+            span: djot_fmt::Span::NONE,
         }
     }
 
@@ -229,7 +231,7 @@ impl<'a> Gen<'a> {
             .collect();
         let mut rows: Vec<TableRow> = vec![TableRow {
             cells: header_cells,
-            is_header: true,
+            separator: Some(vec![Alignment::Default; cols]),
             span: djot_fmt::Span::NONE,
         }];
 
@@ -247,14 +249,16 @@ impl<'a> Gen<'a> {
                 .collect();
             rows.push(TableRow {
                 cells,
-                is_header: false,
+                separator: None,
                 span: djot_fmt::Span::NONE,
             });
         }
 
         Block::Table {
             caption,
+            alignments: vec![],
             rows,
+            attr: Default::default(),
             span: djot_fmt::Span::NONE,
         }
     }
@@ -276,7 +280,9 @@ impl<'a> Gen<'a> {
     }
 }
 
-fn merge_text(inlines: Vec<Inline>) -> Vec<Inline> {
+/// Merge adjacent texts, and put text between adjacent verbatims, which would
+/// otherwise be written with an empty attribute specifier between them.
+fn separate(inlines: Vec<Inline>) -> Vec<Inline> {
     let mut out: Vec<Inline> = Vec::new();
     for inline in inlines {
         match inline {
@@ -290,7 +296,17 @@ fn merge_text(inlines: Vec<Inline>) -> Vec<Inline> {
                     });
                 }
             }
-            other => out.push(other),
+            other => {
+                if matches!(other, Inline::Verbatim { .. })
+                    && matches!(out.last(), Some(Inline::Verbatim { .. }))
+                {
+                    out.push(Inline::Text {
+                        content: "x".to_string(),
+                        span: djot_fmt::Span::NONE,
+                    });
+                }
+                out.push(other);
+            }
         }
     }
     out
@@ -310,17 +326,13 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let blocks = (0..block_count).map(|_| g.block(0)).collect();
-    let doc = DjotDoc {
-        blocks,
-        footnotes: vec![],
-        link_defs: vec![],
-    };
+    let doc = DjotDoc { blocks };
 
     // Emit — must not panic.
-    let emitted = doc.emit();
+    let emitted = String::from_utf8(doc.emit()).expect("output is UTF-8");
 
     // Parse back — must not panic.
-    let (doc2, _diags) = DjotDoc::parse(&emitted);
+    let (doc2, _diags) = djot_fmt::parse_str(&emitted);
 
     // Structural equality after strip_spans.
     // parse(emit(doc)).strip_spans() == doc.strip_spans()

@@ -1,0 +1,8 @@
+{
+  "description": "Other plugins are kept as they are",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "raw_inline", "props": { "format": "tikiwiki", "content": "{toc maxdepth=\"2\"}" } },
+    { "path": "/0/3", "kind": "raw_inline", "props": { "content": "{X(b=\"c\")}d{X}" } }
+  ]
+}

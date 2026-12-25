@@ -1,6 +1,10 @@
 {
-  "description": "#+BEGIN_VERSE...#+END_VERSE produces a code_block preserving line structure",
+  "description": "Verse contents are Org objects with every line break kept",
   "assertions": [
-    { "path": "/0", "kind": "code_block", "props": { "content": "line one\nline two" } }
+    { "path": "/0", "kind": "div", "props": { "org:block": "verse" }, "children_count": 1 },
+    { "path": "/0/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "line one" } },
+    { "path": "/0/0/1", "kind": "line_break" },
+    { "path": "/0/0/2", "kind": "text", "props": { "content": "line two" } }
   ]
 }

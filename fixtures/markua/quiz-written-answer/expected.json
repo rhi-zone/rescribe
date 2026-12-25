@@ -1,0 +1,12 @@
+{
+  "description": "With words, lines or pages on the question, the ! lines are one answer of blocks; otherwise each is an answer",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 5 },
+    { "path": "/0/0", "kind": "markua:quiz_item", "props": { "markua:attributes": "lines: 10" } },
+    { "path": "/0/1", "kind": "markua:quiz_answer", "children_count": 2 },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "With blank lines." } },
+    { "path": "/0/3", "kind": "markua:quiz_answer", "props": { "content": "red" } },
+    { "path": "/0/4", "kind": "markua:quiz_answer", "props": { "content": "blue" } }
+  ]
+}

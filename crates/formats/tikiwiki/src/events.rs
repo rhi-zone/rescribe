@@ -1,43 +1,89 @@
-//! Streaming event iterator over a parsed `TikiwikiDoc`.
+//! Events, and the pull parser: an iterator that reads the input as it is
+//! advanced.
 
 use std::borrow::Cow;
 
-use crate::ast::*;
+use crate::ast::{ContainerKind, Fold, HeadingNumbering, Params, RowDelimiter};
+#[cfg(feature = "reader-streaming")]
+pub use iter::{EventIter, events};
 
-/// A streaming event from a TikiWiki document.
-#[derive(Debug, PartialEq)]
-pub enum Event<'a> {
-    // ── Block events ──────────────────────────────────────────────────────────
+/// Declares [`Event`] and `into_owned`, given for each variant which fields
+/// may borrow from the input.
+macro_rules! events {
+    ($(
+        $(#[$meta:meta])*
+        $name:ident
+        $( ( $text:ident ) )?
+        $( { $( $field:ident : $ty:ty $(= $own:ident)? ),* $(,)? } )?
+    ),* $(,)?) => {
+        /// A parsing event. The variants mirror [`Block`](crate::Block) and
+        /// [`Inline`](crate::Inline), where the fields are described. Text
+        /// borrows from the input unless it contains escapes.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Event<'a> {
+            $(
+                $(#[$meta])*
+                $name
+                $( ( events!(@cow $text 'a) ) )?
+                $( { $( $field: $ty ),* } )?,
+            )*
+        }
+
+        impl Event<'_> {
+            pub fn into_owned(self) -> OwnedEvent {
+                match self {
+                    $(
+                        Event::$name $( ($text) )? $( { $( $field ),* } )? =>
+                            Event::$name
+                            $( (Cow::Owned($text.into_owned())) )?
+                            $( { $( $field: events!(@own $field $($own)?) ),* } )?,
+                    )*
+                }
+            }
+        }
+    };
+    (@cow $text:ident $a:lifetime) => { Cow<$a, str> };
+    (@own $field:ident) => { $field };
+    (@own $field:ident cow) => { Cow::Owned($field.into_owned()) };
+    (@own $field:ident opt) => { $field.map(|s| Cow::Owned(s.into_owned())) };
+}
+
+events! {
     StartParagraph,
     EndParagraph,
-    StartHeading {
-        level: u8,
-    },
+    StartHeading { level: u8, fold: Option<Fold>, numbering: HeadingNumbering },
     EndHeading,
-    StartBlockquote,
+    StartTitleBar,
+    EndTitleBar,
+    CodeBlock { params: Params, content: Cow<'a, str> = cow },
+    Preformatted { wiki: bool, content: Cow<'a, str> = cow },
+    StartBlockquote { params: Params },
     EndBlockquote,
-    StartList {
-        ordered: bool,
-    },
+    StartContainer { kind: ContainerKind, params: Params },
+    EndContainer,
+    StartList { ordered: bool },
     EndList,
-    StartListItem,
+    StartListItem { implicit: bool, fold: Option<Fold> },
     EndListItem,
-    CodeBlock {
-        language: Option<String>,
-        content: Cow<'a, str>,
-    },
-    HorizontalRule,
+    StartDefinitionList,
+    EndDefinitionList,
+    StartDefinitionItem,
+    EndDefinitionItem,
+    StartDefinitionTerm,
+    EndDefinitionTerm,
+    StartDefinitionDesc,
+    EndDefinitionDesc,
     StartTable,
     EndTable,
-    StartTableRow {
-        is_header: bool,
-    },
+    StartTableRow { delimiter: RowDelimiter },
     EndTableRow,
     StartTableCell,
     EndTableCell,
+    HorizontalRule { width: usize },
+    PageBreak,
 
-    // ── Inline events ─────────────────────────────────────────────────────────
-    Text(Cow<'a, str>),
+    Text(text),
+    SoftBreak,
     LineBreak,
     StartBold,
     EndBold,
@@ -51,316 +97,168 @@ pub enum Event<'a> {
     EndSuperscript,
     StartSubscript,
     EndSubscript,
-    InlineCode(Cow<'a, str>),
-    Nowiki(Cow<'a, str>),
-    StartLink {
-        url: String,
-    },
+    StartBox,
+    EndBox,
+    StartCenter,
+    EndCenter,
+    StartColor { foreground: Cow<'a, str> = cow, background: Option<Cow<'a, str>> = opt },
+    EndColor,
+    InlineCode(text),
+    /// A link without a label has no events between start and end.
+    StartLink { url: Cow<'a, str> = cow, relation: Option<Cow<'a, str>> = opt },
     EndLink,
+    /// A link without a label has no events between start and end.
     StartWikiLink {
-        page: String,
+        page: Cow<'a, str> = cow,
+        anchor: Option<Cow<'a, str>> = opt,
+        relation: Option<Cow<'a, str>> = opt,
     },
     EndWikiLink,
-    InlineImage {
-        url: String,
-        alt: String,
+    InlineImage { url: String, alt: String, params: Params },
+    Nowiki(text),
+    InlinePreformatted { wiki: bool, content: Cow<'a, str> = cow },
+    Comment { html: bool, content: Cow<'a, str> = cow },
+    CharRef { source: Cow<'a, str> = cow, ch: char },
+    Plugin {
+        name: Cow<'a, str> = cow,
+        args: Cow<'a, str> = cow,
+        body: Option<Cow<'a, str>> = opt,
     },
 }
 
-/// Backwards-compatible alias for batch mode (all text is owned).
+/// An event that owns its text.
 pub type OwnedEvent = Event<'static>;
 
-impl<'a> Event<'a> {
-    /// Convert to an owned event.
-    pub fn into_owned(self) -> OwnedEvent {
-        match self {
-            Event::Text(cow) => Event::Text(Cow::Owned(cow.into_owned())),
-            Event::InlineCode(cow) => Event::InlineCode(Cow::Owned(cow.into_owned())),
-            Event::Nowiki(cow) => Event::Nowiki(Cow::Owned(cow.into_owned())),
-            Event::CodeBlock { language, content } => Event::CodeBlock {
-                language,
-                content: Cow::Owned(content.into_owned()),
-            },
-            Event::StartParagraph => Event::StartParagraph,
-            Event::EndParagraph => Event::EndParagraph,
-            Event::StartHeading { level } => Event::StartHeading { level },
-            Event::EndHeading => Event::EndHeading,
-            Event::StartBlockquote => Event::StartBlockquote,
-            Event::EndBlockquote => Event::EndBlockquote,
-            Event::StartList { ordered } => Event::StartList { ordered },
-            Event::EndList => Event::EndList,
-            Event::StartListItem => Event::StartListItem,
-            Event::EndListItem => Event::EndListItem,
-            Event::HorizontalRule => Event::HorizontalRule,
-            Event::StartTable => Event::StartTable,
-            Event::EndTable => Event::EndTable,
-            Event::StartTableRow { is_header } => Event::StartTableRow { is_header },
-            Event::EndTableRow => Event::EndTableRow,
-            Event::StartTableCell => Event::StartTableCell,
-            Event::EndTableCell => Event::EndTableCell,
-            Event::LineBreak => Event::LineBreak,
-            Event::StartBold => Event::StartBold,
-            Event::EndBold => Event::EndBold,
-            Event::StartItalic => Event::StartItalic,
-            Event::EndItalic => Event::EndItalic,
-            Event::StartUnderline => Event::StartUnderline,
-            Event::EndUnderline => Event::EndUnderline,
-            Event::StartStrikethrough => Event::StartStrikethrough,
-            Event::EndStrikethrough => Event::EndStrikethrough,
-            Event::StartSuperscript => Event::StartSuperscript,
-            Event::EndSuperscript => Event::EndSuperscript,
-            Event::StartSubscript => Event::StartSubscript,
-            Event::EndSubscript => Event::EndSubscript,
-            Event::StartLink { url } => Event::StartLink { url },
-            Event::EndLink => Event::EndLink,
-            Event::StartWikiLink { page } => Event::StartWikiLink { page },
-            Event::EndWikiLink => Event::EndWikiLink,
-            Event::InlineImage { url, alt } => Event::InlineImage { url, alt },
+#[cfg(feature = "reader-streaming")]
+mod iter {
+    use std::borrow::Cow;
+    use std::collections::VecDeque;
+
+    use super::Event;
+    use crate::block::Driver;
+    use crate::scan::Window;
+    use crate::sink::{EventSink, Receive};
+
+    /// Iterator over the events of a TikiWiki document. It reads the input one
+    /// line at a time and holds the events of at most one block.
+    pub struct EventIter<'a> {
+        input: Cow<'a, str>,
+        driver: Driver,
+        queue: VecDeque<Event<'a>>,
+    }
+
+    struct Borrowing<'q, 'a>(&'q mut VecDeque<Event<'a>>);
+
+    impl<'a> Receive<'a> for Borrowing<'_, 'a> {
+        fn receive(&mut self, event: Event<'a>) {
+            self.0.push_back(event);
         }
     }
-}
 
-// ── EventIter ─────────────────────────────────────────────────────────────────
+    struct Owning<'q, 'a>(&'q mut VecDeque<Event<'a>>);
 
-/// Iterator that yields events from a parsed TikiWiki document.
-///
-/// The iterator walks the AST and emits open/close pairs for containers
-/// and leaf events for terminal nodes.
-pub struct EventIter<'a> {
-    /// The parsed document (held for lifetime).
-    _input: &'a str,
-    /// Pre-computed event list.
-    events: std::vec::IntoIter<Event<'a>>,
-}
-
-impl<'a> EventIter<'a> {
-    pub fn new(input: &'a str) -> Self {
-        let (doc, _) = crate::parse::parse(input);
-        // `emit_block`/`emit_inlines` are generic over the output lifetime:
-        // every event they push owns its data (`Cow::Owned`, `String`), so
-        // there is no actual borrow of `doc` to launder and no need for
-        // `unsafe { transmute }` — we can build `Vec<Event<'a>>` directly.
-        let mut events: Vec<Event<'a>> = Vec::new();
-        for block in &doc.blocks {
-            emit_block(block, &mut events);
-        }
-        EventIter {
-            _input: input,
-            events: events.into_iter(),
+    impl<'i> Receive<'i> for Owning<'_, '_> {
+        fn receive(&mut self, event: Event<'i>) {
+            self.0.push_back(event.into_owned());
         }
     }
-}
 
-impl<'a> Iterator for EventIter<'a> {
-    type Item = Event<'a>;
+    impl<'a> EventIter<'a> {
+        pub fn new(input: &'a str) -> Self {
+            Self::from_cow(Cow::Borrowed(input))
+        }
 
-    fn next(&mut self) -> Option<Self::Item> {
-        self.events.next()
-    }
-}
-
-fn emit_block<'a>(block: &Block, out: &mut Vec<Event<'a>>) {
-    match block {
-        Block::Paragraph { inlines, .. } => {
-            out.push(Event::StartParagraph);
-            emit_inlines(inlines, out);
-            out.push(Event::EndParagraph);
-        }
-        Block::Heading { level, inlines, .. } => {
-            out.push(Event::StartHeading { level: *level });
-            emit_inlines(inlines, out);
-            out.push(Event::EndHeading);
-        }
-        Block::CodeBlock {
-            content, language, ..
-        } => {
-            out.push(Event::CodeBlock {
-                language: language.clone(),
-                content: Cow::Owned(content.clone()),
-            });
-        }
-        Block::Blockquote { blocks, .. } => {
-            out.push(Event::StartBlockquote);
-            for b in blocks {
-                emit_block(b, out);
+        pub(crate) fn from_cow(input: Cow<'a, str>) -> Self {
+            EventIter {
+                input,
+                driver: Driver::new(),
+                queue: VecDeque::new(),
             }
-            out.push(Event::EndBlockquote);
         }
-        Block::List { ordered, items, .. } => {
-            out.push(Event::StartList { ordered: *ordered });
-            for item in items {
-                emit_list_item(item, out);
-            }
-            out.push(Event::EndList);
-        }
-        Block::Table { rows, .. } => {
-            out.push(Event::StartTable);
-            for row in rows {
-                out.push(Event::StartTableRow {
-                    is_header: row.is_header,
-                });
-                for cell in &row.cells {
-                    out.push(Event::StartTableCell);
-                    emit_inlines(&cell.inlines, out);
-                    out.push(Event::EndTableCell);
+    }
+
+    impl<'a> Iterator for EventIter<'a> {
+        type Item = Event<'a>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            while self.queue.is_empty() {
+                let queue = &mut self.queue;
+                let more = match &self.input {
+                    Cow::Borrowed(text) => {
+                        let sink = &mut EventSink(Borrowing(queue));
+                        self.driver.step(Window { text, base: 0 }, true, sink)
+                    }
+                    Cow::Owned(text) => {
+                        let sink = &mut EventSink(Owning(queue));
+                        self.driver.step(Window { text, base: 0 }, true, sink)
+                    }
+                };
+                if !more {
+                    break;
                 }
-                out.push(Event::EndTableRow);
             }
-            out.push(Event::EndTable);
+            self.queue.pop_front()
         }
-        Block::HorizontalRule { .. } => {
-            out.push(Event::HorizontalRule);
-        }
+    }
+
+    /// Parse `input` incrementally.
+    pub fn events(input: &str) -> EventIter<'_> {
+        EventIter::new(input)
     }
 }
 
-fn emit_list_item<'a>(item: &ListItem, out: &mut Vec<Event<'a>>) {
-    out.push(Event::StartListItem);
-    emit_inlines(&item.inlines, out);
-    for child in &item.children {
-        emit_block(child, out);
-    }
-    out.push(Event::EndListItem);
-}
-
-fn emit_inlines<'a>(inlines: &[Inline], out: &mut Vec<Event<'a>>) {
-    for inline in inlines {
-        emit_inline(inline, out);
-    }
-}
-
-fn emit_inline<'a>(inline: &Inline, out: &mut Vec<Event<'a>>) {
-    match inline {
-        Inline::Text(s, _) => out.push(Event::Text(Cow::Owned(s.clone()))),
-        Inline::Bold(children, _) => {
-            out.push(Event::StartBold);
-            emit_inlines(children, out);
-            out.push(Event::EndBold);
-        }
-        Inline::Italic(children, _) => {
-            out.push(Event::StartItalic);
-            emit_inlines(children, out);
-            out.push(Event::EndItalic);
-        }
-        Inline::Underline(children, _) => {
-            out.push(Event::StartUnderline);
-            emit_inlines(children, out);
-            out.push(Event::EndUnderline);
-        }
-        Inline::Strikethrough(children, _) => {
-            out.push(Event::StartStrikethrough);
-            emit_inlines(children, out);
-            out.push(Event::EndStrikethrough);
-        }
-        Inline::Superscript(children, _) => {
-            out.push(Event::StartSuperscript);
-            emit_inlines(children, out);
-            out.push(Event::EndSuperscript);
-        }
-        Inline::Subscript(children, _) => {
-            out.push(Event::StartSubscript);
-            emit_inlines(children, out);
-            out.push(Event::EndSubscript);
-        }
-        Inline::Code(s, _) => out.push(Event::InlineCode(Cow::Owned(s.clone()))),
-        Inline::Nowiki(s, _) => out.push(Event::Nowiki(Cow::Owned(s.clone()))),
-        Inline::Link { url, children, .. } => {
-            out.push(Event::StartLink { url: url.clone() });
-            emit_inlines(children, out);
-            out.push(Event::EndLink);
-        }
-        Inline::WikiLink { page, children, .. } => {
-            out.push(Event::StartWikiLink { page: page.clone() });
-            emit_inlines(children, out);
-            out.push(Event::EndWikiLink);
-        }
-        Inline::Image { url, alt, .. } => {
-            out.push(Event::InlineImage {
-                url: url.clone(),
-                alt: alt.clone(),
-            });
-        }
-        Inline::LineBreak { .. } => out.push(Event::LineBreak),
-    }
-}
-
-/// Parse `input` and return a streaming iterator of events.
-pub fn events(input: &str) -> EventIter<'_> {
-    EventIter::new(input)
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "reader-streaming"))]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_events_heading() {
-        let evs: Vec<_> = events("! Hello").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartHeading { level: 1 }))
-        );
-        assert!(evs.iter().any(|e| matches!(e, Event::EndHeading)));
+    fn text_borrows_from_the_input() {
+        let first_text = events("! Hello")
+            .find_map(|e| match e {
+                Event::Text(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert!(matches!(first_text, Cow::Borrowed("Hello")));
     }
 
     #[test]
-    fn test_events_paragraph() {
-        let evs: Vec<_> = events("Hello world").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartParagraph)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndParagraph)));
-    }
-
-    #[test]
-    fn test_events_bold() {
-        let evs: Vec<_> = events("__bold__").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartBold)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndBold)));
-    }
-
-    #[test]
-    fn test_events_table() {
-        let evs: Vec<_> = events("||A|B||\n||C|D||").collect();
-        assert!(evs.iter().any(|e| matches!(e, Event::StartTable)));
-        assert!(evs.iter().any(|e| matches!(e, Event::EndTable)));
-        assert!(evs.iter().any(|e| matches!(e, Event::StartTableCell)));
-    }
-
-    /// Regression guard for the removed `unsafe { transmute::<Event<'static>,
-    /// Event<'a>> }` in `EventIter::new`: that transmute happened to be sound
-    /// (widening `'static` to any `'a` is always valid), but it was
-    /// unnecessary lifetime laundering around data that was already fully
-    /// owned. `emit_block`/`emit_inlines` now build `Vec<Event<'a>>` directly.
-    /// This test exercises many short-lived iterators borrowing from
-    /// temporary owned `String`s, dropped in a different order than they
-    /// were created, to confirm the lifetime relationship is the genuine one
-    /// enforced by the borrow checker rather than one papered over by
-    /// `unsafe`.
-    #[test]
-    fn test_events_iterator_lifetime_is_real() {
-        let inputs: Vec<String> = (0..20)
-            .map(|i| format!("! Section {i}\nParagraph __{i}__ text."))
-            .collect();
-        let mut iters: Vec<_> = inputs.iter().map(|s| events(s)).collect();
-        for (i, it) in iters.iter_mut().enumerate() {
-            match i % 3 {
-                0 => {
-                    let _ = it.next();
-                }
-                1 => {
-                    let drained: Vec<_> = it.collect();
-                    assert!(!drained.is_empty());
-                }
-                _ => {}
-            }
-        }
-        iters.reverse();
-        drop(iters);
-        drop(inputs);
-
-        let evs: Vec<_> = events("! Hi").collect();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, Event::StartHeading { level: 1 }))
+    fn structure_is_balanced() {
+        let kinds: Vec<_> = events("* __a__\n** b\n\n||c|d||").collect();
+        assert_eq!(
+            kinds,
+            vec![
+                Event::StartList { ordered: false },
+                Event::StartListItem {
+                    implicit: false,
+                    fold: None
+                },
+                Event::StartBold,
+                Event::Text("a".into()),
+                Event::EndBold,
+                Event::StartList { ordered: false },
+                Event::StartListItem {
+                    implicit: false,
+                    fold: None
+                },
+                Event::Text("b".into()),
+                Event::EndListItem,
+                Event::EndList,
+                Event::EndListItem,
+                Event::EndList,
+                Event::StartTable,
+                Event::StartTableRow {
+                    delimiter: RowDelimiter::Pipes
+                },
+                Event::StartTableCell,
+                Event::Text("c".into()),
+                Event::EndTableCell,
+                Event::StartTableCell,
+                Event::Text("d".into()),
+                Event::EndTableCell,
+                Event::EndTableRow,
+                Event::EndTable,
+            ]
         );
     }
 }

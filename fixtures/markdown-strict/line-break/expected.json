@@ -1,0 +1,6 @@
+{
+  "description": "Two spaces at the end of a line are a hard line break",
+  "assertions": [
+    { "path": "/0/1", "kind": "line_break" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "a <response> is kept after the article's own content, and its title isn't the document's",
+  "metadata": {
+    "title": null
+  },
+  "assertions": [
+    { "path": "/0", "kind": "div", "children_count": 2 },
+    { "path": "/0/1", "kind": "div", "props": {"id": "r1","jats:tag": "response"}, "children_count": 2 },
+    { "path": "/0/1/1", "kind": "div", "props": {"jats:tag": "body"} }
+  ]
+}

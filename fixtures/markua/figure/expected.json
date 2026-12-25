@@ -1,0 +1,13 @@
+{
+  "description": "Images, video, audio and code from files on lines of their own; the attributes above them stay with the figure",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 4 },
+    { "path": "/0", "kind": "paragraph", "props": { "markua:attributes": "width: \"50%\", alt: \"Palm trees\"" }, "children_count": 1 },
+    { "path": "/0/0", "kind": "image", "props": { "url": "palm.jpg", "title": "Caption", "alt": "Figure title" } },
+    { "path": "/1/0", "kind": "image", "props": { "url": "https://example.com/talk.mp4", "alt": "A talk" } },
+    { "path": "/2/0", "kind": "image", "props": { "url": "sound.mp3", "alt": "" } },
+    { "path": "/3", "props": { "markua:attributes": "format: ruby" } },
+    { "path": "/3/0", "kind": "image", "props": { "url": "hello.rb" } }
+  ]
+}

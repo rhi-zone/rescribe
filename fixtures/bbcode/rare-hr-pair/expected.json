@@ -1,0 +1,9 @@
+{
+  "description": "vBulletin writes a rule as a tag pair",
+  "category": "rare",
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/1", "kind": "horizontal_rule" },
+    { "path": "/2/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

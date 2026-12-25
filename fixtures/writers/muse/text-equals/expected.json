@@ -1,0 +1,4 @@
+{
+  "description": "A run of = that could open code is escaped as a whole",
+  "output_contains": ["<verbatim>==</verbatim>ab"]
+}

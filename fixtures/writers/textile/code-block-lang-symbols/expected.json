@@ -1,0 +1,4 @@
+{
+  "description": "A language with symbols is written where it can be read back",
+  "output_contains": ["bc[c++]. x", "bc[c#]. y"]
+}

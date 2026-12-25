@@ -1,5 +1,7 @@
-;; This is a comment
+;; Not a comment
+
+; A comment
 
 <comment>
-This is also a comment
+Also a comment
 </comment>

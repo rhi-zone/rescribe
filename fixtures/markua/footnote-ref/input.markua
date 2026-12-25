@@ -1,1 +1,3 @@
-Text with ^[a footnote] here.
+Text with[^note] here.
+
+[^note]: A footnote.

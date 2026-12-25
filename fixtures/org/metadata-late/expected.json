@@ -1,0 +1,9 @@
+{
+  "description": "Document keywords such as #+TITLE: count wherever they are; the line stays in its place as a raw_block",
+  "metadata": { "title": "T" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 2 },
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/1", "kind": "raw_block", "props": { "format": "org", "content": "#+TITLE: T", "org:metadata": true } }
+  ]
+}

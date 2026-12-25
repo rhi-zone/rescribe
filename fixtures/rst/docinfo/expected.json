@@ -1,0 +1,11 @@
+{
+  "description": "A field list after the document title holds bibliographic fields: document metadata, and still a field list",
+  "category": "happy",
+  "metadata": { "author": "Jane Doe", "version": "1.2" },
+  "assertions": [
+    { "path": "", "kind": "document", "children_count": 3 },
+    { "path": "/0", "kind": "heading" },
+    { "path": "/1", "kind": "definition_list", "props": { "rst:field-list": true } },
+    { "path": "/2", "kind": "paragraph" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "description": "Headings underlined with =, -, ~, ^ and +",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "heading", "props": { "level": 1 } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Document" } },
+    { "path": "/1", "kind": "heading", "props": { "level": 2 } },
+    { "path": "/2", "kind": "heading", "props": { "level": 3 } },
+    { "path": "/3", "kind": "heading", "props": { "level": 4 } },
+    { "path": "/4", "kind": "heading", "props": { "level": 5 } }
+  ]
+}

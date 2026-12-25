@@ -2,19 +2,19 @@
 //!
 //! Thin adapter layer that translates between [`crate::OrgDoc`] and
 //! rescribe's `Document` IR. This module only exists when the `rescribe`
-//! feature is enabled; each direction is additionally gated on the
-//! reader/writer mode feature it depends on, so enabling `rescribe` alone
-//! (with no mode feature) compiles nothing.
+//! feature is enabled. Both directions need `reader-ast` and `writer-builder`:
+//! constructs without an equivalent on the other side are kept as Org source,
+//! which the reader has the crate write and the writer has it parse.
 
-#[cfg(all(feature = "reader-ast", feature = "rescribe"))]
+#[cfg(feature = "writer-builder")]
 mod read;
-#[cfg(all(feature = "writer-builder", feature = "rescribe"))]
+#[cfg(feature = "writer-builder")]
 mod write;
 
-#[cfg(all(feature = "writer-builder", feature = "rescribe"))]
+#[cfg(feature = "writer-builder")]
 pub mod builder;
 
-#[cfg(all(feature = "reader-ast", feature = "rescribe"))]
+#[cfg(feature = "writer-builder")]
 pub use read::{parse, parse_with_options};
-#[cfg(all(feature = "writer-builder", feature = "rescribe"))]
+#[cfg(feature = "writer-builder")]
 pub use write::{emit, emit_with_options};

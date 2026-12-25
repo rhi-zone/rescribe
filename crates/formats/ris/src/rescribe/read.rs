@@ -1,26 +1,19 @@
-//! RIS (Research Information Systems) reader for rescribe.
+//! RIS → rescribe IR.
 //!
-//! Parses RIS bibliography files into rescribe's document IR, using the
-//! `bibliography`/`bibliography_entry`/`bibliography_field` node kinds (see
-//! `rescribe_std::node` and ADR 0005 in the rescribe repo). RIS is a
-//! standardized tag format for bibliographic citations; all tag parsing
-//! lives in the standalone `ris` crate — this module is a thin IR
-//! translator only.
-//!
-//! # Example
-//!
-//! ```
-//! use ris::rescribe::parse;
-//!
-//! let ris = "TY  - JOUR\nAU  - Smith, John\nTI  - A Great Paper\nER  -";
-//! let result = parse(ris).unwrap();
-//! let doc = result.value;
-//! ```
+//! A document is one `bibliography` of `bibliography_entry` nodes holding one
+//! `bibliography_field` per RIS field, in source order (see
+//! `rescribe_std::node` and ADR 0005 in the rescribe repo). `field:role` gives
+//! a field's meaning and `ris:field` its tag. The publication date is the
+//! entry's `date` property instead of a field; `ris:date`, `ris:date-tag` and
+//! `ris:date-index` keep its source text, tag and place. Lines outside entries
+//! are `raw_block` nodes of format `ris` between the entries.
 
-use crate::RisEntry;
-use rescribe_core::{ConversionResult, Document, Node, ParseError, Properties};
+use super::date::{completed_date, parse_date};
+use crate::{Diagnostic, LineEnding, RisDoc, RisEntry, StrayLine};
+use rescribe_core::{
+    ConversionResult, Document, FidelityWarning, Node, ParseError, Severity, Span, WarningKind,
+};
 use rescribe_std::{PropValue, node, prop};
-use std::collections::HashMap;
 
 /// Parse RIS text into a document.
 pub fn parse(input: &str) -> Result<ConversionResult<Document>, ParseError> {
@@ -32,37 +25,63 @@ pub fn parse_with_options(
     input: &str,
     _options: &rescribe_core::ParseOptions,
 ) -> Result<ConversionResult<Document>, ParseError> {
-    let (ris_doc, _diags) = crate::parse(input);
-
-    let entries: Vec<Node> = ris_doc.entries.iter().map(entry_to_node).collect();
-
-    let content = if entries.is_empty() {
-        Node::new(node::DOCUMENT)
-    } else {
-        Node::new(node::DOCUMENT).child(Node::new(node::BIBLIOGRAPHY).children(entries))
-    };
-
-    Ok(ConversionResult::ok(Document {
-        content,
-        resources: Default::default(),
-        metadata: Properties::new(),
-        source: None,
-    }))
+    let (ris_doc, diagnostics) = crate::parse(input);
+    let document =
+        Document::new().with_content(Node::new(node::DOCUMENT).children(bibliography(&ris_doc)));
+    let warnings = diagnostics.into_iter().map(warning).collect();
+    Ok(ConversionResult::with_warnings(document, warnings))
 }
 
-/// Tags consumed by dedicated logic below (author/editor, title/container,
-/// publisher, volume/issue, pages, identifiers, dates). Everything else in
-/// `entry.fields` goes through the generic role-lookup loop.
-const SPECIAL_TAGS: &[&str] = &[
-    "AU", "A2", "TI", "T1", "JO", "JF", "JA", "J1", "J2", "T2", "PB", "CY", "ET", "VL", "IS", "SP",
-    "EP", "DO", "UR", "SN", "PY", "Y1", "DA",
-];
+fn warning(diagnostic: Diagnostic) -> FidelityWarning {
+    let severity = match diagnostic.severity {
+        crate::Severity::Info => Severity::Info,
+        _ => Severity::Minor,
+    };
+    FidelityWarning::new(
+        severity,
+        WarningKind::Simplified(diagnostic.code.to_string()),
+        diagnostic.message,
+    )
+    .at(Span {
+        start: diagnostic.span.start,
+        end: diagnostic.span.end,
+    })
+}
 
-/// Known RIS tag -> `field:role` mapping for tags with no dedicated
-/// handling. Anything not listed here becomes a `misc` field (still
-/// round-trippable via the always-present `ris:field` property).
+fn bibliography(doc: &RisDoc) -> Option<Node> {
+    let mut children = Vec::new();
+    for entry in &doc.entries {
+        children.extend(entry.leading.iter().map(stray_to_node));
+        children.push(entry_to_node(entry));
+    }
+    children.extend(doc.trailing.iter().map(stray_to_node));
+    if children.is_empty() && !doc.bom {
+        return None;
+    }
+    let mut node = Node::new(node::BIBLIOGRAPHY).children(children);
+    if doc.bom {
+        node = node.prop("ris:bom", true);
+    }
+    match doc.line_ending {
+        LineEnding::Lf => {}
+        LineEnding::CrLf => node = node.prop("ris:line-ending", "crlf"),
+        LineEnding::Cr => node = node.prop("ris:line-ending", "cr"),
+    }
+    Some(node)
+}
+
+fn stray_to_node(line: &StrayLine) -> Node {
+    Node::new(node::RAW_BLOCK)
+        .prop(prop::FORMAT, "ris")
+        .prop(prop::CONTENT, line.text.clone())
+}
+
+/// `field:role` for a tag. RIS does not say which of several journal name
+/// variants is "the" container title, so all of them are.
 fn field_role(tag: &str) -> &'static str {
     match tag {
+        "AU" | "A1" => "author",
+        "A2" | "ED" => "editor",
         "TI" | "T1" => "title",
         "JO" | "JF" | "JA" | "J1" | "J2" | "T2" => "container_title",
         "PB" => "publisher",
@@ -70,284 +89,133 @@ fn field_role(tag: &str) -> &'static str {
         "ET" => "edition",
         "VL" => "volume",
         "IS" => "issue",
+        "SP" => "page_first",
+        "EP" => "page_last",
+        "DO" | "UR" | "SN" => "identifier",
         _ => "misc",
     }
 }
 
+/// `SN` holds an ISBN, ISSN or report number and RIS has no rule to tell which
+/// (ADR 0008), so its scheme is named after the tag.
+fn identifier_scheme(tag: &str) -> Option<&'static str> {
+    match tag {
+        "DO" => Some("doi"),
+        "UR" => Some("url"),
+        "SN" => Some("sn"),
+        _ => None,
+    }
+}
+
 fn entry_to_node(entry: &RisEntry) -> Node {
-    let cite_key = entry.generate_cite_key();
-
-    let mut fields = Vec::new();
-
-    for author in entry.get_all("AU") {
-        fields.push(text_field("author", author, "AU"));
-    }
-    for editor in entry.get_all("A2") {
-        fields.push(text_field("editor", editor, "A2"));
-    }
-
-    // Title: first of TI/T1 (RIS uses either interchangeably); the other,
-    // if also present and different, is kept as a misc field rather than
-    // silently dropped.
-    push_primary_then_alt(&mut fields, entry, "TI", "title", "T1");
-
-    // Container title: JO/JF/JA/J1/J2 are full/abbreviated journal name
-    // variants, T2 is the secondary title (book title for a chapter,
-    // conference name for a paper) — RIS gives no way to tell which of
-    // several present variants is "the" container title, so every one
-    // present becomes its own sibling `container_title` field rather than
-    // guessing which single one wins.
-    for tag in ["JO", "JF", "JA", "J1", "J2", "T2"] {
-        if let Some(v) = entry.get_first(tag) {
-            fields.push(text_field("container_title", v, tag));
-        }
-    }
-
-    if let Some(pb) = entry.get_first("PB") {
-        fields.push(text_field("publisher", pb, "PB"));
-    }
-    if let Some(cy) = entry.get_first("CY") {
-        fields.push(text_field("publisher_location", cy, "CY"));
-    }
-    if let Some(et) = entry.get_first("ET") {
-        fields.push(text_field("edition", et, "ET"));
-    }
-    if let Some(vl) = entry.get_first("VL") {
-        fields.push(text_field("volume", vl, "VL"));
-    }
-    if let Some(is) = entry.get_first("IS") {
-        fields.push(text_field("issue", is, "IS"));
-    }
-
-    // SP/EP (start/end page) are already isolated by RIS itself, unlike
-    // BibTeX/CSL-JSON's combined `pages`/`page` string — no splitting
-    // needed, just a direct role mapping each.
-    if let Some(sp) = entry.get_first("SP") {
-        fields.push(text_field("page_first", sp, "SP"));
-    }
-    if let Some(ep) = entry.get_first("EP") {
-        fields.push(text_field("page_last", ep, "EP"));
-    }
-
-    if let Some(doi) = entry.get_first("DO") {
-        fields.push(identifier_field("doi", doi, "DO"));
-    }
-    if let Some(url) = entry.get_first("UR") {
-        fields.push(identifier_field("url", url, "UR"));
-    }
-    if let Some(sn) = entry.get_first("SN") {
-        // RIS's SN tag is used for ISBN, ISSN, or a report/patent number,
-        // with no authoritative spec rule to tell which from `TY` (see
-        // ADR 0008) — naming the scheme after the RIS tag itself avoids
-        // inventing a disambiguation the format doesn't define.
-        fields.push(identifier_field("sn", sn, "SN"));
-    }
-
     let mut entry_node = Node::new(node::BIBLIOGRAPHY_ENTRY)
         .prop("ris:type", entry.entry_type.clone())
-        .prop("ris:key", cite_key);
+        .prop("ris:key", entry.generate_cite_key());
 
-    // Date: PY (Publication Year) is preferred as the canonical date; Y1
-    // (Primary Date, used interchangeably with PY by some exporters) is
-    // folded in only when PY is absent, and kept as a misc field instead
-    // when both are present and might differ. DA (a distinct "Date" tag,
-    // e.g. an access/created date in some RIS dialects) always stays a
-    // misc field since it isn't necessarily the publication date.
-    let py = entry.get_first("PY");
-    let y1 = entry.get_first("Y1");
-    match (py, y1) {
-        (Some(text), other) => {
-            entry_node = apply_date(entry_node, &mut fields, text, "PY");
-            if let Some(other) = other
-                && other != text
-            {
-                fields.push(text_field("misc", other, "Y1"));
-            }
+    // `Y1` is an older name for `PY`.
+    let date = ["PY", "Y1", "DA"].iter().find_map(|tag| {
+        let i = entry.fields.iter().position(|f| f.tag == *tag)?;
+        Some((i, parse_date(&entry.fields[i].value)?))
+    });
+    let mut date_indices = [None; 2];
+    if let Some((i, mut map)) = date {
+        let field = &entry.fields[i];
+        date_indices[0] = Some(i);
+        // `PY` often has only the year, and `DA` the full date.
+        let full = entry.fields.iter().enumerate().find_map(|(i, full)| {
+            let is_date = full.tag == "DA" && field.tag != "DA";
+            Some((i, completed_date(&map, &full.value).filter(|_| is_date)?))
+        });
+        if let Some((i, full)) = full {
+            map = full;
+            date_indices[1] = Some(i);
+            entry_node = entry_node
+                .prop("ris:full-date", entry.fields[i].value.clone())
+                .prop("ris:full-date-index", i as i64);
         }
-        (None, Some(text)) => entry_node = apply_date(entry_node, &mut fields, text, "Y1"),
-        (None, None) => {}
-    }
-    if let Some(da) = entry.get_first("DA") {
-        fields.push(text_field("misc", da, "DA"));
+        entry_node = entry_node
+            .prop(prop::DATE, PropValue::Map(map))
+            .prop("ris:date", field.value.clone())
+            .prop("ris:date-tag", field.tag.clone())
+            .prop("ris:date-index", i as i64);
     }
 
-    // Everything else: generic role lookup. `entry.fields` is a HashMap,
-    // so iterate tag names sorted for deterministic output.
-    let mut tags: Vec<&String> = entry.fields.keys().collect();
-    tags.sort();
-    for tag in tags {
-        if SPECIAL_TAGS.contains(&tag.as_str()) {
+    let mut has_title = false;
+    for (i, field) in entry.fields.iter().enumerate() {
+        if date_indices.contains(&Some(i)) {
             continue;
         }
-        let role = field_role(tag);
-        for value in entry.get_all(tag) {
-            fields.push(text_field(role, value, tag));
+        let mut role = field_role(&field.tag);
+        if role == "title" && std::mem::replace(&mut has_title, true) {
+            role = "misc";
         }
-    }
-
-    entry_node.children(fields)
-}
-
-/// Push a field for `primary_tag` if present; if `alt_tag` is also present
-/// with a *different* value, keep it too (as a misc field) instead of
-/// letting the alternate silently disappear.
-fn push_primary_then_alt(
-    fields: &mut Vec<Node>,
-    entry: &RisEntry,
-    primary_tag: &str,
-    role: &str,
-    alt_tag: &str,
-) {
-    let primary = entry.get_first(primary_tag);
-    let alt = entry.get_first(alt_tag);
-    match (primary, alt) {
-        (Some(p), a) => {
-            fields.push(text_field(role, p, primary_tag));
-            if let Some(a) = a
-                && a != p
-            {
-                fields.push(text_field("misc", a, alt_tag));
-            }
+        let mut node = Node::new(node::BIBLIOGRAPHY_FIELD)
+            .prop(prop::FIELD_ROLE, role)
+            .prop("ris:field", field.tag.clone());
+        if let Some(scheme) = identifier_scheme(&field.tag) {
+            node = node.prop(prop::FIELD_SCHEME, scheme);
         }
-        (None, Some(a)) => fields.push(text_field(role, a, alt_tag)),
-        (None, None) => {}
+        if !field.value.is_empty() {
+            node = node.child(Node::new(node::TEXT).prop(prop::CONTENT, field.value.clone()));
+        }
+        entry_node = entry_node.child(node);
     }
-}
-
-fn text_field(role: &str, text: &str, tag: &str) -> Node {
-    let mut node = Node::new(node::BIBLIOGRAPHY_FIELD)
-        .prop(prop::FIELD_ROLE, role)
-        .prop("ris:field", tag);
-    if !text.is_empty() {
-        node = node.child(Node::new(node::TEXT).prop(prop::CONTENT, text.to_string()));
-    }
-    node
-}
-
-fn identifier_field(scheme: &str, text: &str, tag: &str) -> Node {
-    text_field("identifier", text, tag).prop(prop::FIELD_SCHEME, scheme)
-}
-
-/// Parse RIS's `YYYY/MM/DD/other` date format (only the unambiguous
-/// `YYYY`, `YYYY/MM`, `YYYY/MM/DD` prefixes; the trailing free-text
-/// `other` field, if present, is dropped from the structured date — it
-/// isn't part of year/month/day) into `prop::DATE` on `entry_node`. Falls
-/// back to pushing a `misc` field holding the raw text (tagged `source_tag`
-/// — `"PY"` or `"Y1"`, whichever supplied `text`) when the year isn't a
-/// clean 4-digit number, rather than guessing.
-fn apply_date(entry_node: Node, fields: &mut Vec<Node>, text: &str, source_tag: &str) -> Node {
-    let parts: Vec<&str> = text.split('/').collect();
-    let year = parts
-        .first()
-        .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
-        .and_then(|y| y.parse::<i64>().ok());
-    let Some(year) = year else {
-        fields.push(text_field("misc", text, source_tag));
-        return entry_node;
-    };
-    let month = parts
-        .get(1)
-        .filter(|m| !m.is_empty())
-        .and_then(|m| m.parse::<i64>().ok())
-        .filter(|m| (1..=12).contains(m));
-    let day = month.and_then(|_| {
-        parts
-            .get(2)
-            .filter(|d| !d.is_empty())
-            .and_then(|d| d.parse::<i64>().ok())
-            .filter(|d| (1..=31).contains(d))
-    });
-    let mut map = HashMap::new();
-    map.insert("year".to_string(), PropValue::Int(year));
-    if let Some(month) = month {
-        map.insert("month".to_string(), PropValue::Int(month));
-    }
-    if let Some(day) = day {
-        map.insert("day".to_string(), PropValue::Int(day));
-    }
-    entry_node.prop(prop::DATE, PropValue::Map(map))
+    entry_node
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_parse_article() {
-        let ris = r#"TY  - JOUR
-AU  - Smith, John
-AU  - Doe, Jane
-TI  - A Great Paper
-JO  - Nature
-PY  - 2020
-VL  - 123
-SP  - 45
-EP  - 67
-DO  - 10.1234/nature.2020
-ER  -"#;
+    fn entry(input: &str) -> Node {
+        let doc = parse(input).unwrap().value;
+        doc.content.children[0].children[0].clone()
+    }
 
-        let result = parse(ris).unwrap();
-        let doc = result.value;
-        assert!(!doc.content.children.is_empty());
-        let entry = &doc.content.children[0].children[0];
-        assert_eq!(entry.props.get_str("ris:type"), Some("JOUR"));
-        let authors: Vec<_> = entry
+    #[test]
+    fn repeated_tags_all_become_fields() {
+        let entry = entry("TY  - JOUR\nSN  - 1\nSN  - 2\nTI  - A\nT1  - A\nER  - \n");
+        let roles: Vec<_> = entry
             .children
             .iter()
-            .filter(|c| c.props.get_str(prop::FIELD_ROLE) == Some("author"))
+            .map(|c| c.props.get_str(prop::FIELD_ROLE).unwrap())
             .collect();
-        assert_eq!(authors.len(), 2);
+        assert_eq!(roles, ["identifier", "identifier", "title", "misc"]);
     }
 
     #[test]
-    fn test_parse_book() {
-        let ris = r#"TY  - BOOK
-AU  - Knuth, Donald E.
-TI  - The Art of Computer Programming
-PY  - 1997
-ER  -"#;
-
-        let result = parse(ris).unwrap();
-        let doc = result.value;
-        assert!(!doc.content.children.is_empty());
-    }
-
-    #[test]
-    fn test_parse_multiple() {
-        let ris = r#"TY  - JOUR
-AU  - First, Author
-TI  - First Paper
-ER  -
-TY  - JOUR
-AU  - Second, Author
-TI  - Second Paper
-ER  -"#;
-
-        let result = parse(ris).unwrap();
-        let doc = result.value;
-        let bibliography = &doc.content.children[0];
-        assert_eq!(bibliography.children.len(), 2);
-    }
-
-    #[test]
-    fn test_parse_empty() {
-        let ris = "";
-        let result = parse(ris).unwrap();
-        let doc = result.value;
-        assert!(doc.content.children.is_empty());
-    }
-
-    #[test]
-    fn test_date_structured() {
-        let ris = "TY  - JOUR\nPY  - 2020/03/15/\nER  -";
-        let result = parse(ris).unwrap();
-        let doc = result.value;
-        let entry = &doc.content.children[0].children[0];
-        let Some(rescribe_core::PropValue::Map(map)) = entry.props.get(prop::DATE) else {
-            panic!("expected structured date");
+    fn dates_are_structured() {
+        let entry = entry("TY  - JOUR\nPY  - 2020/03/15/Spring\nER  - ");
+        let Some(PropValue::Map(map)) = entry.props.get(prop::DATE) else {
+            panic!("expected a structured date");
         };
-        assert_eq!(map.get("year"), Some(&rescribe_core::PropValue::Int(2020)));
-        assert_eq!(map.get("month"), Some(&rescribe_core::PropValue::Int(3)));
-        assert_eq!(map.get("day"), Some(&rescribe_core::PropValue::Int(15)));
+        assert_eq!(map.get("year"), Some(&PropValue::Int(2020)));
+        assert_eq!(map.get("month"), Some(&PropValue::Int(3)));
+        assert_eq!(map.get("day"), Some(&PropValue::Int(15)));
+    }
+
+    #[test]
+    fn unstructured_dates_stay_fields() {
+        let entry = entry("TY  - JOUR\nPY  - in press\nER  - ");
+        assert!(entry.props.get(prop::DATE).is_none());
+        assert_eq!(entry.children.len(), 1);
+    }
+
+    #[test]
+    fn diagnostics_become_warnings() {
+        let warnings = parse("TY  - JOUR\nAU  - A\nAU - B").unwrap().warnings;
+        let messages: Vec<_> = warnings.iter().map(|w| format!("{:?}", w.kind)).collect();
+        assert_eq!(
+            messages,
+            [
+                "Simplified(\"ris::malformed-tag\")",
+                "Simplified(\"ris::missing-er\")"
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_input_has_no_bibliography() {
+        assert!(parse("").unwrap().value.content.children.is_empty());
     }
 }

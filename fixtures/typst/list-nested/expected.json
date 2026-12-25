@@ -1,0 +1,11 @@
+{
+  "description": "Indented items form a list inside the preceding item",
+  "category": "integration",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2, "props": { "tight": true } },
+    { "path": "/0/0/0", "kind": "paragraph" },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": false } },
+    { "path": "/0/0/1/0/0/0", "kind": "text", "props": { "content": "inner" } },
+    { "path": "/0/1/0/0", "kind": "text", "props": { "content": "two" } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "a title with markup becomes the plain title metadata, and is kept as XML with the rest of <article-meta>",
+  "metadata": {
+    "title": "On E. coli",
+    "jats:article-meta": "<article-meta><title-group><article-title>On <italic>E. coli</italic></article-title></title-group></article-meta>"
+  },
+  "assertions": []
+}

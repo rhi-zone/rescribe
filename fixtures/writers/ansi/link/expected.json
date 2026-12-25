@@ -1,4 +1,4 @@
 {
-  "description": "A link degrades to \"label (url)\" since terminals have no native hyperlink markup here",
-  "output_contains": ["Example (http://example.com)"]
+  "description": "A link emits as an OSC 8 hyperlink around its text",
+  "output_contains": ["\u001b]8;;http://example.com\u0007Example\u001b]8;;\u0007"]
 }

@@ -1,8 +1,8 @@
 {
-  "description": "Template transclusion preserved as raw",
+  "description": "Template transclusion preserved verbatim",
   "category": "happy",
   "assertions": [
-    { "path": "/0", "kind": "paragraph" },
-    { "path": "/0/1", "kind": "template" }
+    {"path":"/0","kind":"paragraph","children_count":3},
+    {"path":"/0/1","kind":"raw_inline","props":{"format":"mediawiki","content":"{{cite|author=Smith}}"}}
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "description": "a less-than sign that starts no well-formed tag is kept as text, and what follows is still parsed. XML leaves recovery to the parser: this asserts this suite's rule that malformed markup is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0",   "kind": "paragraph", "children_count": 2 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "if a < b and <c d then " } },
+    { "path": "/0/1", "kind": "emphasis" }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Attributes at the start of link text",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "link", "props": { "url": "http://x.org/", "classes": "external", "title": "title" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "text" } }
+  ]
+}

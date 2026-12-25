@@ -1,0 +1,8 @@
+{
+  "description": "Symbols and shorthands are part of the source",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "math_block", "props": { "math:source": "beta.alt -> alpha != oo", "math:format": "typst" } }
+  ]
+}

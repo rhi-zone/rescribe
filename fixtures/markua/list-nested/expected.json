@@ -1,0 +1,9 @@
+{
+  "description": "An item indented to the text of the one above is in a nested list",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "list", "children_count": 2 },
+    { "path": "/0/0/1", "kind": "list", "props": { "ordered": true }, "children_count": 1 },
+    { "path": "/0/0/1/0/0/0", "kind": "text", "props": { "content": "inner" } }
+  ]
+}

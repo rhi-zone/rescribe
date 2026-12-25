@@ -5,7 +5,7 @@
 //! Constructs an arbitrary TeiDoc from fuzz data, emits it to XML bytes,
 //! parses back, and asserts structural equality (after strip_spans).
 //!
-//! Direction: arbitrary_docbook_ast → emit → parse → assert equality
+//! Direction: arbitrary TeiDoc → emit → parse → assert equality
 //!
 //! This is the definitive roundtrip test per CLAUDE.md: starts from the
 //! format crate's own Ast type (not the IR). Covers the full surface area of
@@ -13,7 +13,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use rescribe_format_api::{Emit as _, Parse as _};
-use tei_fmt::{Node, TeiDoc};
+use tei_fmt::{AttrValue, Node, TeiDoc};
 
 struct Gen<'a> {
     data: &'a [u8],
@@ -60,14 +60,20 @@ impl<'a> Gen<'a> {
         format!("{prefix}{}", self.safe_text(n))
     }
 
-    fn attrs(&mut self) -> Vec<(String, String)> {
+    fn attrs(&mut self) -> Vec<(String, AttrValue<'static>)> {
         let count = self.byte() % 3;
         // Attribute names include their index so two attrs on the same
-        // element can never collide — duplicate attribute names make the
-        // emitted XML non-well-formed (quick-xml correctly rejects it),
-        // which is a fuzz-generator bug, not a library bug.
+        // element can never collide: XML forbids that, and the parser would diagnose it.
         (0..count)
-            .map(|i| (format!("{}{i}", self.safe_name('a', 3)), self.safe_text(3)))
+            .map(|i| {
+                let name = format!("{}{i}", self.safe_name('a', 3));
+                let mut value = AttrValue::from(self.safe_text(3));
+                if self.byte() % 2 == 0 {
+                    value.push_entity_ref(&self.safe_name('_', 3), None);
+                    value.push_str(&self.safe_text(3));
+                }
+                (name, value)
+            })
             .collect()
     }
 
@@ -85,7 +91,8 @@ impl<'a> Gen<'a> {
                 span: tei_fmt::Span::NONE,
             },
             _ => Node::EntityRef {
-                name: self.safe_name('e', 3),
+                name: self.safe_name('_', 3),
+                replacement: None,
                 span: tei_fmt::Span::NONE,
             },
         }
@@ -107,6 +114,7 @@ impl<'a> Gen<'a> {
                 name: self.safe_name('n', 4),
                 attrs: self.attrs(),
                 children: self.children(depth + 1),
+                self_closing: false,
                 span: tei_fmt::Span::NONE,
             },
             _ => self.non_text_leaf(),
@@ -156,6 +164,7 @@ fuzz_target!(|data: &[u8]| {
         name: g.safe_name('n', 4),
         attrs: g.attrs(),
         children: g.children(0),
+        self_closing: false,
         span: tei_fmt::Span::NONE,
     });
 
@@ -170,7 +179,8 @@ fuzz_target!(|data: &[u8]| {
     // Parse back — must not panic.
     let (doc2, diags) = TeiDoc::parse(&emitted);
     assert!(
-        diags.is_empty(),
+        // The entity references are all to undeclared ones.
+        diags.iter().all(|d| d.code == "tei::undeclared-entity"),
         "unexpected diagnostics reparsing generated document: {diags:?}\nemitted: {}",
         String::from_utf8_lossy(&emitted)
     );

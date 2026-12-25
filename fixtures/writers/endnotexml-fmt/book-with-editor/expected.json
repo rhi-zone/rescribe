@@ -1,0 +1,11 @@
+{
+  "description": "CSL fields go to the elements EndNote uses for them: a book's editor is a tertiary author, as its secondary authors are the editors of the series, and the type becomes EndNote's number and name",
+  "category": "integration",
+  "output_contains": [
+    "<ref-type name=\"Book\">6</ref-type>",
+    "<tertiary-authors><author>Roe, Ann</author></tertiary-authors>",
+    "<pub-location>Boston</pub-location>",
+    "<publisher>A &amp; B</publisher>",
+    "<edition>2</edition>"
+  ]
+}

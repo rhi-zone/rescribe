@@ -1,7 +1,7 @@
 {
-  "description": "ifdef:: conditional directive is not processed; it is parsed as a definition list because the parser sees :: as a description list separator. No panic.",
+  "description": "A conditional directive is not evaluated; it is kept as raw AsciiDoc",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "definition_list" }
+    { "path": "/0", "kind": "raw_block", "props": { "format": "asciidoc", "content": "ifdef::show[Visible]" } }
   ]
 }

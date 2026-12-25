@@ -1,0 +1,9 @@
+{
+  "description": "All text inside a url counts, however deeply nested; an empty title is a field without content",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0/0", "kind": "bibliography_entry", "children_count": 2 },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "https://a.example/b" } },
+    { "path": "/0/0/1", "kind": "bibliography_field", "props": { "field:role": "title" }, "children_count": 0 }
+  ]
+}

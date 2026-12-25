@@ -1,0 +1,9 @@
+{
+  "description": "Whether a reference is defined does not affect how it parses",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph" },
+    { "path": "/0/0", "kind": "link", "props": { "url": "" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "x" } }
+  ]
+}

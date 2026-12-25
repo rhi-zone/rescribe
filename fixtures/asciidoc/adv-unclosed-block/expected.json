@@ -1,5 +1,8 @@
 {
-  "description": "Unclosed ==== delimiter block must not panic; content is parsed gracefully",
+  "description": "A block that is not closed ends with the document",
   "category": "adversarial",
-  "assertions": []
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "example" } },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "content without closing delimiter" } }
+  ]
 }

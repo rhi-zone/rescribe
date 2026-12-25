@@ -1,0 +1,8 @@
+{
+  "description": "Verbatim within text is inline",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 3 },
+    { "path": "/0/1", "kind": "code", "props": { "content": "**b**", "xwiki:verbatim": true } }
+  ]
+}

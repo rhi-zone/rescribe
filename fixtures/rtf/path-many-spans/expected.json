@@ -1,0 +1,9 @@
+{
+  "description": "A paragraph with many formatted pieces",
+  "category": "pathological",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 1000 },
+    { "path": "/0/999", "kind": "emphasis" },
+    { "path": "/0/999/0", "kind": "text", "props": { "content": "i500" } }
+  ]
+}

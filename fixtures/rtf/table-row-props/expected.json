@@ -1,0 +1,8 @@
+{
+  "description": "Row height and cell alignment, borders and colors are kept on the row",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "table_row", "props": { "rtf:row-props": "\\trrh400\\clvertalc\\clbrdrt\\brdrs\\clcbpat2\\cellx1000" } },
+    { "path": "/0/0/0/0", "kind": "text", "props": { "content": "a" } }
+  ]
+}

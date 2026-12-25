@@ -1,0 +1,11 @@
+{
+  "description": "Plain link with balanced parentheses, not including the comma after it, and angle link",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 5 },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a(b)", "org:link-form": "plain" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "https://example.com/a(b)" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ", " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "mailto:x@example.com", "org:link-form": "angle" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "." } }
+  ]
+}

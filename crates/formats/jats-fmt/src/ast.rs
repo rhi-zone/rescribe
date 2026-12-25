@@ -1,29 +1,29 @@
 //! AST types for JATS (and generic XML) documents.
 
-// Shared with the rest of the `-fmt` crates via `rescribe-format-api` — see
-// that crate's docs for why. The local `Span` shape (`start`/`end`) already
-// matched exactly; it just gained `Copy`/`Eq`/`Hash`. The local `Diagnostic`
-// (`message`+`span` only) gains `severity`/`code`, populated with
-// `Severity::Warning`/`""` at every construction site in `parse.rs`,
-// `batch.rs`, and `events.rs`.
+use std::borrow::Cow;
+use std::fmt;
+
+use crate::events::{Event, TreeEvents, collect_doc};
+
 pub use rescribe_format_api::{Diagnostic, Severity, Span};
 
-/// The XML declaration (`<?xml version="1.0" encoding="UTF-8"?>`), if present.
+/// The XML declaration (`<?xml version="1.0" encoding="UTF-8"?>`).
+///
+/// One that isn't well-formed is a [`Node::ProcessingInstruction`] with the target `xml` instead.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct XmlDecl {
     pub version: String,
+    /// The encoding the source named. Documents are always written as UTF-8, and say so.
     pub encoding: Option<String>,
     pub standalone: Option<String>,
+    pub span: Span,
 }
 
 /// A JATS (or generic XML) document.
 ///
-/// This AST is deliberately format-agnostic within the "JATS family" —
-/// it represents any well-formed XML document as a tree of elements, text,
-/// comments, CDATA sections, and processing instructions. JATS-specific
-/// meaning (which element names mean what — `<sec>`, `<fig>`, `<xref>`, etc.)
-/// lives in the rescribe adapter layer, not here — the same way `html-fmt`'s
-/// `Node::Element` doesn't know which tags are "semantic."
+/// This AST represents any XML document as a tree of elements, text, comments, CDATA sections, and
+/// processing instructions. What the JATS element names mean is the concern of the `rescribe`
+/// module.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct JatsDoc {
     /// The `<?xml ... ?>` declaration, if the source had one.
@@ -35,10 +35,7 @@ pub struct JatsDoc {
 
 impl JatsDoc {
     pub fn strip_spans(&self) -> JatsDoc {
-        JatsDoc {
-            xml_decl: self.xml_decl.clone(),
-            nodes: self.nodes.iter().map(|n| n.strip_spans()).collect(),
-        }
+        collect_doc(self.to_events())
     }
 
     /// The root element, if the document has one.
@@ -49,17 +46,144 @@ impl JatsDoc {
     }
 }
 
+/// An attribute of an element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attribute<'a> {
+    /// As written, namespace prefix included.
+    pub name: Cow<'a, str>,
+    pub value: AttrValue<'a>,
+    /// The tag doesn't have this attribute: its value is the default that the doctype declares.
+    /// It isn't written.
+    pub is_default: bool,
+}
+
+impl<'a> Attribute<'a> {
+    pub fn new(name: impl Into<Cow<'a, str>>, value: impl Into<AttrValue<'a>>) -> Self {
+        Attribute {
+            name: name.into(),
+            value: value.into(),
+            is_default: false,
+        }
+    }
+
+    pub fn into_owned(self) -> Attribute<'static> {
+        Attribute {
+            name: Cow::Owned(self.name.into_owned()),
+            value: self.value.into_owned(),
+            is_default: self.is_default,
+        }
+    }
+
+    pub(crate) fn borrowed(&self) -> Attribute<'_> {
+        Attribute {
+            name: Cow::Borrowed(&self.name),
+            value: self.value.borrowed(),
+            is_default: self.is_default,
+        }
+    }
+}
+
+/// The value of an attribute, normalized as XML requires (section 3.3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttrValue<'a> {
+    Text(Cow<'a, str>),
+    /// A value with references that couldn't be resolved.
+    Mixed(Vec<AttrPart<'a>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttrPart<'a> {
+    Text(Cow<'a, str>),
+    /// The entity's name; see [`Node::EntityRef`].
+    EntityRef(Cow<'a, str>),
+}
+
+impl<'a> AttrValue<'a> {
+    /// The value as text, in which references appear as `&name;`.
+    pub fn text(&self) -> Cow<'_, str> {
+        match self {
+            AttrValue::Text(text) => Cow::Borrowed(text),
+            AttrValue::Mixed(_) => Cow::Owned(self.to_string()),
+        }
+    }
+
+    pub fn into_owned(self) -> AttrValue<'static> {
+        let own = |text: Cow<'a, str>| Cow::Owned(text.into_owned());
+        match self {
+            AttrValue::Text(text) => AttrValue::Text(own(text)),
+            AttrValue::Mixed(parts) => AttrValue::Mixed(
+                parts
+                    .into_iter()
+                    .map(|part| match part {
+                        AttrPart::Text(text) => AttrPart::Text(own(text)),
+                        AttrPart::EntityRef(name) => AttrPart::EntityRef(own(name)),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    fn borrowed(&self) -> AttrValue<'_> {
+        match self {
+            AttrValue::Text(text) => AttrValue::Text(Cow::Borrowed(text)),
+            AttrValue::Mixed(parts) => AttrValue::Mixed(
+                parts
+                    .iter()
+                    .map(|part| match part {
+                        AttrPart::Text(text) => AttrPart::Text(Cow::Borrowed(text)),
+                        AttrPart::EntityRef(name) => AttrPart::EntityRef(Cow::Borrowed(name)),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl fmt::Display for AttrValue<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AttrValue::Text(text) => f.write_str(text),
+            AttrValue::Mixed(parts) => parts.iter().try_for_each(|part| match part {
+                AttrPart::Text(text) => f.write_str(text),
+                AttrPart::EntityRef(name) => write!(f, "&{name};"),
+            }),
+        }
+    }
+}
+
+impl<'a> From<Cow<'a, str>> for AttrValue<'a> {
+    fn from(text: Cow<'a, str>) -> Self {
+        AttrValue::Text(text)
+    }
+}
+
+impl<'a> From<&'a str> for AttrValue<'a> {
+    fn from(text: &'a str) -> Self {
+        AttrValue::Text(Cow::Borrowed(text))
+    }
+}
+
+impl From<String> for AttrValue<'_> {
+    fn from(text: String) -> Self {
+        AttrValue::Text(Cow::Owned(text))
+    }
+}
+
 /// A node in the XML document tree.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
-    /// An XML element with tag name, attributes, and children.
+    /// An XML element. Names are as written, namespace prefix included.
     Element {
         name: String,
-        attrs: Vec<(String, String)>,
+        attrs: Vec<Attribute<'static>>,
         children: Vec<Node>,
+        /// Whether an element without children is written `<a/>` rather than `<a></a>`. Of no
+        /// effect if there are children.
+        self_closing: bool,
         span: Span,
     },
-    /// Text content (entities already decoded).
+    /// A whole run of character data, with references replaced by what they stand for. Line ends
+    /// are `\n`, as XML requires of a parser.
     Text { content: String, span: Span },
     /// `<![CDATA[ ... ]]>` section.
     Cdata { content: String, span: Span },
@@ -71,83 +195,37 @@ pub enum Node {
         data: String,
         span: Span,
     },
-    /// `<!DOCTYPE ...>` declaration, captured verbatim (JATS Archiving/
-    /// Publishing DTDs are commonly declared here, e.g. `-//NLM//DTD
-    /// JATS ...`).
+    /// What stands between `<!DOCTYPE` and its `>`, internal subset included.
     Doctype { content: String, span: Span },
-    /// A named entity reference (`&custom;`) that cannot be resolved without
-    /// a DTD. The five predefined XML entities (`amp`, `lt`, `gt`, `quot`,
-    /// `apos`) and numeric character references (`&#65;`, `&#x41;`) are
-    /// resolved automatically by the parser and folded into adjacent `Text`
-    /// nodes instead — this variant only appears for entities the parser
-    /// cannot resolve, preserved verbatim so the writer can re-emit them.
+    /// A reference (`&name;`) to an entity that has no known replacement text, or one that can't
+    /// be put into a text node: because it contains markup, refers to itself, or would expand to
+    /// an unreasonable size. All other references are part of [`Node::Text`].
     EntityRef { name: String, span: Span },
-    /// Raw XML content emitted verbatim, with no escaping and no further
-    /// interpretation. Never produced by [`crate::parse::parse`] itself —
-    /// this variant exists for downstream consumers (e.g. an adapter that
-    /// captured a subtree via [`crate::emit::emit_fragment`] and wants to
-    /// splice it back in unchanged) to construct directly.
+    /// XML written as is. The parser produces it for what is malformed and has no other node: an
+    /// end tag that closes nothing, and a comment with `--` in it or `-` at its end.
     Raw { content: String, span: Span },
 }
 
-/// Resolve one of the five XML-predefined entity names to its character.
-/// Returns `None` for any other name (custom/DTD-defined entities, which
-/// the parser cannot resolve and instead preserves as [`Node::EntityRef`]).
-pub(crate) fn resolve_predefined_entity(name: &str) -> Option<char> {
-    match name {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        _ => None,
+// The derived drop would recurse, and overflow the stack on deeply nested input.
+impl Drop for Node {
+    fn drop(&mut self) {
+        let Node::Element { children, .. } = self else {
+            return;
+        };
+        let mut pending = std::mem::take(children);
+        while let Some(mut node) = pending.pop() {
+            if let Node::Element { children, .. } = &mut node {
+                pending.append(children);
+            }
+        }
     }
 }
 
 impl Node {
     pub fn strip_spans(&self) -> Node {
-        match self {
-            Node::Element {
-                name,
-                attrs,
-                children,
-                ..
-            } => Node::Element {
-                name: name.clone(),
-                attrs: attrs.clone(),
-                children: children.iter().map(|n| n.strip_spans()).collect(),
-                span: Span::NONE,
-            },
-            Node::Text { content, .. } => Node::Text {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Node::Cdata { content, .. } => Node::Cdata {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Node::Comment { content, .. } => Node::Comment {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Node::ProcessingInstruction { target, data, .. } => Node::ProcessingInstruction {
-                target: target.clone(),
-                data: data.clone(),
-                span: Span::NONE,
-            },
-            Node::Doctype { content, .. } => Node::Doctype {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-            Node::EntityRef { name, .. } => Node::EntityRef {
-                name: name.clone(),
-                span: Span::NONE,
-            },
-            Node::Raw { content, .. } => Node::Raw {
-                content: content.clone(),
-                span: Span::NONE,
-            },
-        }
+        collect_doc(TreeEvents::of_nodes(std::slice::from_ref(self)))
+            .nodes
+            .remove(0)
     }
 
     /// The element name, if this is an `Element`.
@@ -167,47 +245,27 @@ impl Node {
     }
 
     /// The attributes, if this is an `Element`.
-    pub fn attrs(&self) -> Option<&[(String, String)]> {
+    pub fn attrs(&self) -> Option<&[Attribute<'static>]> {
         match self {
             Node::Element { attrs, .. } => Some(attrs),
             _ => None,
         }
     }
 
-    /// A specific attribute value by name (local name, namespace prefix stripped).
-    pub fn get_attr(&self, name: &str) -> Option<&str> {
-        self.attrs().and_then(|attrs| {
-            attrs
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, v)| v.as_str())
-        })
+    /// The value of the attribute written with this name, namespace prefix included. A reference
+    /// in it that couldn't be resolved appears as `&name;`.
+    pub fn get_attr(&self, name: &str) -> Option<Cow<'_, str>> {
+        let attribute = self.attrs()?.iter().find(|a| a.name == name)?;
+        Some(attribute.value.text())
     }
 
     /// Concatenation of all descendant text content, depth-first.
     pub fn text_content(&self) -> String {
-        let mut out = String::new();
-        collect_text(self, &mut out);
-        out
-    }
-}
-
-fn collect_text(node: &Node, out: &mut String) {
-    match node {
-        Node::Text { content, .. } | Node::Cdata { content, .. } => out.push_str(content),
-        Node::Element { children, .. } => {
-            for child in children {
-                collect_text(child, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Split a processing instruction's raw content (`target data`) into parts.
-pub(crate) fn split_pi(raw: &str) -> (String, String) {
-    match raw.find(|c: char| c.is_whitespace()) {
-        Some(idx) => (raw[..idx].to_string(), raw[idx..].trim_start().to_string()),
-        None => (raw.to_string(), String::new()),
+        TreeEvents::of_nodes(std::slice::from_ref(self))
+            .filter_map(|event| match event {
+                Event::Text(text) | Event::Cdata(text) => Some(text),
+                _ => None,
+            })
+            .collect()
     }
 }

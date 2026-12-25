@@ -1,0 +1,7 @@
+{
+  "description": "An embedded object is kept whole",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "rtf", "content": "{\\object\\objemb{\\*\\objclass X}{\\*\\objdata 0105}{\\result r}}" } }
+  ]
+}

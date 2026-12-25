@@ -1,0 +1,8 @@
+{
+  "description": "The last cell of a short row spans the remaining columns",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/1", "kind": "table_row", "children_count": 1 },
+    { "path": "/0/1/0", "kind": "table_cell", "props": { "colspan": 3 } }
+  ]
+}

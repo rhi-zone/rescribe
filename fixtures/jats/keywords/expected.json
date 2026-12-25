@@ -1,8 +1,9 @@
 {
-  "description": "<kwd-group>/<kwd> (no dedicated semantic mapping) is raw-preserved verbatim (kwd-group_raw) alongside a flattened text summary, exercising the general <article-meta> front-matter fallback",
+  "description": "keywords are flat metadata, and the text of <kwd-group> is kept under its name",
   "metadata": {
     "title": "Sample",
-    "kwd-group": "rescribeJATS"
+    "kwd-group": "rescribe JATS",
+    "keywords": "rescribe, JATS"
   },
   "assertions": [
     { "path": "/0",   "kind": "div" },

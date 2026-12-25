@@ -1,0 +1,10 @@
+{
+  "description": "noscript content is parsed as markup, since a converter does not run scripts",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0",     "kind": "paragraph" },
+    { "path": "/1",     "kind": "div", "props": { "html:tag": "noscript" } },
+    { "path": "/1/0",   "kind": "paragraph" },
+    { "path": "/1/0/0", "kind": "text", "props": { "content": "b" } }
+  ]
+}

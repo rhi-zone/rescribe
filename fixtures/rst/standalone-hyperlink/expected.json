@@ -1,0 +1,13 @@
+{
+  "description": "Standalone URLs and email addresses are links; punctuation after them is not part of them",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0/0", "kind": "text", "props": { "content": "See " } },
+    { "path": "/0/1", "kind": "link", "props": { "url": "https://example.com/a_b" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "https://example.com/a_b" } },
+    { "path": "/0/2", "kind": "text", "props": { "content": ". Write to " } },
+    { "path": "/0/3", "kind": "link", "props": { "url": "mailto:me@example.com" } },
+    { "path": "/0/3/0", "kind": "text", "props": { "content": "me@example.com" } },
+    { "path": "/0/4", "kind": "text", "props": { "content": "!" } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Paragraph properties hold until \\pard; the ones at \\par count",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "props": { "style:align": "right" } },
+    { "path": "/1", "kind": "paragraph", "props": { "style:align": "right" } },
+    { "path": "/2", "kind": "paragraph", "props": { "style:align": null } }
+  ]
+}

@@ -1,0 +1,4 @@
+<article>
+  <programlisting><![CDATA[if (a < b && c) {}]]></programlisting>
+  <para>one <![CDATA[<two>]]> three</para>
+</article>

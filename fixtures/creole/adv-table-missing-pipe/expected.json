@@ -1,7 +1,10 @@
 {
-  "description": "Table row with missing closing pipe does not panic",
+  "description": "The last pipe of a row is optional",
   "category": "adversarial",
   "assertions": [
-    { "path": "/0", "kind": "table" }
+    { "path": "/0", "kind": "table", "children_count": 2 },
+    { "path": "/0/0", "kind": "table_row", "children_count": 2 },
+    { "path": "/0/0/1/0", "kind": "text", "props": { "content": "Age" } },
+    { "path": "/0/1/1/0", "kind": "text", "props": { "content": "30" } }
   ]
 }

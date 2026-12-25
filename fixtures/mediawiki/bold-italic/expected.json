@@ -1,0 +1,11 @@
+{
+  "description": "Five apostrophes open bold and italic; the first closer decides which is inside",
+  "category": "happy",
+  "assertions": [
+    {"path":"/0","kind":"paragraph","children_count":1},
+    {"path":"/0/0","kind":"strong","children_count":2},
+    {"path":"/0/0/0","kind":"emphasis"},
+    {"path":"/0/0/0/0","kind":"text","props":{"content":"both"}},
+    {"path":"/0/0/1","kind":"text","props":{"content":" bold"}}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Attributes attach to the word or element directly before them, and accumulate",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "paragraph", "children_count": 4 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "An " } },
+    { "path": "/0/1", "kind": "span", "props": { "html:class": "fruit" } },
+    { "path": "/0/1/0", "kind": "text", "props": { "content": "apple" } },
+    { "path": "/0/3", "kind": "emphasis", "props": { "id": "a", "html:class": "b c" } }
+  ]
+}

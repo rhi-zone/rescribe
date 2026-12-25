@@ -1,0 +1,10 @@
+{
+  "description": "A quote whose lines start with >, with blocks in it and an attribution line",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "blockquote", "props": { "attribution": "Author", "asciidoc:citation": "Source" }, "children_count": 2 },
+    { "path": "/0/0", "kind": "paragraph" },
+    { "path": "/0/0/0", "kind": "text", "props": { "content": "First" } },
+    { "path": "/0/1", "kind": "list", "children_count": 1 }
+  ]
+}

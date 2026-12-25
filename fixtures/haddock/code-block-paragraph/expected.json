@@ -1,0 +1,7 @@
+{
+  "description": "A paragraph consisting of a single @...@ is a code block",
+  "category": "rare",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "f x", "haddock:block": "inline" } }
+  ]
+}

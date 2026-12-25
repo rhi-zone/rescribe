@@ -1,0 +1,8 @@
+{
+  "description": "Recovery policy of this suite, not defined by ECMA-48: an OSC without a terminator gives up only its introducer, and the rest is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "content": "\u001b]" } },
+    { "path": "/1/0", "kind": "text", "props": { "content": "0;title" } }
+  ]
+}

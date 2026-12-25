@@ -1,0 +1,10 @@
+{
+  "description": "DECRC restores the rendition DECSC saved",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "raw_block", "props": { "ansi:type": "save-cursor", "ansi:form": "dec" } },
+    { "path": "/1/0", "kind": "strong" },
+    { "path": "/1/1", "kind": "raw_inline", "props": { "ansi:type": "restore-cursor", "ansi:form": "dec" } },
+    { "path": "/1/2", "kind": "text", "props": { "content": "b" } }
+  ]
+}

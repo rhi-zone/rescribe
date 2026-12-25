@@ -1,0 +1,8 @@
+{
+  "description": "A style changes what an open block is",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "div", "props": { "class": "sidebar" } },
+    { "path": "/1", "kind": "code_block", "props": { "language": "c", "content": "int x;" } }
+  ]
+}

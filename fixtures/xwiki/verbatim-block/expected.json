@@ -1,0 +1,7 @@
+{
+  "description": "Verbatim standing alone is a block",
+  "category": "happy",
+  "assertions": [
+    { "path": "/0", "kind": "code_block", "props": { "content": "**not bold**", "xwiki:verbatim": true } }
+  ]
+}

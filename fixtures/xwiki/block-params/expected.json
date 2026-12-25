@@ -1,0 +1,9 @@
+{
+  "description": "Parameters on their own line apply to the next block",
+  "category": "happy",
+  "assertions": [
+    { "path": "", "children_count": 1 },
+    { "path": "/0", "kind": "paragraph", "props": { "xwiki:params": "class=\"box\"" } },
+    { "path": "/0/0", "kind": "text", "props": { "content": "Text" } }
+  ]
+}

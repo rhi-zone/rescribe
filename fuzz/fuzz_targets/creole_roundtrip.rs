@@ -3,8 +3,8 @@
 //! Creole roundtrip fuzz target.
 //!
 //! Generates arbitrary rescribe Documents with Creole-compatible constructs,
-//! emits them to Creole text via rescribe-write-creole, parses them back via
-//! rescribe-read-creole, and asserts that text content is preserved.
+//! emits them to Creole text with `creole::rescribe`, parses them back and
+//! asserts that text content is preserved.
 //!
 //! Direction: arbitrary_rescribe_doc → emit → parse → assert text preserved
 //!
@@ -158,7 +158,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
 
     let doc = Document::new().with_content(Node::new(node::DOCUMENT).children(content_nodes));
 
-    let Ok(emit_result) = rescribe_write_creole::emit(&doc) else {
+    let Ok(emit_result) = creole::rescribe::emit(&doc) else {
         return;
     };
     let _creole_for_debug = std::str::from_utf8(&emit_result.value)
@@ -168,7 +168,7 @@ fuzz_target!(|blocks: Vec<FuzzBlock>| {
     let Ok(creole_str) = std::str::from_utf8(&emit_result.value) else {
         return;
     };
-    let Ok(parse_result) = rescribe_read_creole::parse(creole_str) else {
+    let Ok(parse_result) = creole::rescribe::parse(creole_str) else {
         return;
     };
 

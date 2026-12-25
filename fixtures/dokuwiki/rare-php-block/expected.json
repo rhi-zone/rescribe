@@ -1,7 +1,8 @@
 {
-  "description": "Raw PHP block with <php> tags",
+  "description": "Lowercase <php> tags are inline raw PHP, even on lines of their own. Needs a plugin: DokuWiki's own parser no longer has these tags",
   "category": "rare",
   "assertions": [
-    { "path": "/0", "kind": "raw_block", "props": { "format": "php" } }
+    { "path": "/0", "kind": "paragraph", "children_count": 1 },
+    { "path": "/0/0", "kind": "raw_inline", "props": { "format": "php", "content": "\necho \"hello\";\n" } }
   ]
 }

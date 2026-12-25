@@ -1,0 +1,4 @@
+{
+  "description": "A heading opens a section that contains what follows, lower headings included",
+  "output_contains": ["<sec><title>A</title><p>x</p><sec><title>B</title><p>y</p></sec></sec>"]
+}

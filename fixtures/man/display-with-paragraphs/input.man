@@ -1,0 +1,6 @@
+.nf
+a
+.IP foo 4
+b
+c
+.fi

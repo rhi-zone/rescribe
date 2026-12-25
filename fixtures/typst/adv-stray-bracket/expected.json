@@ -1,0 +1,8 @@
+{
+  "description": "A closing bracket without an opening one is text",
+  "category": "adversarial",
+  "assertions": [
+    { "path": "/0", "children_count": 1 },
+    { "path": "/0/0", "kind": "text", "props": { "content": "a]b" } }
+  ]
+}
